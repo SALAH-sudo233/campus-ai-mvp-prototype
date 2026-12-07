@@ -2422,6 +2422,20 @@ print(resp.choices[0].message.content)`
       document.getElementById('tableArrow').textContent = tableOpen ? '▴' : '▾';
     }
 
+    function formatHealthTime(rawTime) {
+      if (rawTime == null || rawTime === '') return '';
+      const num = Number(rawTime);
+      if (!isNaN(num) && num > 0) {
+        const ms = num > 1e12 ? num : num * 1000;
+        const d = new Date(ms);
+        if (!isNaN(d.getTime())) {
+          const pad = n => String(n).padStart(2, '0');
+          return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+        }
+      }
+      return String(rawTime);
+    }
+
     function renderHealthStrip() {
       const strip = document.getElementById('healthStrip');
       const sumEl = document.getElementById('healthSummaryText');
@@ -2446,7 +2460,7 @@ print(resp.choices[0].message.content)`
         const code = Number(item.status || 200);
         const ok = code >= 200 && code < 400;
         if (ok) okCnt++; else failCnt++;
-        const timeStr = item.time ? String(item.time) : '';
+        const timeStr = formatHealthTime(item.time);
         const latStr = item.latencyMs ? ` · ${item.latencyMs}ms` : '';
         const title = `${timeStr ? timeStr + ' · ' : ''}${ok ? '成功' : '异常'} (${code})${latStr}`;
         const opacity = ok ? (0.45 + (padCount + idx) * 0.028).toFixed(2) : '0.95';
@@ -3086,20 +3100,20 @@ print(resp.choices[0].message.content)`
                 <div class="p-3.5 rounded-2xl border border-slate-200/85 hover:border-[#624AFF]/45 hover:bg-[#F7F9FD] transition flex flex-wrap sm:flex-nowrap items-center justify-between gap-3.5">
                   <a href="${workHref}" target="_blank" rel="noopener" class="flex items-center gap-3 min-w-0 flex-1 no-underline text-inherit group">
                     <span class="w-8 h-8 rounded-xl mono text-xs font-bold inline-flex items-center justify-center shrink-0" style="${rankStyle}">#${rank}</span>
-                    <img src="${w.cover}" alt="${w.title}" class="w-20 h-14 rounded-xl object-cover border border-slate-200 bg-slate-100 shrink-0 hidden sm:block" onerror="handleCoverError(this)" />
+                    <img src="${escapeHtml(w.cover)}" alt="${escapeHtml(w.title)}" class="w-20 h-14 rounded-xl object-cover border border-slate-200 bg-slate-100 shrink-0 hidden sm:block" onerror="handleCoverError(this)" />
                     <div class="min-w-0 space-y-1">
                       <div class="flex items-center gap-2 flex-wrap">
-                        <span class="text-xs sm:text-sm font-bold truncate group-hover:text-[#624AFF] transition">${w.title} ↗</span>
-                        <span class="px-2 py-0.5 rounded-full text-[10px] font-medium" style="background:var(--bg-subtle); color:var(--muted);">${w.type}</span>
-                        ${w.awardBadge ? `<span class="px-2 py-0.5 rounded-full text-[10px] font-semibold" style="background:linear-gradient(90deg,#F1F1FD 0%,#E6FFFB 100%); color:#624AFF; border:1px solid #D9D4FF;">${w.awardBadge}</span>` : ''}
+                        <span class="text-xs sm:text-sm font-bold truncate group-hover:text-[#624AFF] transition">${escapeHtml(w.title)} ↗</span>
+                        <span class="px-2 py-0.5 rounded-full text-[10px] font-medium" style="background:var(--bg-subtle); color:var(--muted);">${escapeHtml(w.type)}</span>
+                        ${w.awardBadge ? `<span class="px-2 py-0.5 rounded-full text-[10px] font-semibold" style="background:linear-gradient(90deg,#F1F1FD 0%,#E6FFFB 100%); color:#624AFF; border:1px solid #D9D4FF;">${escapeHtml(w.awardBadge)}</span>` : ''}
                       </div>
-                      <p class="text-xs truncate" style="color:var(--muted);">${w.desc}</p>
-                      <div class="text-[11px]" style="color:var(--muted);"><strong style="color:var(--ink);">${w.author}</strong> · ${w.degree}</div>
+                      <p class="text-xs truncate" style="color:var(--muted);">${escapeHtml(w.desc)}</p>
+                      <div class="text-[11px]" style="color:var(--muted);"><strong style="color:var(--ink);">${escapeHtml(w.author)}</strong> · ${escapeHtml(w.degree)}</div>
                     </div>
                   </a>
                   <div class="flex items-center gap-2 text-xs shrink-0">
                     <a href="${buildHref({ work: w.id, fromChallenge: ch.id, mode: 'preview' })}" target="_blank" rel="noopener" class="cpa-ghost-pill px-3 py-1.5 text-xs font-medium no-underline">${w.type === 'Web' ? '在线预览 ↗' : '安装包 ↗'}</a>
-                    <button onclick="toggleVote('${w.id}')" class="px-3.5 py-1.5 rounded-full mono text-xs font-semibold border transition" style="${w.voted ? 'background:#F1F1FD; color:#624AFF; border-color:#D2C4FF;' : 'background:#FFFFFF; color:var(--ink); border-color:var(--border);'}">▲ ${w.likes}</button>
+                    <button type="button" data-vote-work-id="${escapeHtml(w.id)}" onclick="toggleVote(this.dataset.voteWorkId)" class="px-3.5 py-1.5 rounded-full mono text-xs font-semibold border transition" style="${w.voted ? 'background:#F1F1FD; color:#624AFF; border-color:#D2C4FF;' : 'background:#FFFFFF; color:var(--ink); border-color:var(--border);'}">▲ ${Number(w.likes || 0)}</button>
                   </div>
                 </div>
               `;
@@ -3495,42 +3509,50 @@ print(resp.choices[0].message.content)`
         rejected: `<span class="px-2.5 py-0.5 rounded-full text-[11px] font-medium" style="background:var(--coral-soft); color:var(--coral);">需修改</span>`
       };
 
-      document.getElementById('myWorksList').innerHTML = myWorks.length ? myWorks.map(w => `
+      const listEl = document.getElementById('myWorksList');
+      listEl.innerHTML = myWorks.length ? myWorks.map(w => `
         <div class="cpa-card p-4 sm:p-5 space-y-3 bg-white">
           <div class="flex flex-wrap sm:flex-nowrap items-start justify-between gap-4">
             <div class="flex items-start gap-3.5 min-w-0">
-              <img src="${w.cover || './media/demo_cms_web.jpg'}" alt="${w.title}" class="w-24 h-16 rounded-xl object-cover border border-slate-200 bg-slate-100 shrink-0 hidden sm:block" onerror="handleCoverError(this)" />
+              <img src="${escapeHtml(w.cover || './media/demo_cms_web.jpg')}" alt="${escapeHtml(w.title)}" class="w-24 h-16 rounded-xl object-cover border border-slate-200 bg-slate-100 shrink-0 hidden sm:block" onerror="handleCoverError(this)" />
               <div class="space-y-1.5 min-w-0">
                 <div class="flex items-center gap-2 flex-wrap">
-                  <span class="text-sm font-bold">${w.title}</span>
-                  ${statusBadge[w.status]}
-                  <span class="px-2.5 py-0.5 rounded-full text-[11px]" style="background:var(--bg-subtle);">${w.type}</span>
+                  <span class="text-sm font-bold">${escapeHtml(w.title)}</span>
+                  ${statusBadge[w.status] || ''}
+                  <span class="px-2.5 py-0.5 rounded-full text-[11px]" style="background:var(--bg-subtle);">${escapeHtml(w.type)}</span>
                   ${w.featured ? `<span class="px-2.5 py-0.5 rounded-full text-[11px] font-medium" style="background:#F1F1FD; color:var(--primary);">★ 精选应用</span>` : ''}
-                  ${w.awardBadge ? `<span class="px-2.5 py-0.5 rounded-full text-[11px] font-semibold" style="background:linear-gradient(90deg,#F1F1FD 0%,#E6FFFB 100%); color:#624AFF; border:1px solid #D9D4FF;">${w.awardBadge}</span>` : ''}
-                  ${w.tag ? `<span class="mono text-[11px]" style="color:var(--accent-ink);">${w.tag}</span>` : ''}
+                  ${w.awardBadge ? `<span class="px-2.5 py-0.5 rounded-full text-[11px] font-semibold" style="background:linear-gradient(90deg,#F1F1FD 0%,#E6FFFB 100%); color:#624AFF; border:1px solid #D9D4FF;">${escapeHtml(w.awardBadge)}</span>` : ''}
+                  ${w.tag ? `<span class="mono text-[11px]" style="color:var(--accent-ink);">${escapeHtml(w.tag)}</span>` : ''}
                 </div>
-                <p class="text-xs" style="color:var(--muted);">${w.desc}</p>
+                <p class="text-xs" style="color:var(--muted);">${escapeHtml(w.desc)}</p>
               </div>
             </div>
             <div class="flex items-center gap-2 text-xs shrink-0">
               ${w.status === 'published' ? `
-                <span class="px-3 py-1 rounded-full mono font-medium" style="background:var(--bg-subtle);">▲ ${w.likes} · 黑客松 #${w.rank}</span>
+                <span class="px-3 py-1 rounded-full mono font-medium" style="background:var(--bg-subtle);">▲ ${Number(w.likes || 0)} · 黑客松 #${Number(w.rank || 0)}</span>
                 <a href="${buildHref({ work: w.workId || 'w-1' })}" target="_blank" rel="noopener" class="cpa-ghost-pill px-3 py-1 text-xs no-underline">查看详情 ↗</a>
-                <button onclick="withdrawWork('${w.id}')" class="cpa-ghost-pill px-3 py-1 text-xs">撤回</button>
+                <button type="button" data-withdraw-id="${escapeHtml(w.id)}" class="cpa-ghost-pill px-3 py-1 text-xs js-withdraw-work">撤回</button>
               ` : w.status === 'reviewing' ? `
-                <button onclick="withdrawWork('${w.id}')" class="cpa-ghost-pill px-3 py-1 text-xs">撤回申请</button>
+                <button type="button" data-withdraw-id="${escapeHtml(w.id)}" class="cpa-ghost-pill px-3 py-1 text-xs js-withdraw-work">撤回申请</button>
               ` : `
-                <button onclick="openPublishModal('${w.tag}', '${w.title}', '${w.id}')" class="cpa-pill-btn px-4 py-1.5 text-xs font-medium">修改重提</button>
+                <button type="button" data-reedit-id="${escapeHtml(w.id)}" data-reedit-tag="${escapeHtml(w.tag || '')}" data-reedit-title="${escapeHtml(w.title || '')}" class="cpa-pill-btn px-4 py-1.5 text-xs font-medium js-reedit-work">修改重提</button>
               `}
             </div>
           </div>
           ${w.status === 'rejected' ? `
             <div class="p-3 rounded-xl text-xs" style="background:var(--coral-soft); color:#991B1B;">
-              <strong>校内运营审核反馈：</strong>${w.rejectReason}
+              <strong>校内运营审核反馈：</strong>${escapeHtml(w.rejectReason || '')}
             </div>
           ` : ''}
         </div>
       `).join('') : `<div class="cpa-card p-10 text-center space-y-2 bg-white"><div class="text-sm font-semibold">还没有提交过作品</div><div class="text-xs" style="color:var(--muted);">去「学习与挑战」参加正在进行中的主题挑战赛赢取算力吧。</div></div>`;
+
+      listEl.querySelectorAll('.js-withdraw-work').forEach(btn => {
+        btn.addEventListener('click', () => withdrawWork(btn.dataset.withdrawId));
+      });
+      listEl.querySelectorAll('.js-reedit-work').forEach(btn => {
+        btn.addEventListener('click', () => openPublishModal(btn.dataset.reeditTag || '', btn.dataset.reeditTitle || '', btn.dataset.reeditId || ''));
+      });
     }
 
     function withdrawWork(id) {
@@ -3598,7 +3620,7 @@ print(resp.choices[0].message.content)`
           </a>
           <div class="px-4 py-3 border-t border-slate-100 flex items-center justify-between text-xs">
             <a href="${href}" target="_blank" rel="noopener" class="truncate hover:text-[#624AFF] transition no-underline" style="color:var(--muted);"><strong style="color:var(--ink);">${escapeHtml(w.author)}</strong> · 💬 ${cmtCount}</a>
-            <button onclick="toggleVote('${escapeHtml(w.id)}')" class="px-3 py-1 rounded-full mono text-xs font-medium border transition shrink-0" style="${w.voted ? 'background:#F1F1FD; color:#624AFF; border-color:#D2C4FF;' : 'background:#FFFFFF; color:var(--ink); border-color:var(--border);'}">▲ ${w.likes}</button>
+            <button type="button" data-vote-work-id="${escapeHtml(w.id)}" onclick="toggleVote(this.dataset.voteWorkId)" class="px-3 py-1 rounded-full mono text-xs font-medium border transition shrink-0" style="${w.voted ? 'background:#F1F1FD; color:#624AFF; border-color:#D2C4FF;' : 'background:#FFFFFF; color:var(--ink); border-color:var(--border);'}">▲ ${Number(w.likes || 0)}</button>
           </div>
         </div>
       `;
