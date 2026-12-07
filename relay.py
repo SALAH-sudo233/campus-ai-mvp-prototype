@@ -21,6 +21,7 @@ from identity import normalize_identity
 
 KEY_PREFIX = "campus:"
 NEWAPI_CHANNEL = "ch-newapi"
+DEFAULT_ALLOWED_MODELS = "deepseek-chat,deepseek-reasoner"
 BACKOFF_SECONDS = (30, 120, 600, 3600, 21600)
 MAX_ATTEMPTS = len(BACKOFF_SECONDS) + 1
 CREATING_LEASE_SECONDS = 60
@@ -44,15 +45,18 @@ CREATE TABLE IF NOT EXISTS relay_keys (
   user_id TEXT,
   key_hash TEXT NOT NULL UNIQUE,
   key_hint TEXT NOT NULL,
+  key_prefix_hash TEXT,
   channel_id TEXT NOT NULL REFERENCES channels(id),
   status TEXT NOT NULL,
   state TEXT NOT NULL DEFAULT 'pending',
+  upstream_status INTEGER NOT NULL DEFAULT 1,
   claim TEXT,
   provider_token_id INTEGER,
   token_name TEXT,
   quota INTEGER NOT NULL DEFAULT 0,
   remaining_quota INTEGER,
   used_quota INTEGER,
+  quota_archived INTEGER NOT NULL DEFAULT 0,
   attempts INTEGER NOT NULL DEFAULT 0,
   next_attempt_at REAL,
   last_error TEXT,
@@ -73,7 +77,9 @@ CREATE TABLE IF NOT EXISTS relay_accounts (
   mode TEXT NOT NULL,
   identity TEXT NOT NULL,
   name TEXT,
-  updated_at REAL NOT NULL
+  updated_at REAL NOT NULL,
+  archived_used_quota INTEGER NOT NULL DEFAULT 0,
+  last_synced_at REAL
 );
 """
 
@@ -87,18 +93,28 @@ CHANNELS = [
 KEY_COLUMNS = {
     "user_id": "TEXT",
     "state": "TEXT DEFAULT 'pending'",
+    "key_prefix_hash": "TEXT",
+    "upstream_status": "INTEGER NOT NULL DEFAULT 1",
     "claim": "TEXT",
     "provider_token_id": "INTEGER",
     "token_name": "TEXT",
     "quota": "INTEGER NOT NULL DEFAULT 0",
     "remaining_quota": "INTEGER",
     "used_quota": "INTEGER",
+    "quota_archived": "INTEGER NOT NULL DEFAULT 0",
     "attempts": "INTEGER NOT NULL DEFAULT 0",
     "next_attempt_at": "REAL",
     "last_error": "TEXT",
     "delivered_at": "REAL",
     "delivery_claim": "TEXT",
     "delivery_claim_at": "REAL",
+}
+
+ACCOUNT_COLUMNS = {
+    "user_id": "TEXT",
+    "org_id": "TEXT",
+    "archived_used_quota": "INTEGER NOT NULL DEFAULT 0",
+    "last_synced_at": "REAL",
 }
 
 
@@ -122,7 +138,8 @@ class NewApiError(Exception):
 
 
 class NewApiConfig:
-    def __init__(self, enabled, base_url="", token="", user_id="", timeout=DEFAULT_TIMEOUT):
+    def __init__(self, enabled, base_url="", token="", user_id="", timeout=DEFAULT_TIMEOUT,
+                 enforce_quota=False, allowed_models=None, model_limits_enabled=None):
         self.enabled = bool(enabled and base_url and token)
         self.base_url = (base_url or "").rstrip("/")
         self.token = token or ""
@@ -132,12 +149,35 @@ class NewApiConfig:
         except (TypeError, ValueError):
             timeout_value = DEFAULT_TIMEOUT
         self.timeout = min(max(timeout_value, 0.1), DEFAULT_TIMEOUT)
+        self.enforce_quota = bool(enforce_quota)
+        if allowed_models is None:
+            models_str = DEFAULT_ALLOWED_MODELS
+        elif isinstance(allowed_models, (list, tuple, set)):
+            models_str = ",".join(str(m).strip() for m in allowed_models if str(m).strip()) or DEFAULT_ALLOWED_MODELS
+        else:
+            models_str = str(allowed_models).strip() or DEFAULT_ALLOWED_MODELS
+        self.allowed_models = models_str
+        if model_limits_enabled is None:
+            self.model_limits_enabled = self.enforce_quota
+        else:
+            self.model_limits_enabled = bool(model_limits_enabled) or self.enforce_quota
 
     @classmethod
     def from_env(cls):
         enabled = _truthy(os.environ.get("NEW_API_ENABLED"))
-        return cls(enabled, os.environ.get("NEW_API_BASE_URL", ""), os.environ.get("NEW_API_TOKEN", ""),
-                   os.environ.get("NEW_API_USER_ID", ""), os.environ.get("NEW_API_TIMEOUT", DEFAULT_TIMEOUT))
+        enforce_quota = _truthy(os.environ.get("NEW_API_HARD_QUOTA"))
+        model_limits_enabled = _truthy(os.environ.get("NEW_API_MODEL_LIMITS_ENABLED")) or enforce_quota
+        allowed_models = (os.environ.get("NEW_API_ALLOWED_MODELS") or DEFAULT_ALLOWED_MODELS).strip() or DEFAULT_ALLOWED_MODELS
+        return cls(
+            enabled,
+            os.environ.get("NEW_API_BASE_URL", ""),
+            os.environ.get("NEW_API_TOKEN", ""),
+            os.environ.get("NEW_API_USER_ID", ""),
+            os.environ.get("NEW_API_TIMEOUT", DEFAULT_TIMEOUT),
+            enforce_quota=enforce_quota,
+            allowed_models=allowed_models,
+            model_limits_enabled=model_limits_enabled,
+        )
 
     @property
     def reason(self):
@@ -177,12 +217,13 @@ def init(path):
             if name not in key_columns:
                 conn.execute("ALTER TABLE relay_keys ADD COLUMN %s %s" % (name, kind))
         account_columns = {row[1] for row in conn.execute("PRAGMA table_info(relay_accounts)").fetchall()}
-        for name in ("user_id", "org_id"):
+        for name, kind in ACCOUNT_COLUMNS.items():
             if name not in account_columns:
-                conn.execute("ALTER TABLE relay_accounts ADD COLUMN %s TEXT" % name)
+                conn.execute("ALTER TABLE relay_accounts ADD COLUMN %s %s" % (name, kind))
         conn.execute("CREATE INDEX IF NOT EXISTS idx_relay_keys_user ON relay_keys(user_id)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_relay_keys_due ON relay_keys(state, next_attempt_at)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_relay_keys_token_name ON relay_keys(token_name)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_relay_keys_prefix_hash ON relay_keys(key_prefix_hash)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_relay_accounts_org ON relay_accounts(org_id)")
         for channel_id, label, status in CHANNELS:
             conn.execute("INSERT OR IGNORE INTO channels (id, label, status) VALUES (?, ?, ?)",
@@ -362,14 +403,17 @@ class NewApiClient:
         return None
 
     def create_token(self, name, quota):
+        enforce = bool(self.config.enforce_quota)
+        limit_models = bool(self.config.enforce_quota or self.config.model_limits_enabled)
         payload = {
             "name": name,
-            # 平台额度只在本地记账；New-API token 不设硬限额，避免依赖超管充值。
-            "remain_quota": 0,
-            "unlimited_quota": True,
+            # 默认向后兼容：未开启 NEW_API_HARD_QUOTA 时保持 unlimited_quota=True；
+            # 开启后强制启用硬限额与模型物理锁。
+            "remain_quota": max(0, int(quota or 0)) if enforce else 0,
+            "unlimited_quota": not enforce,
             "expired_time": -1,
-            "model_limits_enabled": False,
-            "model_limits": "",
+            "model_limits_enabled": limit_models,
+            "model_limits": self.config.allowed_models if limit_models else "",
             "allow_ips": "",
             "group": "",
         }
@@ -381,6 +425,105 @@ class NewApiClient:
                 if existing:
                     return {"success": True, "data": existing, "claimed": True}
             raise
+
+    def get_token(self, token_id):
+        target_id = int(token_id)
+        path = "/api/token/%s" % urllib.parse.quote(str(target_id))
+        try:
+            body = self._request("GET", path)
+            data = body.get("data") if isinstance(body, dict) else None
+            if isinstance(data, dict):
+                return _public_token(data)
+            if isinstance(body, dict) and body.get("id") is not None:
+                return _public_token(body)
+        except NewApiError as exc:
+            if exc.status not in (404, 405):
+                raise
+        for token in self.list_tokens():
+            if _int_or_none(token.get("id")) == target_id:
+                return token
+        raise NewApiError("bad_request", "token not found", status=404, provider_token_id=target_id)
+
+    def update_token(self, token_id, remain_quota=None, status=None, unlimited_quota=None,
+                     model_limits_enabled=None, model_limits=None):
+        current = self.get_token(token_id)
+        payload = {
+            "id": int(current.get("id") or token_id),
+            "name": str(current.get("name") or ""),
+            "status": int(status if status is not None else (current.get("status") or 1)),
+            "remain_quota": int(remain_quota if remain_quota is not None else (current.get("remain_quota") or 0)),
+            "unlimited_quota": bool(
+                unlimited_quota if unlimited_quota is not None else current.get("unlimited_quota", False)
+            ),
+            "expired_time": current.get("expired_time") if current.get("expired_time") is not None else -1,
+            "model_limits_enabled": bool(
+                model_limits_enabled if model_limits_enabled is not None else current.get("model_limits_enabled", False)
+            ),
+            "model_limits": str(
+                model_limits if model_limits is not None else (current.get("model_limits") or "")
+            ),
+            "allow_ips": str(current.get("allow_ips") or ""),
+            "group": str(current.get("group") or ""),
+        }
+        try:
+            body = self._request("PUT", "/api/token/", payload)
+        except NewApiError as exc:
+            if exc.status not in (404, 405):
+                raise
+            body = self._request("PUT", "/api/token", payload)
+        data = body.get("data") if isinstance(body, dict) else None
+        if isinstance(data, dict):
+            return _public_token(data)
+        return _public_token(payload)
+
+    def list_logs(self, start_timestamp=0, page=0, size=100, token_name=""):
+        params = {
+            "p": max(0, int(page)),
+            "page_size": max(1, int(size)),
+            "type": 2,
+            "start_timestamp": max(0, int(start_timestamp or 0)),
+        }
+        if token_name:
+            params["token_name"] = str(token_name)
+        query = urllib.parse.urlencode(params)
+        body = self._request("GET", "/api/log/?" + query)
+        data = body.get("data") if isinstance(body, dict) else None
+        if isinstance(data, dict):
+            batch = data.get("items") or []
+        elif isinstance(data, list):
+            batch = data
+        else:
+            batch = body.get("items") if isinstance(body, dict) else []
+        if not isinstance(batch, list):
+            raise NewApiError("upstream_5xx", "invalid log list")
+        return [dict(item) for item in batch if isinstance(item, dict)]
+
+    def list_models(self):
+        fallback = [m.strip() for m in str(self.config.allowed_models or DEFAULT_ALLOWED_MODELS).split(",") if m.strip()]
+        if not fallback:
+            fallback = [m.strip() for m in DEFAULT_ALLOWED_MODELS.split(",") if m.strip()]
+        if not self.config.enabled:
+            return fallback
+        try:
+            body = self._request("GET", "/api/user/models")
+        except NewApiError:
+            return fallback
+        data = body.get("data") if isinstance(body, dict) else None
+        if isinstance(data, dict):
+            raw = data.get("models") or data.get("items") or []
+        elif isinstance(data, list):
+            raw = data
+        else:
+            raw = []
+        models = []
+        for item in raw:
+            if isinstance(item, str) and item.strip():
+                models.append(item.strip())
+            elif isinstance(item, dict):
+                name = item.get("id") or item.get("name") or item.get("model")
+                if name and str(name).strip():
+                    models.append(str(name).strip())
+        return models or fallback
 
     def get_key(self, token_id):
         path = "/api/token/%s/key" % urllib.parse.quote(str(token_id))
@@ -461,6 +604,10 @@ def _public_token(item):
         "remain_quota": item.get("remain_quota"),
         "used_quota": item.get("used_quota"),
         "unlimited_quota": item.get("unlimited_quota"),
+        "model_limits_enabled": bool(item.get("model_limits_enabled", False)),
+        "model_limits": str(item.get("model_limits") or ""),
+        "allow_ips": str(item.get("allow_ips") or ""),
+        "group": str(item.get("group") or ""),
         "expired_time": item.get("expired_time"),
         "created_time": item.get("created_time"),
     }
@@ -718,9 +865,10 @@ def _deliver_active_key(path, key_id, deliver_plaintext):
             conn.execute("COMMIT")
             return _result(row)
         cursor = conn.execute(
-            "UPDATE relay_keys SET delivered_at = ?, last_error = NULL, delivery_claim = NULL, "
+            "UPDATE relay_keys SET delivered_at = ?, key_prefix_hash = COALESCE(key_prefix_hash, ?), "
+            "last_error = NULL, delivery_claim = NULL, "
             "delivery_claim_at = NULL WHERE id = ? AND state = 'active' AND delivery_claim = ?",
-            (time.time(), key_id, claim))
+            (time.time(), digest(plaintext)[:16], key_id, claim))
         row = _row(conn, key_id)
         conn.execute("COMMIT")
     except BaseException:
@@ -742,6 +890,31 @@ def _result_for_path(path, key_id):
         conn.close()
 
 
+def _read_archived_used(conn, owner_ref):
+    row = conn.execute("SELECT archived_used_quota FROM relay_accounts WHERE owner_ref = ?", (owner_ref,)).fetchone()
+    return int(row["archived_used_quota"] or 0) if row is not None else 0
+
+
+def _add_archived_used(conn, owner_ref, delta, now=None):
+    delta_int = max(0, int(delta or 0))
+    if delta_int <= 0:
+        return
+    ts = now if now is not None else time.time()
+    existing = conn.execute("SELECT owner_ref FROM relay_accounts WHERE owner_ref = ?", (owner_ref,)).fetchone()
+    if existing is not None:
+        conn.execute(
+            "UPDATE relay_accounts SET archived_used_quota = COALESCE(archived_used_quota, 0) + ?, "
+            "updated_at = ? WHERE owner_ref = ?",
+            (delta_int, ts, owner_ref),
+        )
+    else:
+        conn.execute(
+            "INSERT INTO relay_accounts (owner_ref, mode, identity, name, updated_at, archived_used_quota) "
+            "VALUES (?, 'student', ?, NULL, ?, ?)",
+            (owner_ref, owner_ref, ts, delta_int),
+        )
+
+
 def finish_issue(job, deliver_plaintext=True):
     if not job:
         return _result(None)
@@ -758,23 +931,42 @@ def finish_issue(job, deliver_plaintext=True):
     path = job.get("_path")
     if path is None:
         raise RelayUnavailable("内部调用缺少 relay 路径")
+    client = _client()
     conn = connect(path)
     try:
         row = _row(conn, job["key_id"])
         if row is None:
             return _result(None)
-        name = row["token_name"] or token_name(row["owner_ref"], row["issue_request_id"])
+        owner_ref = row["owner_ref"]
+        name = row["token_name"] or token_name(owner_ref, row["issue_request_id"])
         quota = int(row["quota"] or 0)
+        archived_used = _read_archived_used(conn, owner_ref)
+        active_olds = [r for r in _active_rows(conn, owner_ref) if r["id"] != row["id"]]
     finally:
         conn.close()
+
+    used_by_old = {}
+    for old in active_olds:
+        old_used = max(0, int(old["used_quota"] or 0))
+        if old["provider_token_id"] and client.config.enabled:
+            try:
+                tok = client.get_token(int(old["provider_token_id"]))
+                if tok.get("used_quota") is not None:
+                    old_used = max(0, int(tok.get("used_quota") or 0))
+            except NewApiError:
+                pass
+        used_by_old[old["id"]] = old_used
+
+    pending_archive = sum(used_by_old.values())
+    create_quota = max(0, quota - (archived_used + pending_archive)) if client.config.enforce_quota else quota
     provider_id = job.get("provider_token_id")
     try:
         if provider_id:
-            plaintext = _client().get_key(provider_id)
+            plaintext = client.get_key(provider_id)
             token = {"id": int(provider_id), "key": plaintext, "name": name,
-                     "remain_quota": None, "used_quota": None}
+                     "remain_quota": create_quota if client.config.enforce_quota else None, "used_quota": 0}
         else:
-            token = _client().create_and_get(name, quota)
+            token = client.create_and_get(name, create_quota)
         provider_id = int(token["id"])
         plaintext = token["key"]
     except NewApiError as exc:
@@ -834,20 +1026,28 @@ def finish_issue(job, deliver_plaintext=True):
             else:
                 cancelled = True
         else:
+            now = time.time()
+            delta_archived = 0
             for old in _active_rows(conn, current["owner_ref"]):
                 if old["id"] == current["id"]:
                     continue
-                _mark(conn, old["id"], "revoking", claim=None, revoked_at=time.time(),
-                      next_attempt_at=time.time(), attempts=0)
+                old_used = used_by_old.get(old["id"], max(0, int(old["used_quota"] or 0)))
+                if not old["quota_archived"]:
+                    delta_archived += old_used
+                _mark(conn, old["id"], "revoking", claim=None, revoked_at=now,
+                      next_attempt_at=now, attempts=0, used_quota=old_used, quota_archived=1)
                 old_ids.append(old["id"])
-            delivered_at = time.time() if deliver_plaintext else None
-            # 上游 token 不设硬限额，额度只看平台台账；这里不再缓存 remain/used。
+            if delta_archived > 0:
+                _add_archived_used(conn, current["owner_ref"], delta_archived, now=now)
+            delivered_at = now if deliver_plaintext else None
             conn.execute(
                 "UPDATE relay_keys SET state = 'active', status = 'active', provider_token_id = ?, key_hash = ?, "
-                "key_hint = ?, remaining_quota = NULL, used_quota = NULL, claim = NULL, "
-                "attempts = 0, next_attempt_at = NULL, last_error = NULL, delivered_at = ?, revoked_at = NULL "
-                "WHERE id = ?",
-                (provider_id, digest(plaintext), hint_of(plaintext), delivered_at, current["id"]))
+                "key_hint = ?, key_prefix_hash = ?, upstream_status = 1, remaining_quota = ?, used_quota = ?, "
+                "claim = NULL, attempts = 0, next_attempt_at = NULL, last_error = NULL, "
+                "delivered_at = ?, revoked_at = NULL WHERE id = ?",
+                (provider_id, digest(plaintext), hint_of(plaintext), digest(plaintext)[:16],
+                 _int_or_none(token.get("remain_quota")), int(token.get("used_quota") or 0),
+                 delivered_at, current["id"]))
         conn.execute("COMMIT")
     except BaseException:
         if conn.in_transaction:
@@ -863,7 +1063,7 @@ def finish_issue(job, deliver_plaintext=True):
 
     if cancelled:
         try:
-            _client().delete_token(provider_id)
+            client.delete_token(provider_id)
         except NewApiError as exc:
             conn = connect(path)
             try:
@@ -944,6 +1144,7 @@ def prepare_revoke(path, owner_ref):
 
 
 def finish_revocations(key_ids, path):
+    client = _client()
     for key_id in key_ids:
         conn = connect(path)
         try:
@@ -958,7 +1159,7 @@ def finish_revocations(key_ids, path):
                 # 失败/响应丢失的行可能没记下上游 id，但上游已按确定性名称建出
                 # token。删除前先按名称认领，避免只标本地 revoked 留下孤儿。
                 name = row["token_name"] or token_name(row["owner_ref"], row["issue_request_id"])
-                existing = _client().find_token(name)
+                existing = client.find_token(name)
                 if existing is None:
                     _set_revoked(path, key_id)
                     continue
@@ -971,7 +1172,31 @@ def finish_revocations(key_ids, path):
                                  (int(provider_id), key_id))
                 finally:
                     conn.close()
-            _client().delete_token(int(provider_id))
+            if not row["quota_archived"]:
+                old_used = max(0, int(row["used_quota"] or 0))
+                if client.config.enabled:
+                    try:
+                        tok = client.get_token(int(provider_id))
+                        if tok.get("used_quota") is not None:
+                            old_used = max(0, int(tok.get("used_quota") or 0))
+                    except NewApiError:
+                        pass
+                conn = connect(path)
+                try:
+                    conn.execute("BEGIN IMMEDIATE")
+                    cur = _row(conn, key_id)
+                    if cur is not None and cur["state"] == "revoking" and not cur["quota_archived"]:
+                        _add_archived_used(conn, cur["owner_ref"], old_used)
+                        conn.execute("UPDATE relay_keys SET used_quota = ?, quota_archived = 1 WHERE id = ?",
+                                     (old_used, key_id))
+                    conn.execute("COMMIT")
+                except BaseException:
+                    if conn.in_transaction:
+                        conn.execute("ROLLBACK")
+                    raise
+                finally:
+                    conn.close()
+            client.delete_token(int(provider_id))
         except NewApiError as exc:
             attempts = int(row["attempts"] or 0) + 1
             delay = BACKOFF_SECONDS[min(max(attempts - 1, 0), len(BACKOFF_SECONDS) - 1)]
@@ -1327,3 +1552,137 @@ def relay_cutover(client, relay_db=None, apply=False, backup_dir=None, confirm=N
         if token["id"] in remaining and not any(item["id"] == token["id"] for item in result["failed"]):
             result["failed"].append({"id": token["id"], "error": "upstream_5xx"})
     return result
+
+
+def reveal_active_key(path, owner_ref):
+    """按需实时向 New-API 取当前 active 密钥明文；绝不落库或写入日志。"""
+    conn = connect(path)
+    try:
+        row = conn.execute(
+            "SELECT id, key_hint, provider_token_id, upstream_status FROM relay_keys "
+            "WHERE owner_ref = ? AND state = 'active' LIMIT 1",
+            (owner_ref,),
+        ).fetchone()
+    finally:
+        conn.close()
+    if row is None or not row["provider_token_id"]:
+        raise RelayUnavailable("当前没有可用的有效密钥")
+    client = _client()
+    if not client.config.enabled:
+        raise RelayUnavailable("New-API 中转服务未启用")
+    try:
+        plain = client.get_key(int(row["provider_token_id"]))
+    except NewApiError as exc:
+        raise RelayUnavailable("无法从上游获取密钥: %s" % exc.category) from None
+    return {
+        "key": plain,
+        "hint": row["key_hint"],
+        "provider_token_id": int(row["provider_token_id"]),
+        "upstream_status": int(row["upstream_status"] if row["upstream_status"] is not None else 1),
+    }
+
+
+def sync_owner_quota(path, owner_ref, total_granted):
+    """对齐平台总授信额度、归档历史消耗与当前 active token 剩余限额。"""
+    conn = connect(path)
+    try:
+        archived_used = _read_archived_used(conn, owner_ref)
+        active = conn.execute(
+            "SELECT id, provider_token_id, used_quota, upstream_status FROM relay_keys "
+            "WHERE owner_ref = ? AND state = 'active' LIMIT 1",
+            (owner_ref,),
+        ).fetchone()
+    finally:
+        conn.close()
+
+    active_used = max(0, int(active["used_quota"] or 0)) if active is not None else 0
+    upstream_status = int(active["upstream_status"] if active is not None and active["upstream_status"] is not None else 1)
+    provider_id = int(active["provider_token_id"]) if (active is not None and active["provider_token_id"]) else None
+    remote_remain = None
+    client = _client()
+    if client.config.enabled and provider_id:
+        try:
+            tok = client.get_token(provider_id)
+            if tok.get("used_quota") is not None:
+                active_used = max(0, int(tok.get("used_quota") or 0))
+            remote_remain = _int_or_none(tok.get("remain_quota"))
+            if tok.get("status") is not None:
+                upstream_status = int(tok.get("status"))
+        except NewApiError:
+            pass
+
+    total_granted_int = int(total_granted or 0)
+    total_used = archived_used + active_used
+    target_remain = max(0, total_granted_int - total_used)
+
+    if client.config.enabled and client.config.enforce_quota and provider_id and remote_remain is not None and remote_remain != target_remain:
+        try:
+            client.update_token(provider_id, remain_quota=target_remain)
+        except NewApiError:
+            pass
+
+    now = time.time()
+    conn = connect(path)
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        if active is not None:
+            conn.execute(
+                "UPDATE relay_keys SET used_quota = ?, remaining_quota = ?, upstream_status = ? WHERE id = ?",
+                (active_used, target_remain, upstream_status, active["id"]),
+            )
+        conn.execute(
+            "UPDATE relay_accounts SET last_synced_at = ? WHERE owner_ref = ?",
+            (now, owner_ref),
+        )
+        conn.execute("COMMIT")
+    except BaseException:
+        if conn.in_transaction:
+            conn.execute("ROLLBACK")
+        raise
+    finally:
+        conn.close()
+
+    return {
+        "total_granted": total_granted_int,
+        "archived_used": archived_used,
+        "active_used": active_used,
+        "total_used": total_used,
+        "remaining": target_remain,
+        "upstream_status": upstream_status,
+    }
+
+
+def set_owner_key_status(path, owner_ref, enabled):
+    """启用（1）或禁用（2）成员当前 active 上游 token 与本地影子状态。"""
+    target_status = 1 if enabled else 2
+    conn = connect(path)
+    try:
+        active = conn.execute(
+            "SELECT id, provider_token_id FROM relay_keys WHERE owner_ref = ? AND state = 'active' LIMIT 1",
+            (owner_ref,),
+        ).fetchone()
+    finally:
+        conn.close()
+    if active is None:
+        return {"owner_ref": owner_ref, "upstream_status": target_status, "enabled": bool(enabled), "updated": False}
+
+    provider_id = active["provider_token_id"]
+    client = _client()
+    if provider_id and client.config.enabled:
+        try:
+            client.update_token(int(provider_id), status=target_status)
+        except NewApiError as exc:
+            raise RelayUnavailable("同步上游密钥状态失败: %s" % exc.category) from None
+
+    conn = connect(path)
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        conn.execute("UPDATE relay_keys SET upstream_status = ? WHERE id = ?", (target_status, active["id"]))
+        conn.execute("COMMIT")
+    except BaseException:
+        if conn.in_transaction:
+            conn.execute("ROLLBACK")
+        raise
+    finally:
+        conn.close()
+    return {"owner_ref": owner_ref, "upstream_status": target_status, "enabled": bool(enabled), "updated": True}
