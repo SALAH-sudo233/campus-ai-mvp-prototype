@@ -5,6 +5,26 @@ PRODUCT_NAME = "校园 AI 创作平台"
 PILOT_TOTAL_QUOTA = 20_000_000
 DEFAULT_MEMBER_QUOTA = 100_000
 
+V1_PRODUCT_NAME = "浣溪AI Lab"
+V1_INITIAL_MEMBER_QUOTA = 1_000_000
+V1_DAILY_MEMBER_LIMIT = 200_000
+V1_INCENTIVE_POOL_TOTAL = 20_000_000
+V1_WARN_THRESHOLD_PCT = 80
+V1_MAX_24H_IPS = 8
+V1_ALLOWED_MODELS = [
+    {"id": "deepseek-chat", "label": "DeepSeek-V3 (通用对话 / 代码主力)"},
+    {"id": "deepseek-reasoner", "label": "DeepSeek-R1 (深度思考 / 复杂推理)"},
+]
+PILOT_EMAIL_SUFFIX = "@hust.edu.cn"
+WHU_ORG = {
+    "slug": "whu-cs",
+    "name": "武汉大学计算机学院",
+    "admin_label": "教师",
+    "member_label": "学生",
+    "quota_limit": 100_000_000,
+    "email_suffix": "@whu.edu.cn",
+}
+
 REWARD_TIERS = [
     {"code": "tier_10x", "label": "一等奖", "multiplier": 10, "slots": 1},
     {"code": "tier_5x", "label": "二等奖", "multiplier": 5, "slots": 5},

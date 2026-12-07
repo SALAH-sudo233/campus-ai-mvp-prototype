@@ -14,6 +14,7 @@ import time
 import urllib.parse
 
 import analytics
+import auth_otp_service
 import authz
 import config
 import importer
@@ -21,11 +22,17 @@ import migrations
 import onboarding
 import org_service
 import pat_service
+import portal_service
 import relay
 import rewards_service
 import roster
 import works_service
 from identity import normalize_identity, owner_ref_of
+
+try:
+    import relay_telemetry
+except ImportError:
+    relay_telemetry = None
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 DB_PATH = os.environ.get("DEMO_DB", os.path.join(ROOT, "demo-backend.sqlite"))
@@ -47,8 +54,8 @@ STATIC_FILES = {"/", "/index.html", "/overview.html", "/student-portal.html",
                 "/tailwindcss.min.js",
                 "/admin", "/admin.html", "/teacher", "/teacher.html",
                 "/import", "/import.html", "/gallery", "/gallery.html", "/app.js", "/admin.js",
-                "/teacher.js", "/import.js", "/gallery.js", "/components.js", "/styles.css",
-                "/agent-tools.js", "/cli/campus-cli", "/skills/campus-platform/SKILL.md"}
+                "/teacher.js", "/import.js", "/gallery.js", "/components.js", "/portal-api.js",
+                "/styles.css", "/agent-tools.js", "/cli/campus-cli", "/skills/campus-platform/SKILL.md"}
 MAX_JSON_BODY = 65536
 MAX_IMPORT_BODY = importer.MAX_BYTES
 LOCK = threading.Lock()
@@ -65,6 +72,8 @@ def db():
 def setup():
     migrations.migrate(DB_PATH)
     relay.init(RELAY_DB)
+    if relay_telemetry and callable(getattr(relay_telemetry, "init_telemetry", None)):
+        relay_telemetry.init_telemetry(RELAY_DB)
     migrations.fold_relay_email_case(RELAY_DB)
     migrations.backfill_relay(RELAY_DB, DB_PATH)
     relay.backfill_legacy(RELAY_DB, quota_lookup=_quota_for_owner)
@@ -157,13 +166,13 @@ def admin_session_info(token):
         return None
     conn = db()
     try:
-        row = conn.execute("SELECT expires_at, demo FROM admin_sessions WHERE token_hash = ?",
+        row = conn.execute("SELECT user_id, expires_at, demo FROM admin_sessions WHERE token_hash = ?",
                            (token_digest(token),)).fetchone()
     finally:
         conn.close()
     if row is None or row["expires_at"] < time.time():
         return None
-    return {"demo": bool(row["demo"])}
+    return {"demo": bool(row["demo"]), "user_id": row["user_id"]}
 
 
 def is_admin_token(token):
@@ -304,15 +313,18 @@ def key_block(result):
 
 
 def _prepare_key_issue(owner_ref, request_id, mode=None, identity=None, user_id=None, org_id=None,
-                       rotate=False):
+                       rotate=False, quota_override=None):
     if mode and identity:
         relay.upsert_account(RELAY_DB, owner_ref, mode, identity, roster.name_for(mode, identity),
                              user_id=user_id, org_id=org_id)
-    conn = db()
-    try:
-        _, quota = _org_quota(conn, org_id)
-    finally:
-        conn.close()
+    if quota_override is not None:
+        quota = int(quota_override)
+    else:
+        conn = db()
+        try:
+            _, quota = _org_quota(conn, org_id)
+        finally:
+            conn.close()
     issue_request_id = ("rotate:" if rotate else "issue:") + request_id
     job = relay.prepare_issue(RELAY_DB, owner_ref, issue_request_id, quota=quota, rotate=rotate)
     job["_path"] = RELAY_DB
@@ -349,7 +361,7 @@ def inactive_key_block(owner_ref):
 
 
 def issue_key_for_member(owner_ref, request_id, mode=None, identity=None, user_id=None, org_id=None,
-                         rotate=False):
+                         rotate=False, quota_override=None):
     """发钥的唯一入口：持 LOCK 重读准入，只有 active 成员才发/轮换明文密钥。
 
     登录、注册、主动轮换都走这里。锁内只做准入重读与影子预占，网络调用在锁外；
@@ -382,7 +394,8 @@ def issue_key_for_member(owner_ref, request_id, mode=None, identity=None, user_i
                 key_ids = relay.prepare_revoke(RELAY_DB, owner_ref)
         else:
             try:
-                job = _prepare_key_issue(owner_ref, request_id, mode, identity, member_id, admitted_org, rotate=rotate)
+                job = _prepare_key_issue(owner_ref, request_id, mode, identity, member_id, admitted_org,
+                                         rotate=rotate, quota_override=quota_override)
             except relay.AlreadyIssued:
                 job = None
     if not active:
@@ -1212,8 +1225,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         token = _bearer(self.headers)
         info = admin_session_info(token)
         if info is not None:
-            principal = {"kind": "platform", "user_id": None, "role": authz.PLATFORM_ADMIN, "org_id": None,
-                         "org": None, "admission_status": None, "demo": info["demo"]}
+            principal = {"kind": "platform", "user_id": info.get("user_id"), "role": authz.PLATFORM_ADMIN,
+                         "org_id": None, "org": None, "admission_status": None, "demo": info["demo"]}
             self._audit_principal = principal
             return principal
         principal = self._principal()
@@ -1221,6 +1234,23 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             authz.require(principal, "console", "read", org_id=principal.get("org_id"))
             return principal
         raise authz.AuthzError(401, "请先登录管理后台")
+
+    def _client_ip(self):
+        xff = self.headers.get("X-Forwarded-For", "").strip()
+        if xff:
+            return xff.split(",")[0].strip()[:64]
+        xri = self.headers.get("X-Real-IP", "").strip()
+        if xri:
+            return xri[:64]
+        return self.client_address[0] if getattr(self, "client_address", None) else ""
+
+    def _v1_ops_org(self, principal, requested=None):
+        if authz.scope_for(principal["role"], "admissions", "list") == "all":
+            return self._require_org(requested or config.PILOT_ORG["id"])
+        own_org = principal.get("org_id")
+        if requested and requested != own_org:
+            raise authz.AuthzError(403, "无权访问该资源")
+        return own_org
 
     def _org_allowed(self, principal, org_id):
         authz.require(principal, "console", "read", org_id=org_id)
@@ -1241,6 +1271,29 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         path = parsed.path
         query = urllib.parse.parse_qs(parsed.query)
         try:
+            if path == "/api/v1/config":
+                return self._send(200, portal_service.public_config(db, self.headers))
+            if path == "/api/v1/public/square":
+                return self._send(200, portal_service.public_square(db))
+            if path == "/api/v1/portal/overview":
+                principal = self._require_user()
+                return self._send(200, portal_service.portal_overview(db, LOCK, RELAY_DB, principal, self.headers))
+            if path == "/api/v1/ops/admissions":
+                principal = self._require_admin()
+                org_id = self._v1_ops_org(principal, query.get("orgId", [None])[0])
+                return self._send(*portal_service.ops_admissions(db, RELAY_DB, principal, org_id))
+            if path == "/api/v1/admin/colleges":
+                principal = self._require_admin()
+                return self._send(*portal_service.admin_list_colleges(db, principal))
+            if path == "/api/v1/admin/risk/alerts":
+                principal = self._require_admin()
+                return self._send(*portal_service.admin_risk_alerts(db, LOCK, RELAY_DB, principal))
+            if path == "/api/v1/admin/audit-events":
+                principal = self._require_admin()
+                return self._send(*portal_service.admin_audit_events(
+                    db, principal, scope=query.get("scope", [None])[0],
+                    query=query.get("q", [None])[0], limit=query.get("limit", [100])[0],
+                ))
             if path == "/api/health":
                 return self._send(200, {"ok": True})
             if path == "/api/config":
@@ -1637,6 +1690,19 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         except (authz.AuthzError, ValueError) as exc:
             return self._error(exc)
 
+    def do_PUT(self):
+        parsed = urllib.parse.urlparse(self.path)
+        path = parsed.path
+        try:
+            match = re.match(r"^/api/v1/admin/colleges/([^/]+)/policy$", path)
+            if match:
+                principal = self._require_admin()
+                data = self._body()
+                return self._send(*portal_service.admin_update_policy(db, LOCK, principal, match.group(1), data))
+            return self._send(404, {"error": "未知接口"})
+        except (authz.AuthzError, ValueError) as exc:
+            return self._error(exc)
+
     def do_PATCH(self):
         parsed = urllib.parse.urlparse(self.path)
         data = self._body()
@@ -1707,7 +1773,83 @@ class Handler(http.server.SimpleHTTPRequestHandler):
     def do_POST(self):
         parsed = urllib.parse.urlparse(self.path)
         path = parsed.path
+        query = urllib.parse.parse_qs(parsed.query)
         try:
+            if path == "/api/v1/auth/email/send-code":
+                data = self._body()
+                return self._send(*auth_otp_service.send_code(
+                    db, LOCK, data.get("orgSlug"), data.get("email"), client_ip=self._client_ip()
+                ))
+            if path == "/api/v1/auth/email/verify":
+                data = self._body()
+                return self._send(*auth_otp_service.verify_code(
+                    db, LOCK, RELAY_DB, issue_key_for_member,
+                    getattr(relay, "sync_owner_quota", None), token_digest,
+                    data.get("orgSlug"), data.get("email"), data.get("code"),
+                    remember_me=bool(data.get("rememberMe")), request_id=data.get("requestId"),
+                ))
+            if path == "/api/v1/auth/staff/login":
+                data = self._body()
+                return self._send(*auth_otp_service.staff_login(
+                    db, LOCK, data.get("username"), data.get("password"),
+                    hash_password, token_digest, ADMIN_USERNAME, ADMIN_PASSWORD, ADMIN_SESSION_SECONDS,
+                ))
+            if path == "/api/v1/key/reveal":
+                principal = self._require_user()
+                return self._send(*portal_service.key_reveal(db, LOCK, RELAY_DB, principal))
+            if path == "/api/v1/key/rotate":
+                principal = self._require_user()
+                data = self._body()
+                return self._send(*portal_service.key_rotate(
+                    db, LOCK, RELAY_DB, issue_key_for_member, principal, data.get("requestId")
+                ))
+            if path == "/api/v1/key/appeal":
+                principal = self._require_user()
+                data = self._body()
+                return self._send(*portal_service.key_appeal(db, LOCK, principal, data.get("content")))
+            match = re.match(r"^/api/v1/ops/admissions/([^/]+)/(approve|reject)$", path)
+            if match:
+                principal = self._require_admin()
+                data = self._body()
+                org_id = self._v1_ops_org(principal, data.get("orgId") or query.get("orgId", [None])[0])
+                if match.group(2) == "approve":
+                    return self._send(*portal_service.ops_approve_admission(
+                        db, LOCK, RELAY_DB, issue_key_for_member, principal, org_id, match.group(1)
+                    ))
+                return self._send(*portal_service.ops_reject_admission(
+                    db, LOCK, RELAY_DB, _prepare_user_revocations, relay.finish_revocations,
+                    principal, org_id, match.group(1)
+                ))
+            if path == "/api/v1/ops/whitelist/import":
+                principal = self._require_admin()
+                org_id = self._v1_ops_org(principal, query.get("orgId", [None])[0])
+                raw = self._raw(MAX_IMPORT_BODY)
+                return self._send(*portal_service.ops_whitelist_import(
+                    db, LOCK, RELAY_DB, issue_key_for_member, principal, org_id,
+                    self.headers.get("Content-Type", ""), self.headers, raw
+                ))
+            if path == "/api/v1/admin/colleges":
+                principal = self._require_admin()
+                data = self._body()
+                return self._send(*portal_service.admin_create_college(db, LOCK, hash_password, principal, data))
+            match = re.match(r"^/api/v1/admin/colleges/([^/]+)/reset-staff-password$", path)
+            if match:
+                principal = self._require_admin()
+                data = self._body()
+                return self._send(*portal_service.admin_reset_staff_password(
+                    db, LOCK, hash_password, principal, match.group(1), data
+                ))
+            match = re.match(r"^/api/v1/admin/risk/users/([^/]+)/(freeze|unfreeze)$", path)
+            if match:
+                principal = self._require_admin()
+                data = self._body()
+                if match.group(2) == "freeze":
+                    return self._send(*portal_service.admin_freeze_user(
+                        db, LOCK, RELAY_DB, principal, match.group(1), data
+                    ))
+                return self._send(*portal_service.admin_unfreeze_user(
+                    db, LOCK, RELAY_DB, principal, match.group(1), data
+                ))
             if path == "/api/me/tokens":
                 principal = self._require_user()
                 authz.require(principal, "tokens", "create_self", owner_user_id=principal["user_id"])
@@ -2131,6 +2273,16 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             if path == "/api/login":
                 return self._send(*do_login(mode, identity, password, rid, target_org))
             if path in ("/api/key/rotate", "/api/consume", "/api/logout"):
+                if path == "/api/logout":
+                    token = _bearer(self.headers)
+                    if token and admin_session_info(token) is not None:
+                        conn = db()
+                        try:
+                            conn.execute("DELETE FROM admin_sessions WHERE token_hash = ?",
+                                         (token_digest(token),))
+                        finally:
+                            conn.close()
+                        return self._send(200, {"ok": True})
                 principal = self._require_user()
                 if path == "/api/key/rotate":
                     if principal.get("demo"):
@@ -2214,6 +2366,17 @@ class Server(socketserver.ThreadingMixIn, http.server.HTTPServer):
 
 def main():
     setup()
+    if relay_telemetry and callable(getattr(relay_telemetry, "start_background_sync", None)):
+        try:
+            interval = int(os.environ.get("TELEMETRY_SYNC_INTERVAL", "30") or "30")
+        except ValueError:
+            interval = 30
+        relay_telemetry.start_background_sync(
+            RELAY_DB,
+            interval_sec=max(5, interval),
+            nginx_v1_log_path=os.environ.get("NGINX_V1_LOG_PATH"),
+            on_tick=lambda: portal_service.evaluate_risk_and_daily_caps(db, LOCK, RELAY_DB),
+        )
     port = int(os.environ.get("PORT", "8080"))
     host = os.environ.get("HOST", "127.0.0.1")
     srv = Server((host, port), Handler)

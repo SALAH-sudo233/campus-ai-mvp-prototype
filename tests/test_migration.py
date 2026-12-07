@@ -14,18 +14,20 @@ class MigrationTests(unittest.TestCase):
             db_path = os.path.join(tmp, "v11.sqlite")
             original = migrations.MIGRATIONS
             try:
-                migrations.MIGRATIONS = original[:-1]
+                migrations.MIGRATIONS = [item for item in original if item[0] <= 11]
                 migrations.migrate(db_path)
+                migrations.MIGRATIONS = [item for item in original if item[0] <= 12]
+                self.assertEqual(migrations.migrate(db_path), [12])
             finally:
                 migrations.MIGRATIONS = original
             with sqlite3.connect(db_path) as conn:
                 conn.execute("UPDATE org_memberships SET role = 'org_admin' WHERE student_id = '2024001001'")
                 before = conn.execute("SELECT COUNT(*) FROM users").fetchone()[0]
                 membership = conn.execute("SELECT * FROM org_memberships WHERE student_id = '2024001001'").fetchone()
-            self.assertEqual(migrations.migrate(db_path), [12])
+            self.assertEqual(migrations.migrate(db_path), [13])
             self.assertEqual(migrations.migrate(db_path), [])
             with sqlite3.connect(db_path) as conn:
-                self.assertEqual(conn.execute("SELECT COUNT(*) FROM users").fetchone()[0], before + 4)
+                self.assertEqual(conn.execute("SELECT COUNT(*) FROM users").fetchone()[0], before)
                 self.assertEqual(conn.execute("SELECT * FROM org_memberships WHERE student_id = '2024001001'").fetchone(),
                                  membership)
                 roles = {row[0] for row in conn.execute("SELECT role FROM org_memberships WHERE external_ref LIKE 'four-end-demo:%'")}
@@ -54,7 +56,7 @@ class MigrationTests(unittest.TestCase):
             conn.close()
 
             applied = migrations.migrate(db_path)
-            self.assertEqual(applied, list(range(1, 13)))
+            self.assertEqual(applied, list(range(1, 14)))
             self.assertEqual(migrations.migrate(db_path), [])
 
             conn = sqlite3.connect(db_path)
@@ -83,7 +85,7 @@ class MigrationTests(unittest.TestCase):
             demo_columns = {row[1] for row in conn.execute("PRAGMA table_info(sessions)").fetchall()}
             self.assertIn("demo", demo_columns)
             versions = conn.execute("SELECT COUNT(*) FROM schema_migrations").fetchone()[0]
-            self.assertEqual(versions, 12)
+            self.assertEqual(versions, 13)
             conn.close()
 
     def test_failed_version_rolls_back_without_half_write(self):
@@ -108,7 +110,7 @@ class MigrationTests(unittest.TestCase):
             conn.close()
             self.assertEqual(versions, [1, 2])
             self.assertNotIn("half_write", tables)
-            self.assertEqual(migrations.migrate(db_path), list(range(3, 13)))
+            self.assertEqual(migrations.migrate(db_path), list(range(3, 14)))
 
     def test_relay_backfill_fills_user_and_org(self):
         with tempfile.TemporaryDirectory() as tmp:
