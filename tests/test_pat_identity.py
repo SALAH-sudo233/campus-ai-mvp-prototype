@@ -126,7 +126,7 @@ class PatIdentityMigrationTests(unittest.TestCase):
     def seed_v11_tokens(self, path):
         original = migrations.MIGRATIONS
         try:
-            migrations.MIGRATIONS = original[:-1]
+            migrations.MIGRATIONS = [item for item in original if item[0] <= 11]
             migrations.migrate(path)
         finally:
             migrations.MIGRATIONS = original
@@ -166,7 +166,13 @@ class PatIdentityMigrationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             path = os.path.join(temporary, "v11.sqlite")
             self.seed_v11_tokens(path)
-            self.assertEqual(migrations.migrate(path), [12])
+            original = migrations.MIGRATIONS
+            try:
+                migrations.MIGRATIONS = [item for item in original if item[0] <= 12]
+                self.assertEqual(migrations.migrate(path), [12])
+            finally:
+                migrations.MIGRATIONS = original
+            self.assertEqual(migrations.migrate(path), [13])
             self.assertEqual(migrations.migrate(path), [])
             with sqlite3.connect(path) as conn:
                 rows = dict(conn.execute("SELECT id, owner_ref FROM pat_tokens"))

@@ -1,0 +1,509 @@
+import io
+import os
+import sqlite3
+import tempfile
+import threading
+import unittest
+import zipfile
+from unittest import mock
+
+import app_server
+import auth_otp_service
+import config
+import migrations
+import portal_service
+import relay
+from identity import owner_ref_of
+from tests.support import DemoServer
+
+
+def _build_xlsx(rows):
+    """用标准库构造最小有效 .xlsx 字节流用于白名单导入测试。"""
+    sheet_rows = []
+    for r_idx, row in enumerate(rows, 1):
+        cells = []
+        for c_idx, val in enumerate(row):
+            col_letter = chr(ord("A") + c_idx)
+            safe = (
+                str(val)
+                .replace("&", "&amp;")
+                .replace("<", "&lt;")
+                .replace(">", "&gt;")
+            )
+            cells.append(f'<c r="{col_letter}{r_idx}" t="inlineStr"><is><t>{safe}</t></is></c>')
+        sheet_rows.append(f'<row r="{r_idx}">{"".join(cells)}</row>')
+    sheet_xml = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+        f'<sheetData>{"".join(sheet_rows)}</sheetData>'
+        '</worksheet>'
+    )
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr(
+            "[Content_Types].xml",
+            '<?xml version="1.0" encoding="UTF-8"?>'
+            '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+            '<Default Extension="xml" ContentType="application/xml"/>'
+            '<Override PartName="/xl/worksheets/sheet1.xml" '
+            'ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>'
+            "</Types>",
+        )
+        zf.writestr("xl/worksheets/sheet1.xml", sheet_xml)
+    return buf.getvalue()
+
+
+class V1AuthAndPortalTests(unittest.TestCase):
+    def test_otp_prod_closed_without_smtp_and_dev_lockout_and_admission_flow(self):
+        # 生产默认（无 SMTP 且未设 OTP_DEV_MODE=1）绝不放开万能验证码
+        with DemoServer(env_overrides={"OTP_DEV_CODE": "668822"}) as server:
+            code, cfg = server.get("/api/v1/config")
+            self.assertEqual(code, 200, cfg)
+            self.assertEqual(cfg["productName"], "浣溪AI Lab")
+            self.assertEqual([m["id"] for m in cfg["allowedModels"]], ["deepseek-chat", "deepseek-reasoner"])
+            suffixes = {c["slug"]: c["emailSuffix"] for c in cfg["colleges"]}
+            self.assertEqual(suffixes["hust-software"], "@hust.edu.cn")
+            self.assertEqual(suffixes["whu-cs"], "@whu.edu.cn")
+
+            code, denied = server.post("/api/v1/auth/email/send-code", {
+                "orgSlug": "hust-software",
+                "email": "alice@hust.edu.cn",
+            })
+            self.assertEqual(code, 503, denied)
+
+            code, sq = server.get("/api/v1/public/square")
+            self.assertEqual(code, 200, sq)
+            self.assertGreaterEqual(len(sq["works"]), 1)
+            self.assertGreaterEqual(len(sq["tutorials"]), 1)
+
+        # 开启 OTP_DEV_MODE=1 验证后缀校验、60s 防重发、5 次错码作废锁 60s、白名单秒发 vs 待核验隔离
+        with DemoServer(env_overrides={"OTP_DEV_MODE": "1", "OTP_DEV_CODE": "654321"}) as server:
+            admin = server.admin_token()
+            # 1) 后缀不匹配 -> 400
+            code, bad_domain = server.post("/api/v1/auth/email/send-code", {
+                "orgSlug": "hust-software",
+                "email": "alice@whu.edu.cn",
+            })
+            self.assertEqual(code, 400, bad_domain)
+
+            # 2) 先导入白名单 alice@hust.edu.cn（XLSX）
+            xlsx_bytes = _build_xlsx([
+                ["邮箱", "姓名", "学历"],
+                ["alice@hust.edu.cn", "爱丽丝", "研究生"],
+            ])
+            code, imp = server.request(
+                "POST",
+                "/api/v1/ops/whitelist/import",
+                raw=xlsx_bytes,
+                token=admin,
+                content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            )
+            self.assertEqual(code, 200, imp)
+            self.assertEqual(imp["importedCount"], 1)
+
+            # 3) 发送验证码 + 60s 冷却
+            code, sent = server.post("/api/v1/auth/email/send-code", {
+                "orgSlug": "hust-software",
+                "email": "alice@hust.edu.cn",
+            })
+            self.assertEqual(code, 200, sent)
+            self.assertEqual(sent["cooldownSeconds"], 60)
+
+            code, too_fast = server.post("/api/v1/auth/email/send-code", {
+                "orgSlug": "hust-software",
+                "email": "alice@hust.edu.cn",
+            })
+            self.assertEqual(code, 429, too_fast)
+
+            # 4) 错 5 次锁定 60s 并作废该 OTP
+            for i in range(4):
+                code, err = server.post("/api/v1/auth/email/verify", {
+                    "orgSlug": "hust-software",
+                    "email": "alice@hust.edu.cn",
+                    "code": "000000",
+                })
+                self.assertEqual(code, 401, (i, err))
+            code, locked = server.post("/api/v1/auth/email/verify", {
+                "orgSlug": "hust-software",
+                "email": "alice@hust.edu.cn",
+                "code": "000000",
+            })
+            self.assertEqual(code, 429, locked)
+            # 锁定期内即使填对也被拒绝
+            code, still_locked = server.post("/api/v1/auth/email/verify", {
+                "orgSlug": "hust-software",
+                "email": "alice@hust.edu.cn",
+                "code": "654321",
+            })
+            self.assertEqual(code, 429, still_locked)
+
+            # 5) 另一位白名单外同校学生 bob@hust.edu.cn -> pending_review（零额度、零 Key、零泄露）
+            code, _ = server.post("/api/v1/auth/email/send-code", {
+                "orgSlug": "hust-software",
+                "email": "bob@hust.edu.cn",
+            })
+            self.assertEqual(code, 200)
+            code, bob_auth = server.post("/api/v1/auth/email/verify", {
+                "orgSlug": "hust-software",
+                "email": "bob@hust.edu.cn",
+                "code": "654321",
+                "rememberMe": True,
+                "requestId": "bob-verify-1",
+            })
+            self.assertEqual(code, 200, bob_auth)
+            self.assertIsNone(bob_auth["initialPlainKey"])
+            self.assertEqual(bob_auth["user"]["admissionStatus"], "pending_review")
+            bob_token = bob_auth["token"]
+
+            code, bob_ov = server.get("/api/v1/portal/overview", bob_token)
+            self.assertEqual(code, 200, bob_ov)
+            self.assertEqual(bob_ov["admissionStatus"], "pending_review")
+            self.assertIsNone(bob_ov["quota"])
+            self.assertIsNone(bob_ov["key"])
+            self.assertIsNone(bob_ov["kpi"])
+            self.assertIsNone(bob_ov["telemetry"])
+
+            # pending_review 硬拦截 reveal / rotate
+            code, _ = server.post("/api/v1/key/reveal", {}, bob_token)
+            self.assertEqual(code, 403)
+            code, _ = server.post("/api/v1/key/rotate", {"requestId": "bob-rot"}, bob_token)
+            self.assertEqual(code, 403)
+
+            # 6) 通过 CSV 补导 bob@hust.edu.cn 自动转正并发放 1,000,000 初始额度
+            csv_body = "email,name,degree\nbob@hust.edu.cn,鲍勃,本科\n".encode("utf-8")
+            code, imp_bob = server.request(
+                "POST", "/api/v1/ops/whitelist/import", raw=csv_body, token=admin,
+                content_type="text/csv; charset=utf-8",
+            )
+            self.assertEqual(code, 200, imp_bob)
+            self.assertEqual(imp_bob["importedCount"], 1)
+            self.assertEqual(imp_bob["promotedCount"], 1)
+
+            code, bob_ov2 = server.get("/api/v1/portal/overview", bob_token)
+            self.assertEqual(code, 200, bob_ov2)
+            self.assertEqual(bob_ov2["admissionStatus"], "active")
+            self.assertEqual(bob_ov2["quota"]["initialGranted"], 1_000_000)
+            self.assertEqual(bob_ov2["quota"]["totalGranted"], 1_000_000)
+            self.assertEqual(bob_ov2["key"]["state"], "active")
+
+            # 再次用新验证码登录（或补导）幂等不重复发 1,000,000
+            with sqlite3.connect(server.db_path) as conn:
+                conn.execute("UPDATE email_otp_codes SET created_at = created_at - 120")
+                conn.commit()
+            code, _ = server.post("/api/v1/auth/email/send-code", {
+                "orgSlug": "hust-software",
+                "email": "bob@hust.edu.cn",
+            })
+            self.assertEqual(code, 200)
+            code, bob_relogin = server.post("/api/v1/auth/email/verify", {
+                "orgSlug": "hust-software",
+                "email": "bob@hust.edu.cn",
+                "code": "654321",
+                "requestId": "bob-verify-2",
+            })
+            self.assertEqual(code, 200, bob_relogin)
+            code, bob_ov3 = server.get("/api/v1/portal/overview", bob_relogin["token"])
+            self.assertEqual(bob_ov3["quota"]["totalGranted"], 1_000_000)
+
+    def test_admin_colleges_staff_roles_cross_tenant_and_risk_appeal_flow(self):
+        with DemoServer(env_overrides={"OTP_DEV_MODE": "1", "OTP_DEV_CODE": "112233"}) as server:
+            admin = server.admin_token()
+            # 1) 平台端开通新学院并生成 dean_* / ops_* 初始口令
+            code, created = server.post("/api/v1/admin/colleges", {
+                "name": "中国科学技术大学计算机学院",
+                "slug": "ustc-cs",
+                "emailSuffix": "@ustc.edu.cn",
+                "quotaLimit": 120_000_000,
+                "initialMemberQuota": 1_000_000,
+                "dailyMemberLimit": 200_000,
+            }, admin)
+            self.assertEqual(code, 201, created)
+            ustc_id = created["college"]["orgId"]
+            dean_cred = created["initialCredentials"]["dean"]
+            ops_cred = created["initialCredentials"]["ops"]
+            self.assertEqual(dean_cred["username"], "dean_ustc_cs")
+            self.assertEqual(ops_cred["username"], "ops_ustc_cs")
+
+            # 2) 重置某学院校方账号口令并登录验证
+            code, reset_res = server.post(
+                f"/api/v1/admin/colleges/{ustc_id}/reset-staff-password",
+                {"username": ops_cred["username"]},
+                admin,
+            )
+            self.assertEqual(code, 200, reset_res)
+            self.assertNotEqual(reset_res["password"], ops_cred["password"])
+
+            # 旧密码被拒，新密码成功
+            code, _ = server.post("/api/v1/auth/staff/login", {
+                "username": ops_cred["username"],
+                "password": ops_cred["password"],
+            })
+            self.assertEqual(code, 401)
+            code, ops_login = server.post("/api/v1/auth/staff/login", {
+                "username": ops_cred["username"],
+                "password": reset_res["password"],
+            })
+            self.assertEqual(code, 200, ops_login)
+            ops_token = ops_login["token"]
+
+            code, dean_login = server.post("/api/v1/auth/staff/login", {
+                "username": dean_cred["username"],
+                "password": dean_cred["password"],
+            })
+            self.assertEqual(code, 200, dean_login)
+            dean_token = dean_login["token"]
+
+            # 3) college_viewer 纯只读，校内运营与平台管理写接口一律 403
+            for path in ("/api/v1/ops/admissions", "/api/v1/admin/colleges", "/api/v1/admin/risk/alerts"):
+                code, _ = server.get(path, dean_token)
+                self.assertEqual(code, 403, path)
+            code, _ = server.post("/api/v1/ops/whitelist/import", {"rows": []}, dean_token)
+            self.assertEqual(code, 403)
+
+            # 4) org_operator 不能访问平台管理接口
+            code, _ = server.get("/api/v1/admin/colleges", ops_token)
+            self.assertEqual(code, 403)
+            code, _ = server.put_res if hasattr(server, "put_res") else server.request(
+                "PUT", f"/api/v1/admin/colleges/{ustc_id}/policy", {"dailyMemberLimit": 150_000}, ops_token
+            )
+            self.assertEqual(code, 403)
+
+            # 5) 华科待审核学生 vs 科大 ops 跨租户越权防护
+            server.post("/api/v1/auth/email/send-code", {"orgSlug": "hust-software", "email": "carol@hust.edu.cn"})
+            code, carol = server.post("/api/v1/auth/email/verify", {
+                "orgSlug": "hust-software",
+                "email": "carol@hust.edu.cn",
+                "code": "112233",
+                "requestId": "carol-1",
+            })
+            self.assertEqual(code, 200, carol)
+            carol_id = carol["user"]["userId"]
+            carol_token = carol["token"]
+
+            # 科大 ops 不能看/审批华科学生（403）
+            code, _ = server.get(f"/api/v1/ops/admissions?orgId={config.PILOT_ORG['id']}", ops_token)
+            self.assertEqual(code, 403)
+            code, _ = server.post(f"/api/v1/ops/admissions/{carol_id}/approve", {}, ops_token)
+            self.assertEqual(code, 403)
+
+            # 平台管理员审批通过华科学生
+            code, approved = server.post(
+                f"/api/v1/ops/admissions/{carol_id}/approve",
+                {"orgId": config.PILOT_ORG["id"]},
+                admin,
+            )
+            self.assertEqual(code, 200, approved)
+            self.assertEqual(approved["initialGranted"], 1_000_000)
+
+            # 学生轮换 key 6 次触发高危告警
+            for idx in range(6):
+                code, rot = server.post("/api/v1/key/rotate", {"requestId": f"rot-{idx}"}, carol_token)
+                self.assertEqual(code, 200, rot)
+                self.assertTrue(rot["key"])
+
+            code, alerts = server.get("/api/v1/admin/risk/alerts", admin)
+            self.assertEqual(code, 200, alerts)
+            self.assertTrue(any(a["userId"] == carol_id and a["level"] == "high" for a in alerts["alerts"]))
+
+            # 6) 管理员冻结 -> 学生 reveal/rotate 被 423 硬拦截 -> 提交申诉 -> 管理员查看到申诉 -> 解冻恢复
+            code, frz = server.post(
+                f"/api/v1/admin/risk/users/{carol_id}/freeze",
+                {"reason": "检测到 7 天内高频重置密钥"},
+                admin,
+            )
+            self.assertEqual(code, 200, frz)
+            code, _ = server.post("/api/v1/key/reveal", {}, carol_token)
+            self.assertEqual(code, 423)
+            code, _ = server.post("/api/v1/key/rotate", {"requestId": "rot-blocked"}, carol_token)
+            self.assertEqual(code, 423)
+
+            # 申诉长度校验
+            code, _ = server.post("/api/v1/key/appeal", {"content": "太短"}, carol_token)
+            self.assertEqual(code, 400)
+            code, app_res = server.post("/api/v1/key/appeal", {
+                "content": "本人在机房和宿舍切换网络调试毕业设计项目，确系本人操作",
+            }, carol_token)
+            self.assertEqual(code, 200, app_res)
+
+            code, alerts2 = server.get("/api/v1/admin/risk/alerts", admin)
+            carol_alert = next(a for a in alerts2["alerts"] if a["userId"] == carol_id)
+            self.assertEqual(carol_alert["appealStatus"], "pending")
+            self.assertIn("毕业设计", carol_alert["appealContent"])
+
+            code, unfrz = server.post(f"/api/v1/admin/risk/users/{carol_id}/unfreeze", {}, admin)
+            self.assertEqual(code, 200, unfrz)
+            code, rot_ok = server.post("/api/v1/key/rotate", {"requestId": "rot-after-unfreeze"}, carol_token)
+            self.assertEqual(code, 200, rot_ok)
+
+            code, logs = server.get("/api/v1/admin/audit-events", admin)
+            self.assertEqual(code, 200, logs)
+            actions = {e["action"] for e in logs["events"]}
+            self.assertIn("risk.user_frozen", actions)
+            self.assertIn("risk.user_unfrozen", actions)
+
+    def test_daily_200k_cap_and_next_day_auto_recovery(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = os.path.join(tmp, "main.sqlite")
+            relay_path = os.path.join(tmp, "relay.sqlite")
+            migrations.migrate(db_path)
+            relay.init(relay_path)
+            lock = threading.Lock()
+
+            def db_fn():
+                return migrations.connect(db_path)
+
+            email = "dave@hust.edu.cn"
+            owner_ref = owner_ref_of("email", email)
+            with db_fn() as conn:
+                conn.execute("BEGIN IMMEDIATE")
+                conn.execute(
+                    "INSERT INTO org_whitelist_entries (org_id, email_norm, name, degree, created_at) "
+                    "VALUES (?, ?, '大卫', '本科', 1)",
+                    (config.PILOT_ORG["id"], email),
+                )
+                conn.execute(
+                    "INSERT INTO users (id, display_name, created_at) VALUES ('u_dave', '大卫', 1)"
+                )
+                conn.execute(
+                    "INSERT INTO org_memberships (org_id, user_id, role, admission_status, external_ref, email, name, joined_at) "
+                    "VALUES (?, 'u_dave', 'org_member', 'active', 'email:dave', ?, '大卫', 1)",
+                    (config.PILOT_ORG["id"], email),
+                )
+                conn.execute(
+                    "INSERT INTO students (owner_ref, mode, identity, pw_salt, pw_hash, balance, spent, "
+                    "created_at, user_id, org_id, degree, risk_status) "
+                    "VALUES (?, 'email', ?, '00', '00', 1000000, 0, 1, 'u_dave', ?, '本科', 'normal')",
+                    (owner_ref, email, config.PILOT_ORG["id"]),
+                )
+                conn.execute("COMMIT")
+
+            with mock.patch.object(portal_service, "_get_owner_telemetry", return_value={
+                "today_tokens": 205_000, "distinct_ips_24h": 12,
+            }):
+                portal_service.evaluate_risk_and_daily_caps(db_fn, lock, relay_path)
+
+            with db_fn() as conn:
+                stu = conn.execute("SELECT risk_status FROM students WHERE owner_ref = ?", (owner_ref,)).fetchone()
+                alert = conn.execute("SELECT alert_type, status FROM risk_alerts WHERE user_id = 'u_dave'").fetchone()
+                self.assertEqual(stu["risk_status"], "daily_capped")
+                self.assertEqual(alert["alert_type"], "疑似 Key 倒卖 / 多人共享")
+                self.assertEqual(alert["status"], "open")
+
+            # 次日 today_tokens 归零后自动恢复为 normal
+            with mock.patch.object(portal_service, "_get_owner_telemetry", return_value={
+                "today_tokens": 0, "distinct_ips_24h": 1,
+            }):
+                portal_service.evaluate_risk_and_daily_caps(db_fn, lock, relay_path)
+
+            with db_fn() as conn:
+                stu = conn.execute("SELECT risk_status FROM students WHERE owner_ref = ?", (owner_ref,)).fetchone()
+                self.assertEqual(stu["risk_status"], "normal")
+
+    def test_key_reveal_rate_limit_multipart_import_and_reject_and_config_host(self):
+        with DemoServer(env_overrides={
+            "OTP_DEV_MODE": "1",
+            "OTP_DEV_CODE": "998877",
+            "PUBLIC_RELAY_BASE_URL": "http://14.103.80.52/v1",
+        }) as server:
+            admin = server.admin_token()
+            code, cfg = server.get("/api/v1/config")
+            self.assertEqual(code, 200)
+            self.assertEqual(cfg["relayBaseUrl"], "http://14.103.80.52/v1")
+
+            # multipart/form-data 导入白名单
+            boundary = "----HuanxiBoundary123"
+            csv_payload = "email,name,degree\neve@whu.edu.cn,伊芙,博士\n".encode("utf-8")
+            mp_body = (
+                f"--{boundary}\r\n"
+                f'Content-Disposition: form-data; name="file"; filename="roster.csv"\r\n'
+                f"Content-Type: text/csv\r\n\r\n"
+            ).encode("utf-8") + csv_payload + f"\r\n--{boundary}--\r\n".encode("utf-8")
+            whu_id = next(c["orgId"] for c in cfg["colleges"] if c["slug"] == "whu-cs")
+            code, mp_res = server.request(
+                "POST",
+                f"/api/v1/ops/whitelist/import?orgId={whu_id}",
+                raw=mp_body,
+                token=admin,
+                content_type=f"multipart/form-data; boundary={boundary}",
+            )
+            self.assertEqual(code, 200, mp_res)
+            self.assertEqual(mp_res["importedCount"], 1)
+
+            # eve 登录并测试 /api/v1/ops/admissions 统计及 reject 流程
+            server.post("/api/v1/auth/email/send-code", {"orgSlug": "whu-cs", "email": "eve@whu.edu.cn"})
+            code, eve = server.post("/api/v1/auth/email/verify", {
+                "orgSlug": "whu-cs",
+                "email": "eve@whu.edu.cn",
+                "code": "998877",
+                "requestId": "eve-1",
+            })
+            self.assertEqual(code, 200, eve)
+            self.assertEqual(eve["user"]["admissionStatus"], "active")
+            eve_id = eve["user"]["userId"]
+
+            # 待核验用户 frank@whu.edu.cn 被 reject 后会话立即失效
+            server.post("/api/v1/auth/email/send-code", {"orgSlug": "whu-cs", "email": "frank@whu.edu.cn"})
+            code, frank = server.post("/api/v1/auth/email/verify", {
+                "orgSlug": "whu-cs",
+                "email": "frank@whu.edu.cn",
+                "code": "998877",
+                "requestId": "frank-1",
+            })
+            self.assertEqual(code, 200, frank)
+            frank_id = frank["user"]["userId"]
+
+            code, adm_list = server.get(f"/api/v1/ops/admissions?orgId={whu_id}", admin)
+            self.assertEqual(code, 200, adm_list)
+            self.assertEqual(adm_list["stats"]["activeCount"], 1)
+            self.assertEqual(adm_list["stats"]["pendingCount"], 1)
+            self.assertEqual(adm_list["stats"]["pgCount"], 1)
+
+            code, rej = server.post(
+                f"/api/v1/ops/admissions/{frank_id}/reject",
+                {"orgId": whu_id},
+                admin,
+            )
+            self.assertEqual(code, 200, rej)
+            code, _ = server.get("/api/v1/portal/overview", frank["token"])
+            self.assertEqual(code, 401)
+
+            # PUT policy 更新
+            code, pol = server.request(
+                "PUT",
+                f"/api/v1/admin/colleges/{whu_id}/policy",
+                body={"initialMemberQuota": 1_500_000, "dailyMemberLimit": 300_000},
+                token=admin,
+            )
+            self.assertEqual(code, 200, pol)
+            self.assertEqual(pol["policy"]["dailyMemberLimit"], 300_000)
+
+            # eve 未挂载 relay-sync 的 reveal_active_key 时降级 503；挂载后限流 10 次/分
+            code, no_reveal = server.post("/api/v1/key/reveal", {}, eve["token"])
+            self.assertEqual(code, 503, no_reveal)
+
+            # 用进程内 portal_service.key_reveal 验证 reveal 成功 + 10 次/分限流 + 审计不含明文
+            lock = threading.Lock()
+            db_fn = lambda: migrations.connect(server.db_path)
+            principal = {
+                "kind": "user", "user_id": eve_id, "role": "org_member",
+                "org_id": whu_id, "admission_status": "active",
+                "owner_ref": owner_ref_of("email", "eve@whu.edu.cn"),
+            }
+            with mock.patch.object(relay, "reveal_active_key", create=True,
+                                   return_value={"key": "sk-secret-plain-value", "hint": "sk-s…alue"}):
+                for _ in range(10):
+                    rc, rdata = portal_service.key_reveal(db_fn, lock, server.relay_path, principal)
+                    self.assertEqual(rc, 200, rdata)
+                    self.assertEqual(rdata["key"], "sk-secret-plain-value")
+                rc11, rdata11 = portal_service.key_reveal(db_fn, lock, server.relay_path, principal)
+                self.assertEqual(rc11, 429, rdata11)
+            with db_fn() as conn:
+                meta = conn.execute(
+                    "SELECT metadata_json FROM audit_events WHERE actor_user_id = ? AND action = 'key.reveal' LIMIT 1",
+                    (eve_id,),
+                ).fetchone()[0]
+                self.assertNotIn("sk-secret-plain-value", meta)
+
+
+if __name__ == "__main__":
+    unittest.main()

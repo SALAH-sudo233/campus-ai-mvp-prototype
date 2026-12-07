@@ -424,6 +424,110 @@ def _migration_12(conn):
                       now, user_id, org_id if role != authz.PLATFORM_ADMIN else None))
 
 
+def _migration_13(conn):
+    conn.execute("""CREATE TABLE IF NOT EXISTS org_email_domains (
+        org_id TEXT NOT NULL REFERENCES organizations(id),
+        domain_suffix TEXT NOT NULL,
+        PRIMARY KEY(org_id, domain_suffix))""")
+    pilot_id = _ensure_org(conn)
+    conn.execute("INSERT OR IGNORE INTO org_email_domains (org_id, domain_suffix) VALUES (?, ?)",
+                 (pilot_id, config.PILOT_EMAIL_SUFFIX))
+    whu_id = ensure_org(
+        conn, config.WHU_ORG["slug"], config.WHU_ORG["name"],
+        config.WHU_ORG["admin_label"], config.WHU_ORG["member_label"],
+        quota_limit=config.WHU_ORG["quota_limit"],
+    )
+    conn.execute("INSERT OR IGNORE INTO org_email_domains (org_id, domain_suffix) VALUES (?, ?)",
+                 (whu_id, config.WHU_ORG["email_suffix"]))
+
+    policy_cols = _columns(conn, "org_policies")
+    for name, ddl in (
+        ("initial_member_quota", "INTEGER NOT NULL DEFAULT %d" % config.V1_INITIAL_MEMBER_QUOTA),
+        ("daily_member_limit", "INTEGER NOT NULL DEFAULT %d" % config.V1_DAILY_MEMBER_LIMIT),
+        ("incentive_pool_total", "INTEGER NOT NULL DEFAULT %d" % config.V1_INCENTIVE_POOL_TOTAL),
+        ("warn_threshold_pct", "INTEGER NOT NULL DEFAULT %d" % config.V1_WARN_THRESHOLD_PCT),
+        ("max_24h_ips", "INTEGER NOT NULL DEFAULT %d" % config.V1_MAX_24H_IPS),
+    ):
+        if name not in policy_cols:
+            conn.execute("ALTER TABLE org_policies ADD COLUMN %s %s" % (name, ddl))
+    conn.execute("INSERT OR IGNORE INTO org_policies (org_id, trend_days, updated_at) "
+                 "SELECT id, 90, ? FROM organizations", (time.time(),))
+
+    conn.execute("""CREATE TABLE IF NOT EXISTS email_otp_codes (
+        id TEXT PRIMARY KEY,
+        org_id TEXT NOT NULL,
+        email_norm TEXT NOT NULL,
+        code_hash TEXT NOT NULL,
+        client_ip TEXT,
+        attempts INTEGER NOT NULL DEFAULT 0,
+        expires_at REAL NOT NULL,
+        consumed_at REAL,
+        created_at REAL NOT NULL)""")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_otp_org_email_time "
+                 "ON email_otp_codes(org_id, email_norm, created_at DESC)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_otp_ip_time "
+                 "ON email_otp_codes(client_ip, created_at DESC)")
+
+    conn.execute("""CREATE TABLE IF NOT EXISTS org_whitelist_entries (
+        org_id TEXT NOT NULL,
+        email_norm TEXT NOT NULL,
+        student_id TEXT,
+        name TEXT NOT NULL,
+        degree TEXT NOT NULL DEFAULT '本科',
+        batch_id TEXT,
+        matched_user_id TEXT,
+        created_at REAL NOT NULL,
+        PRIMARY KEY(org_id, email_norm))""")
+
+    conn.execute("""CREATE TABLE IF NOT EXISTS user_credentials (
+        user_id TEXT PRIMARY KEY REFERENCES users(id),
+        username TEXT NOT NULL UNIQUE,
+        pw_salt TEXT NOT NULL,
+        pw_hash TEXT NOT NULL,
+        updated_at REAL NOT NULL)""")
+
+    student_cols = _columns(conn, "students")
+    for name, ddl in (
+        ("degree", "TEXT DEFAULT '本科'"),
+        ("risk_status", "TEXT NOT NULL DEFAULT 'normal'"),
+        ("risk_reason", "TEXT"),
+        ("frozen_at", "REAL"),
+    ):
+        if name not in student_cols:
+            conn.execute("ALTER TABLE students ADD COLUMN %s %s" % (name, ddl))
+
+    conn.execute("""CREATE TABLE IF NOT EXISTS risk_alerts (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL REFERENCES users(id),
+        org_id TEXT NOT NULL REFERENCES organizations(id),
+        owner_ref TEXT NOT NULL,
+        level TEXT NOT NULL,
+        alert_type TEXT NOT NULL,
+        evidence TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'open',
+        created_at REAL NOT NULL,
+        resolved_at REAL,
+        resolved_by TEXT)""")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_risk_alerts_org_status "
+                 "ON risk_alerts(org_id, status, created_at DESC)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_risk_alerts_user "
+                 "ON risk_alerts(user_id, created_at DESC)")
+
+    conn.execute("""CREATE TABLE IF NOT EXISTS risk_appeals (
+        id TEXT PRIMARY KEY,
+        alert_id TEXT,
+        user_id TEXT NOT NULL REFERENCES users(id),
+        org_id TEXT NOT NULL REFERENCES organizations(id),
+        content TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'pending',
+        reviewer_id TEXT,
+        reviewer_note TEXT,
+        created_at REAL NOT NULL,
+        reviewed_at REAL)""")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_risk_appeals_user "
+                 "ON risk_appeals(user_id, status, created_at DESC)")
+
+
 MIGRATIONS = [
     (1, "legacy-schema", _migration_1),
     (2, "org-schema", _migration_2),
@@ -440,6 +544,7 @@ MIGRATIONS = [
     (10, "personal-access-tokens", _migration_10),
     (11, "work-rewards", _migration_11),
     (12, "four-end-roles-and-identities", _migration_12),
+    (13, "v1-auth-portal", _migration_13),
 ]
 
 
