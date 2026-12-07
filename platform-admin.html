@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>浣溪AI Lab · 平台管理端</title>
   <script src="./tailwindcss.min.js"></script>
+  <script src="./portal-api.js"></script>
   <style>
     :root {
       --bg-canvas: #F5F7FB;
@@ -205,8 +206,8 @@
 </head>
 <body class="antialiased min-h-screen flex flex-col">
 
-  <!-- Top 32px Prototype Switcher Bar -->
-  <div class="h-8 bg-[#1E1D3A] text-slate-300 text-[11px] px-4 flex items-center justify-between shrink-0 border-b border-white/10">
+  <!-- Top 32px Prototype Switcher Bar (hidden unless ?proto_debug=1) -->
+  <div id="protoSwitcherBar" class="hidden h-8 bg-[#1E1D3A] text-slate-300 text-[11px] px-4 flex items-center justify-between shrink-0 border-b border-white/10">
     <div class="flex items-center gap-1.5 sm:gap-2 overflow-x-auto no-scrollbar whitespace-nowrap">
       <a href="./overview.html" class="px-1.5 py-0.5 rounded hover:bg-white/10 text-slate-200 font-medium transition">✦ 原型总览</a>
       <span class="text-slate-600">|</span>
@@ -221,8 +222,37 @@
   <!-- Toast -->
   <div id="toast" class="fixed top-11 left-1/2 -translate-x-1/2 z-50 px-3.5 py-2 rounded-lg text-xs font-medium shadow-lg pointer-events-none opacity-0 -translate-y-2" style="background:#1E2238; color:#FFFFFF;"></div>
 
+  <!-- Staff Login Gate -->
+  <div id="adminAuthGate" class="flex-1 flex items-center justify-center p-6">
+    <div class="adm-panel w-full max-w-sm p-6 space-y-5">
+      <div class="flex items-center justify-between">
+        <div class="flex items-center gap-2">
+          <span class="w-7 h-7 rounded-lg bg-[#624AFF] text-white inline-flex items-center justify-center font-bold text-xs">✦</span>
+          <span class="text-sm font-bold text-[#1E2238]">浣溪AI Lab</span>
+        </div>
+        <span class="adm-badge" style="background:#F1F1FD; color:#624AFF;">平台管理端</span>
+      </div>
+      <div>
+        <h1 class="text-lg font-bold text-[#1E2238]">平台管理员登录</h1>
+        <p class="text-xs text-[#848CA4] mt-1">登录全平台治理控制台，管理合作学院、默认配额策略与风控审计。</p>
+      </div>
+      <form onsubmit="submitAdminLogin(event)" class="space-y-3.5 text-xs">
+        <div>
+          <label class="block font-medium text-[#4E5569] mb-1">管理员账号</label>
+          <input id="adminLoginUser" type="text" autocomplete="username" placeholder="输入平台管理员用户名" class="adm-input w-full px-3 py-2 mono" required />
+        </div>
+        <div>
+          <label class="block font-medium text-[#4E5569] mb-1">登录密码</label>
+          <input id="adminLoginPass" type="password" autocomplete="current-password" placeholder="输入登录口令" class="adm-input w-full px-3 py-2" required />
+        </div>
+        <div id="adminLoginError" class="hidden px-3 py-2 rounded-lg text-[11px] font-medium bg-[#FFF2F0] text-[#FF4D4F] border border-[#FFCCC7]"></div>
+        <button id="adminLoginBtn" type="submit" class="adm-btn-primary w-full py-2.5 text-xs font-semibold">登录平台管理端</button>
+      </form>
+    </div>
+  </div>
+
   <!-- App-Shell Console Skeleton -->
-  <div class="lg:h-[calc(100vh-32px)] flex flex-col lg:flex-row overflow-hidden">
+  <div id="adminConsoleShell" class="hidden flex-1 lg:h-screen flex flex-col lg:flex-row overflow-hidden">
 
     <!-- Left Edge-to-Edge Fixed Sidebar -->
     <aside class="w-full lg:w-[232px] shrink-0 bg-[#FAFBFF] border-b lg:border-b-0 lg:border-r border-[#E5E8F0] flex flex-col justify-between">
@@ -242,7 +272,7 @@
             <span class="w-1.5 h-1.5 rounded-full" style="background:var(--accent);"></span>
             <span>全平台治理</span>
           </span>
-          <span id="scopeCollegeCnt" class="mono text-[11px] text-[#848CA4]">2 所学院</span>
+          <span id="scopeCollegeCnt" class="mono text-[11px] text-[#848CA4]">0 所学院</span>
         </div>
 
         <!-- 4 Navigation Items -->
@@ -259,7 +289,7 @@
               <svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><path d="M5 21V7l8-4v18"/><path d="M19 21V11l-6-4"/><path d="M9 9v.01"/><path d="M9 13v.01"/><path d="M9 17v.01"/></svg>
               <span>合作学院</span>
             </span>
-            <span id="badgeColleges" class="mono text-[11px] px-1.5 py-0.5 rounded bg-[#EEF0F6] text-[#4E5569]">2</span>
+            <span id="badgeColleges" class="mono text-[11px] px-1.5 py-0.5 rounded bg-[#EEF0F6] text-[#4E5569]">0</span>
           </button>
 
           <button onclick="switchMenu('quota')" data-menu="quota" class="side-btn w-full px-2.5 py-2 flex items-center justify-between text-left shrink-0">
@@ -267,7 +297,7 @@
               <svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12V7H5a2 2 0 0 1 0-4h14v4"/><path d="M3 5v14a2 2 0 0 0 2 2h16v-5"/><path d="M18 12a2 2 0 0 0 0 4h4v-4Z"/></svg>
               <span>额度与审批</span>
             </span>
-            <span id="badgeApprovals" class="mono text-[11px] px-1.5 py-0.5 rounded font-medium" style="background:var(--warn-soft); color:var(--warn);">2</span>
+            <span id="badgeApprovals" class="mono text-[11px] px-1.5 py-0.5 rounded font-medium" style="background:var(--warn-soft); color:var(--warn);">0</span>
           </button>
 
           <button onclick="switchMenu('audit')" data-menu="audit" class="side-btn w-full px-2.5 py-2 flex items-center justify-between text-left shrink-0">
@@ -275,18 +305,21 @@
               <svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="M12 8v4"/><path d="M12 16h.01"/></svg>
               <span>风控与审计</span>
             </span>
-            <span id="badgeAlerts" class="mono text-[11px] px-1.5 py-0.5 rounded font-semibold" style="background:var(--coral-soft); color:var(--coral);">2</span>
+            <span id="badgeAlerts" class="mono text-[11px] px-1.5 py-0.5 rounded font-semibold" style="background:var(--coral-soft); color:var(--coral);">0</span>
           </button>
         </nav>
       </div>
 
       <!-- Bottom Admin Footer -->
-      <div class="hidden lg:flex p-3 border-t border-[#E5E8F0] items-center gap-2.5 text-xs">
-        <span class="w-7 h-7 rounded-md bg-[#1E2238] text-white mono text-[11px] font-semibold inline-flex items-center justify-center shrink-0">OC</span>
-        <div class="min-w-0">
-          <div class="mono font-medium text-[#1E2238] truncate">ouyangchao</div>
-          <div class="text-[11px] text-[#848CA4]">超级管理员</div>
+      <div class="p-3 border-t border-[#E5E8F0] flex items-center justify-between gap-2 text-xs">
+        <div class="flex items-center gap-2.5 min-w-0">
+          <span id="adminUserInitial" class="w-7 h-7 rounded-md bg-[#1E2238] text-white mono text-[11px] font-semibold inline-flex items-center justify-center shrink-0">AD</span>
+          <div class="min-w-0">
+            <div id="adminUsernameDisplay" class="mono font-medium text-[#1E2238] truncate">—</div>
+            <div class="text-[11px] text-[#848CA4]">超级管理员</div>
+          </div>
         </div>
+        <button onclick="adminLogout()" class="text-[11px] text-[#FF4D4F] hover:underline shrink-0 font-medium">退登</button>
       </div>
     </aside>
 
@@ -313,30 +346,30 @@
                   <span class="adm-badge" style="background:#F1F1FD; color:#624AFF;">多租户</span>
                 </div>
                 <div class="text-2xl font-semibold mono text-[#1E2238]">
-                  <span id="kpiCollegeCnt">2</span> <span class="text-xs font-normal text-[#848CA4]">所</span>
+                  <span id="kpiCollegeCnt">0</span> <span class="text-xs font-normal text-[#848CA4]">所</span>
                 </div>
-                <div class="text-[11px] text-[#848CA4] truncate">华科软件 · 武大计院</div>
+                <div id="kpiCollegeSubline" class="text-[11px] text-[#848CA4] truncate">—</div>
               </div>
 
               <div class="adm-panel p-4 space-y-2">
                 <div class="flex items-center justify-between text-xs text-[#848CA4]">
                   <span>认证学生</span>
-                  <span class="adm-badge mono" style="background:var(--accent-soft); color:var(--accent-ink);">+64</span>
+                  <span class="adm-badge mono" style="background:var(--accent-soft); color:var(--accent-ink);">全平台</span>
                 </div>
-                <div class="text-2xl font-semibold mono text-[#1E2238]">918</div>
-                <div class="text-[11px] text-[#848CA4]">本周新增认证 64 人</div>
+                <div id="kpiTotalStudents" class="text-2xl font-semibold mono text-[#1E2238]">0</div>
+                <div class="text-[11px] text-[#848CA4]">各合作学院已准入成员总数</div>
               </div>
 
               <div class="adm-panel p-4 space-y-2">
                 <div class="flex items-center justify-between text-xs text-[#848CA4]">
                   <span>总预算消耗</span>
-                  <span id="kpiBudgetPctLabel" class="mono text-[11px] font-medium text-[#1E2238]">61.5%</span>
+                  <span id="kpiBudgetPctLabel" class="mono text-[11px] font-medium text-[#1E2238]">0.0%</span>
                 </div>
                 <div id="kpiBudgetUsedText" class="text-2xl font-semibold mono text-[#1E2238]">
-                  246.2M <span class="text-xs font-normal text-[#848CA4]">/ 400M</span>
+                  0.0M <span class="text-xs font-normal text-[#848CA4]">/ 0M</span>
                 </div>
                 <div class="h-1.5 rounded-full bg-[#EEF0F6] overflow-hidden">
-                  <div id="kpiBudgetBar" class="h-full rounded-full" style="width:61.5%; background:var(--primary);"></div>
+                  <div id="kpiBudgetBar" class="h-full rounded-full" style="width:0%; background:var(--primary);"></div>
                 </div>
               </div>
 
@@ -345,8 +378,8 @@
                   <span>待处置风控告警</span>
                   <span class="text-[11px] font-medium" style="color:var(--coral);">去处置 →</span>
                 </div>
-                <div id="kpiAlertCnt" class="text-2xl font-semibold mono" style="color:var(--coral);">2</div>
-                <div class="text-[11px]" style="color:var(--coral);">跨多 IP 疑似共享 · 高频重置</div>
+                <div id="kpiAlertCnt" class="text-2xl font-semibold mono" style="color:var(--coral);">0</div>
+                <div id="kpiAlertSubline" class="text-[11px]" style="color:var(--coral);">跨多 IP 疑似共享 · 高频重置</div>
               </div>
             </div>
 
@@ -479,8 +512,16 @@
                   <input id="polTermBudget" type="number" value="300000000" class="adm-input w-full px-3 py-2 mono" />
                 </div>
                 <div>
+                  <label class="block font-medium text-[#4E5569] mb-1.5">学院激励池总额 (Token)</label>
+                  <input id="polPoolTotal" type="number" value="20000000" class="adm-input w-full px-3 py-2 mono" />
+                </div>
+                <div>
                   <label class="block font-medium text-[#4E5569] mb-1.5">预算与激励池预警阈值 (%)</label>
                   <input id="polWarnPct" type="number" value="80" class="adm-input w-full px-3 py-2 mono" />
+                </div>
+                <div>
+                  <label class="block font-medium text-[#4E5569] mb-1.5">24h 跨 IP 风控告警阈值 (个)</label>
+                  <input id="polMax24hIps" type="number" value="8" class="adm-input w-full px-3 py-2 mono" />
                 </div>
               </div>
             </div>
@@ -588,11 +629,17 @@
       <div class="space-y-3">
         <div>
           <label class="block font-medium text-[#4E5569] mb-1">学校与学院名称</label>
-          <input id="ncName" type="text" placeholder="例如：华中科技大学计算机学院" class="adm-input w-full px-3 py-2" />
+          <input id="ncName" type="text" placeholder="例如：东南大学计算机学院" class="adm-input w-full px-3 py-2" />
         </div>
-        <div>
-          <label class="block font-medium text-[#4E5569] mb-1">教育邮箱后缀</label>
-          <input id="ncDomain" type="text" placeholder="例如：@hust.edu.cn" class="adm-input w-full px-3 py-2 mono" />
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block font-medium text-[#4E5569] mb-1">学院标识 (slug，可选)</label>
+            <input id="ncSlug" type="text" placeholder="如 seu-cs" class="adm-input w-full px-3 py-2 mono" />
+          </div>
+          <div>
+            <label class="block font-medium text-[#4E5569] mb-1">教育邮箱后缀</label>
+            <input id="ncDomain" type="text" placeholder="例如：@seu.edu.cn" class="adm-input w-full px-3 py-2 mono" />
+          </div>
         </div>
         <div class="grid grid-cols-2 gap-3">
           <div>
@@ -607,7 +654,21 @@
       </div>
       <div class="flex justify-end gap-2 pt-1">
         <button onclick="closeNewCollegeModal()" class="adm-btn px-3.5 py-1.5">取消</button>
-        <button onclick="createNewCollege()" class="adm-btn-primary px-4 py-1.5">开通并生成账号</button>
+        <button id="createCollegeBtn" onclick="createNewCollege()" class="adm-btn-primary px-4 py-1.5">开通并生成账号</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- One-time Staff Credentials Modal -->
+  <div id="credentialsModal" class="hidden fixed inset-0 z-50 drawer-backdrop flex items-center justify-center p-4" onclick="if(event.target===this) closeCredentialsModal()">
+    <div class="bg-white rounded-xl border border-[#E5E8F0] shadow-xl w-full max-w-md p-5 space-y-4 text-xs">
+      <div>
+        <h3 id="credModalTitle" class="text-sm font-semibold text-[#1E2238]">一次性校方初始口令</h3>
+        <p class="text-[11px] text-[#848CA4] mt-1">出于安全策略，明文口令仅在本次生成或重置时展示一次，请立即复制保存。</p>
+      </div>
+      <div id="credModalList" class="space-y-2.5"></div>
+      <div class="flex justify-end pt-1">
+        <button onclick="closeCredentialsModal()" class="adm-btn-primary px-4 py-1.5">我已保存</button>
       </div>
     </div>
   </div>
@@ -616,7 +677,8 @@
     let activeMenu = 'overview';
     let quotaSub = 'approvals';
     let auditSub = 'risks';
-    let freezeTargetId = null;
+    let freezeTargetAlertId = null;
+    let freezeTargetUserId = null;
     let approveTargetId = null;
 
     const MENU_TITLES = {
@@ -626,36 +688,203 @@
       audit: '风控与审计'
     };
 
-    let talents = [
-      { name: '林知行', college: '华科软件 · 本科大三', email: 'linzhixing@hust.edu.cn', highlight: '4.82M · 先导挑战赛一等奖 · 精选', tagged: true },
-      { name: '周予安', college: '华科软件 · 研一', email: 'zhouyuan@hust.edu.cn', highlight: '4.26M · 论文精读卡片作者', tagged: false },
-      { name: '陈一鸣', college: '华科软件 · 本科大四', email: 'chenyiming@hust.edu.cn', highlight: '3.65M · 社团志愿核心 · 精选', tagged: false }
-    ];
+    const adminApi = PortalAPI.createClient({
+      scope: 'admin',
+      onUnauthorized: function () {
+        showAdminAuthGate('登录已过期，请重新登录');
+      }
+    });
 
-    let colleges = [
-      { id: 'c-1', name: '华中科技大学软件学院', domain: '@hust.edu.cn', status: '运行中', students: 642, works: 96, budgetUsed: 214.8, budgetTotal: 300, poolRemain: 2.5, poolFrozen: 3.5, poolIssued: 14.0, poolTotal: 20, collegeAcct: 'dean_hust_se', opsAcct: 'ops_hust_se_club', initQuota: 1000000, dailyCap: 200000, warnPct: 80 },
-      { id: 'c-2', name: '武汉大学计算机学院', domain: '@whu.edu.cn', status: '预置试跑', students: 276, works: 21, budgetUsed: 31.4, budgetTotal: 100, poolRemain: 8.0, poolFrozen: 0, poolIssued: 2.0, poolTotal: 10, collegeAcct: 'dean_whu_cs', opsAcct: 'ops_whu_cs_club', initQuota: 1000000, dailyCap: 200000, warnPct: 80 }
-    ];
+    function escHtml(s) {
+      return PortalAPI.escapeHtml(s);
+    }
 
-    let approvals = [
-      { id: 'REQ-1126-01', collegeId: 'c-1', college: '华中科技大学软件学院', amount: 10000000, poolLeft: '可用 2.5M / 冻结 3.5M / 总额 20M', budgetLeft: '85.2M', works30d: 96, reason: '12 月主题挑战赛预占与社团志愿者激励补充', time: '今日 09:40', status: 'pending' },
-      { id: 'REQ-1125-04', collegeId: 'c-2', college: '武汉大学计算机学院', amount: 5000000, poolLeft: '可用 8.0M / 冻结 0M / 总额 10M', budgetLeft: '68.6M', works30d: 21, reason: '首期校内主题挑战赛预算预占与志愿者激励', time: '昨日 17:15', status: 'pending' }
-    ];
+    function formatAdminTime(ts) {
+      if (!ts) return '—';
+      if (typeof ts === 'string' && isNaN(Number(ts))) return ts;
+      const ms = Number(ts) > 1e12 ? Number(ts) : Number(ts) * 1000;
+      const d = new Date(ms);
+      if (isNaN(d.getTime())) return String(ts);
+      const pad = n => String(n).padStart(2, '0');
+      return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    }
 
-    let risks = [
-      { id: 'r-1', level: 'high', type: '疑似 Key 倒卖 / 多人共享', target: 'zhangwei@hust.edu.cn', college: '华科软件学院', evidence: '24h 跨 19 个来源 IP · 连续调用 14h · 消耗 890K / 0 作品', status: 'open' },
-      { id: 'r-2', level: 'high', type: '高频异常重置 Key', target: 'liyang@hust.edu.cn', college: '华科软件学院', evidence: '7 天重置密钥 6 次 · 凌晨 2:00-5:00 突增调用 420K', status: 'open' },
-      { id: 'r-3', level: 'med', type: '校内发奖集中度稽核', target: 'ops_hust_se_club → wangxx@hust.edu.cn', college: '华科软件学院', evidence: '7 天内向同一邮箱连续发放 3 笔激励（累计 1.5M）', status: 'review' }
-    ];
+    let talents = [];
+    let colleges = [];
+    let approvals = [];
+    let risks = [];
+    let auditLogs = [];
 
-    let auditLogs = [
-      { time: '11-26 10:18', scope: '学生端', actor: 'zhangwei@hust.edu.cn', detail: '触发反倒卖规则：24h 来源 IP 数达到 19（阈值 8）', res: '高危告警' },
-      { time: '11-26 09:40', scope: '校内运营端', actor: 'ops_hust_se_club', detail: '提交追加激励池申请 #REQ-1126-01（+10,000,000 Token · 当前可用 2.5M / 冻结 3.5M）', res: '待审批' },
-      { time: '11-25 14:10', scope: '校内运营端', actor: 'ops_hust_se_club', detail: '上线「#第2期科研工具赛」并从学院激励池预占冻结 1,300,000 Token', res: '已预占' },
-      { time: '11-24 18:20', scope: '校内运营端', actor: 'ops_hust_se_club', detail: '先导期小应用挑战赛一等奖结算 +500,000（发放至 linzhixing@hust.edu.cn · 未用预占自动回池）', res: '已到账' },
-      { time: '11-23 15:02', scope: '学生端', actor: 'linzhixing@hust.edu.cn', detail: '重置个人 API Key（旧密钥 sk-hx******2a10 立即失效）', res: '成功' },
-      { time: '11-16 11:00', scope: '浣溪平台端', actor: 'ouyangchao', detail: '批复华科软件学院首期激励池 20,000,000 Token（单号 #REQ-1116-01）', res: '已生效' }
-    ];
+    function showAdminAuthGate(errMsg) {
+      document.getElementById('adminAuthGate').classList.remove('hidden');
+      document.getElementById('adminConsoleShell').classList.add('hidden');
+      const errEl = document.getElementById('adminLoginError');
+      if (errEl) {
+        errEl.textContent = errMsg || '';
+        errEl.classList.toggle('hidden', !errMsg);
+      }
+    }
+
+    function applyAdminStaffMeta(meta) {
+      const username = (meta && meta.username) || 'admin';
+      const nameEl = document.getElementById('adminUsernameDisplay');
+      const initEl = document.getElementById('adminUserInitial');
+      if (nameEl) nameEl.textContent = username;
+      if (initEl) initEl.textContent = username.slice(0, 2).toUpperCase();
+    }
+
+    async function submitAdminLogin(e) {
+      if (e) e.preventDefault();
+      const username = (document.getElementById('adminLoginUser').value || '').trim();
+      const password = (document.getElementById('adminLoginPass').value || '');
+      const errEl = document.getElementById('adminLoginError');
+      const btn = document.getElementById('adminLoginBtn');
+      if (errEl) errEl.classList.add('hidden');
+      if (!username || !password) return;
+      btn.disabled = true;
+      btn.textContent = '登录中...';
+      try {
+        const res = await adminApi.staffLogin({ username, password });
+        if (res.role !== 'platform_admin') {
+          throw new Error('请使用平台超级管理员账号登录');
+        }
+        adminApi.setToken(res.token, false);
+        adminApi.setStaffMeta(res);
+        document.getElementById('adminLoginPass').value = '';
+        await enterAdminConsole(res);
+      } catch (err) {
+        if (errEl) {
+          errEl.textContent = err.message || '登录失败';
+          errEl.classList.remove('hidden');
+        }
+        showToast(err.message || '登录失败');
+      } finally {
+        btn.disabled = false;
+        btn.textContent = '登录平台管理端';
+      }
+    }
+
+    async function adminLogout() {
+      await adminApi.logout();
+      colleges = [];
+      risks = [];
+      auditLogs = [];
+      approvals = [];
+      showAdminAuthGate('');
+      showToast('已退出平台管理端');
+    }
+
+    async function enterAdminConsole(meta) {
+      document.getElementById('adminAuthGate').classList.add('hidden');
+      document.getElementById('adminConsoleShell').classList.remove('hidden');
+      applyAdminStaffMeta(meta || adminApi.getStaffMeta());
+      switchMenu('overview');
+      await refreshAllAdminData();
+    }
+
+    async function refreshAllAdminData() {
+      await Promise.all([
+        loadAdminColleges(),
+        loadAdminRiskAlerts(),
+        loadAdminAuditEvents()
+      ]);
+      renderBadges();
+      renderHeaderBar();
+      if (activeMenu === 'overview') {
+        renderOverviewColleges();
+        renderTalents();
+      } else if (activeMenu === 'colleges') {
+        renderColleges();
+      } else if (activeMenu === 'quota') {
+        setQuotaSub(quotaSub);
+      } else if (activeMenu === 'audit') {
+        renderRisks();
+        renderAuditLogs();
+      }
+    }
+
+    async function loadAdminColleges() {
+      try {
+        const res = await adminApi.getAdminColleges();
+        const raw = Array.isArray(res.colleges) ? res.colleges : [];
+        colleges = raw.map(c => {
+          const budgetTotal = +((Number(c.quotaLimit || 0)) / 1000000).toFixed(1);
+          const budgetUsed = +((Number(c.totalUsed || 0)) / 1000000).toFixed(2);
+          const poolTotal = +((Number(c.incentivePoolTotal || 0)) / 1000000).toFixed(1);
+          const poolIssued = +((Number(c.poolIssued || 0)) / 1000000).toFixed(2);
+          const poolRemain = Math.max(0, +(poolTotal - poolIssued).toFixed(2));
+          return {
+            id: c.orgId || c.id,
+            slug: c.slug || '',
+            name: c.name || '',
+            domain: c.emailSuffix || '',
+            status: c.status === 'active' ? '运行中' : (c.status || '运行中'),
+            students: Number(c.studentCount || 0),
+            works: Number(c.worksCount || 0),
+            budgetUsed,
+            budgetTotal,
+            quotaLimit: Number(c.quotaLimit || 100000000),
+            poolRemain,
+            poolFrozen: 0,
+            poolIssued,
+            poolTotal,
+            incentivePoolTotal: Number(c.incentivePoolTotal || 20000000),
+            collegeAcct: c.deanUsername || ('dean_' + (c.slug || '')),
+            opsAcct: c.opsUsername || ('ops_' + (c.slug || '')),
+            initQuota: Number(c.initialMemberQuota || 1000000),
+            dailyCap: Number(c.dailyMemberLimit || 200000),
+            warnPct: Number(c.warnThresholdPct || 80),
+            max24hIps: Number(c.max24hIps || 8)
+          };
+        });
+        populatePolicySelect();
+      } catch (err) {
+        showToast(err.message || '加载合作学院列表失败');
+      }
+    }
+
+    async function loadAdminRiskAlerts() {
+      try {
+        const res = await adminApi.getAdminRiskAlerts();
+        const raw = Array.isArray(res.alerts) ? res.alerts : [];
+        risks = raw.map(a => ({
+          id: a.id || a.alertId,
+          userId: a.userId || '',
+          orgId: a.orgId || '',
+          level: a.level || 'high',
+          type: a.alertType || a.type || '异常风控告警',
+          target: a.targetEmail || a.target || a.targetName || a.userId || '',
+          targetName: a.targetName || '',
+          college: a.orgName || a.college || '',
+          evidence: a.evidence || '',
+          status: a.status || 'open',
+          riskStatus: a.riskStatus || 'normal',
+          appealContent: a.appealContent || '',
+          appealStatus: a.appealStatus || '',
+          appealCreatedAt: a.appealCreatedAt || null,
+          createdAt: a.createdAt || null
+        }));
+      } catch (err) {
+        showToast(err.message || '加载风控告警失败');
+      }
+    }
+
+    async function loadAdminAuditEvents() {
+      try {
+        const res = await adminApi.getAdminAuditEvents();
+        const raw = Array.isArray(res.events) ? res.events : [];
+        auditLogs = raw.map(ev => ({
+          id: ev.id,
+          time: formatAdminTime(ev.createdAt),
+          scope: ev.scope || (ev.actorRole === 'org_member' ? '学生端' : (ev.actorRole === 'platform_admin' ? '浣溪平台端' : '校内运营端')),
+          actor: ev.actorLabel || ev.actorUserId || ev.actorRole || 'system',
+          detail: ev.detail || ev.action || '',
+          res: ev.result || '成功'
+        }));
+      } catch (err) {
+        showToast(err.message || '加载操作审计日志失败');
+      }
+    }
 
     function showToast(msg) {
       const el = document.getElementById('toast');
@@ -737,31 +966,45 @@
       document.getElementById('scopeCollegeCnt').textContent = colCnt + ' 所学院';
       document.getElementById('kpiCollegeCnt').textContent = colCnt;
 
+      const subEl = document.getElementById('kpiCollegeSubline');
+      if (subEl) {
+        subEl.textContent = colleges.length ? colleges.map(c => c.name).slice(0, 3).join(' · ') : '暂无合作学院';
+      }
+
+      const totalStu = colleges.reduce((s, c) => s + (c.students || 0), 0);
+      const stuEl = document.getElementById('kpiTotalStudents');
+      if (stuEl) stuEl.textContent = PortalAPI.formatNum(totalStu);
+
       const totalUsed = colleges.reduce((s, c) => s + c.budgetUsed, 0);
       const totalCap = colleges.reduce((s, c) => s + c.budgetTotal, 0);
       const pct = totalCap > 0 ? ((totalUsed / totalCap) * 100).toFixed(1) : '0.0';
       document.getElementById('kpiBudgetPctLabel').textContent = pct + '%';
-      document.getElementById('kpiBudgetUsedText').innerHTML = `${totalUsed.toFixed(1)}M <span class="text-xs font-normal text-[#848CA4]">/ ${totalCap}M</span>`;
+      document.getElementById('kpiBudgetUsedText').innerHTML = `${totalUsed.toFixed(1)}M <span class="text-xs font-normal text-[#848CA4]">/ ${totalCap.toFixed(0)}M</span>`;
       document.getElementById('kpiBudgetBar').style.width = Math.min(100, Number(pct)) + '%';
 
       const pendApp = approvals.filter(a => a.status === 'pending').length;
       document.getElementById('badgeApprovals').textContent = pendApp;
 
-      const openRisks = risks.filter(r => r.status === 'open').length;
+      const openRisks = risks.filter(r => r.status === 'open' || r.status === 'review' || r.riskStatus === 'frozen').length;
       document.getElementById('badgeAlerts').textContent = openRisks;
       document.getElementById('kpiAlertCnt').textContent = openRisks;
     }
 
     function renderOverviewColleges() {
-      document.getElementById('overviewCollegesBody').innerHTML = colleges.map(c => {
+      const tbody = document.getElementById('overviewCollegesBody');
+      if (!colleges.length) {
+        tbody.innerHTML = `<tr><td colspan="5" class="px-4 py-8 text-center text-[#848CA4]">暂无合作学院数据</td></tr>`;
+        return;
+      }
+      tbody.innerHTML = colleges.map(c => {
         const pct = c.budgetTotal > 0 ? ((c.budgetUsed / c.budgetTotal) * 100).toFixed(1) : '0.0';
         const lowPool = c.poolTotal > 0 && (c.poolRemain / c.poolTotal) <= 0.2;
         const poolText = `可用 ${c.poolRemain.toFixed(1)}M / 冻结 ${(c.poolFrozen || 0).toFixed(1)}M / 已发 ${(c.poolIssued || 0).toFixed(1)}M`;
         return `
           <tr>
             <td class="px-4 py-3">
-              <div class="font-medium text-[#1E2238]">${c.name}</div>
-              <div class="mono text-[11px] text-[#848CA4]">${c.domain}</div>
+              <div class="font-medium text-[#1E2238]">${escHtml(c.name)}</div>
+              <div class="mono text-[11px] text-[#848CA4]">${escHtml(c.domain)}</div>
             </td>
             <td class="px-3 py-3 mono text-[#4E5569]">${c.students} 人 / ${c.works} 件</td>
             <td class="px-3 py-3">
@@ -774,7 +1017,7 @@
               </div>
             </td>
             <td class="px-3 py-3 mono text-[11px]">
-              <span ${c.id === 'c-1' ? 'id="hustPoolOverviewLine"' : ''} style="color:${lowPool ? 'var(--warn)' : 'var(--accent-ink)'}; font-weight:500;">${poolText}</span>
+              <span style="color:${lowPool ? 'var(--warn)' : 'var(--accent-ink)'}; font-weight:500;">${escHtml(poolText)}</span>
             </td>
             <td class="px-4 py-3 text-right">
               <button onclick="switchMenu('colleges')" class="adm-btn px-2.5 py-1 text-[11px]">详情</button>
@@ -786,14 +1029,18 @@
 
     function renderTalents() {
       const taggedCnt = talents.filter(t => t.tagged).length;
-      document.getElementById('talentTaggedSummary').textContent = `已跟进 ${taggedCnt} / ${talents.length}`;
+      document.getElementById('talentTaggedSummary').textContent = talents.length ? `已跟进 ${taggedCnt} / ${talents.length}` : '暂无数据';
+      if (!talents.length) {
+        document.getElementById('talentPoolList').innerHTML = `<tr><td colspan="3" class="px-4 py-8 text-center text-[#848CA4]">暂无高潜人才推荐记录</td></tr>`;
+        return;
+      }
       document.getElementById('talentPoolList').innerHTML = talents.map((t, i) => `
         <tr>
           <td class="px-4 py-3">
-            <div class="font-medium text-[#1E2238]">${t.name}</div>
-            <div class="text-[11px] text-[#848CA4]">${t.college}</div>
+            <div class="font-medium text-[#1E2238]">${escHtml(t.name)}</div>
+            <div class="text-[11px] text-[#848CA4]">${escHtml(t.college)}</div>
           </td>
-          <td class="px-3 py-3 text-[11px] text-[#4E5569] mono">${t.highlight}</td>
+          <td class="px-3 py-3 text-[11px] text-[#4E5569] mono">${escHtml(t.highlight)}</td>
           <td class="px-4 py-3 text-right">
             <button onclick="talents[${i}].tagged=!talents[${i}].tagged; renderTalents(); showToast(talents[${i}].tagged?'已添加人才跟进标记':'已取消跟进标记')" class="${t.tagged ? 'adm-btn-soft' : 'adm-btn'} px-2.5 py-1 text-[11px] shrink-0">${t.tagged ? '★ 已跟进' : '+ 标记'}</button>
           </td>
@@ -807,7 +1054,13 @@
       const countEl = document.getElementById('collegeTableCount');
       if (countEl) countEl.textContent = `共 ${filtered.length} 所`;
 
-      document.getElementById('collegesList').innerHTML = filtered.map(c => {
+      const tbody = document.getElementById('collegesList');
+      if (!filtered.length) {
+        tbody.innerHTML = `<tr><td colspan="6" class="px-4 py-8 text-center text-[#848CA4]">暂无匹配学院</td></tr>`;
+        return;
+      }
+
+      tbody.innerHTML = filtered.map(c => {
         const pct = c.budgetTotal > 0 ? ((c.budgetUsed / c.budgetTotal) * 100).toFixed(1) : '0.0';
         const lowPool = c.poolTotal > 0 && (c.poolRemain / c.poolTotal) <= 0.2;
         const statusStyle = c.status === '运行中'
@@ -817,11 +1070,11 @@
           <tr>
             <td class="px-4 py-3">
               <div class="flex items-center gap-2">
-                <span class="font-semibold text-[#1E2238]">${c.name}</span>
-                <span class="adm-badge" style="${statusStyle}">${c.status}</span>
+                <span class="font-semibold text-[#1E2238]">${escHtml(c.name)}</span>
+                <span class="adm-badge" style="${statusStyle}">${escHtml(c.status)}</span>
               </div>
             </td>
-            <td class="px-3 py-3 mono text-[#4E5569]">${c.domain}</td>
+            <td class="px-3 py-3 mono text-[#4E5569]">${escHtml(c.domain)}</td>
             <td class="px-3 py-3">
               <div class="mono font-medium text-[#1E2238]">${c.budgetUsed} / ${c.budgetTotal}M <span class="text-[11px] font-normal text-[#848CA4]">(${pct}%)</span></div>
               <div class="w-28 h-1.5 rounded-full bg-[#EEF0F6] overflow-hidden mt-1">
@@ -833,70 +1086,137 @@
             </td>
             <td class="px-3 py-3">
               <div class="flex items-center gap-2">
-                <span class="mono text-[#1E2238]">${c.collegeAcct}</span>
-                <button onclick="resetAcctPwd('${c.collegeAcct}')" class="adm-btn px-2 py-0.5 text-[11px]">重置口令</button>
+                <span class="mono text-[#1E2238]">${escHtml(c.collegeAcct)}</span>
+                <button type="button" data-org-id="${escHtml(c.id)}" data-username="${escHtml(c.collegeAcct)}" data-role="college_viewer" class="adm-btn px-2 py-0.5 text-[11px] js-reset-pwd">重置口令</button>
               </div>
             </td>
             <td class="px-4 py-3">
               <div class="flex items-center gap-2">
-                <span class="mono text-[#1E2238]">${c.opsAcct}</span>
-                <button onclick="resetAcctPwd('${c.opsAcct}')" class="adm-btn px-2 py-0.5 text-[11px]">重置口令</button>
+                <span class="mono text-[#1E2238]">${escHtml(c.opsAcct)}</span>
+                <button type="button" data-org-id="${escHtml(c.id)}" data-username="${escHtml(c.opsAcct)}" data-role="org_operator" class="adm-btn px-2 py-0.5 text-[11px] js-reset-pwd">重置口令</button>
               </div>
             </td>
           </tr>
         `;
       }).join('');
+
+      tbody.querySelectorAll('.js-reset-pwd').forEach(btn => {
+        btn.addEventListener('click', () => resetAcctPwd(btn.dataset.orgId, btn.dataset.username, btn.dataset.role, btn));
+      });
     }
 
-    function resetAcctPwd(acct) {
-      auditLogs.unshift({ time: '刚刚', scope: '浣溪平台端', actor: 'ouyangchao', detail: `重置校方账号 ${acct} 登录口令`, res: '成功' });
-      showToast(`已重置 ${acct} 访问口令`);
+    function openCredentialsModal(title, items) {
+      document.getElementById('credModalTitle').textContent = title || '一次性校方初始口令';
+      const box = document.getElementById('credModalList');
+      box.innerHTML = (items || []).map((it, idx) => `
+        <div class="p-3 rounded-lg bg-[#FAFBFF] border border-[#E5E8F0] space-y-1.5">
+          <div class="flex items-center justify-between">
+            <span class="font-medium text-[#4E5569]">${escHtml(it.label)}</span>
+            <button type="button" data-cred-idx="${idx}" class="adm-btn px-2 py-0.5 text-[11px] js-copy-cred">复制账号密码</button>
+          </div>
+          <div class="mono text-[#1E2238] flex items-center justify-between gap-2">
+            <span>账号：<strong>${escHtml(it.username)}</strong></span>
+            <span>口令：<strong style="color:var(--primary);">${escHtml(it.password)}</strong></span>
+          </div>
+        </div>
+      `).join('');
+      box.querySelectorAll('.js-copy-cred').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const item = items[Number(btn.dataset.credIdx)];
+          if (!item) return;
+          PortalAPI.copyToClipboard(`账号: ${item.username}\n口令: ${item.password}`).then(() => {
+            showToast(`已复制 ${item.username} 登录凭证`);
+          });
+        });
+      });
+      document.getElementById('credentialsModal').classList.remove('hidden');
+    }
+
+    function closeCredentialsModal() {
+      document.getElementById('credentialsModal').classList.add('hidden');
+    }
+
+    async function resetAcctPwd(orgId, acct, role, btnEl) {
+      if (!orgId) return;
+      if (btnEl) { btnEl.disabled = true; btnEl.textContent = '重置中...'; }
+      try {
+        const res = await adminApi.resetCollegeStaffPassword(orgId, { username: acct, role: role });
+        openCredentialsModal('校方账号口令已重置（一次性展示）', [
+          {
+            label: role === 'college_viewer' ? '院方只读账号' : '校内运营账号',
+            username: res.username || acct,
+            password: res.password || ''
+          }
+        ]);
+        await loadAdminAuditEvents();
+        showToast(`已重置 ${res.username || acct} 登录口令`);
+      } catch (err) {
+        showToast(err.message || '重置口令失败');
+      } finally {
+        if (btnEl) { btnEl.disabled = false; btnEl.textContent = '重置口令'; }
+      }
     }
 
     function openNewCollegeModal() { document.getElementById('newCollegeModal').classList.remove('hidden'); }
     function closeNewCollegeModal() { document.getElementById('newCollegeModal').classList.add('hidden'); }
-    function createNewCollege() {
+
+    async function createNewCollege() {
       const name = document.getElementById('ncName').value.trim();
-      const domain = document.getElementById('ncDomain').value.trim() || '@edu.cn';
+      let slug = document.getElementById('ncSlug').value.trim().toLowerCase().replace(/[^a-z0-9-]/g, '-').replace(/^-+|-+$/g, '');
+      const domainRaw = document.getElementById('ncDomain').value.trim().toLowerCase();
+      const emailSuffix = domainRaw ? (domainRaw.startsWith('@') ? domainRaw : '@' + domainRaw) : '@edu.cn';
       const bud = Number(document.getElementById('ncBudget').value) || 150;
       const pool = Number(document.getElementById('ncPool').value) || 15;
       if (!name) { showToast('请输入学校与学院名称'); return; }
-      const slug = 'col_' + (colleges.length + 1);
-      colleges.push({
-        id: 'c-' + Date.now(),
-        name,
-        domain,
-        status: '新开通',
-        students: 0,
-        works: 0,
-        budgetUsed: 0,
-        budgetTotal: bud,
-        poolRemain: pool,
-        poolFrozen: 0,
-        poolIssued: 0,
-        poolTotal: pool,
-        collegeAcct: 'dean_' + slug,
-        opsAcct: 'ops_' + slug,
-        initQuota: 1000000,
-        dailyCap: 200000,
-        warnPct: 80
-      });
-      auditLogs.unshift({ time: '刚刚', scope: '浣溪平台端', actor: 'ouyangchao', detail: `开通合作学院「${name}」（总预算 ${bud}M / 初始激励池 ${pool}M）`, res: '成功' });
-      document.getElementById('ncName').value = '';
-      closeNewCollegeModal();
-      renderBadges();
-      renderHeaderBar();
-      renderColleges();
-      renderOverviewColleges();
-      populatePolicySelect();
-      showToast(`已开通「${name}」并生成校方账号`);
+      if (!emailSuffix.includes('.') || emailSuffix.length < 4) { showToast('请输入有效的教育邮箱后缀，如 @seu.edu.cn'); return; }
+      if (!slug) {
+        const domPart = emailSuffix.replace(/^@/, '').split('.')[0] || 'college';
+        slug = (domPart + '-' + Date.now().toString(36).slice(-4)).replace(/[^a-z0-9-]/g, '-');
+      }
+      const btn = document.getElementById('createCollegeBtn');
+      btn.disabled = true;
+      btn.textContent = '开通中...';
+      try {
+        const res = await adminApi.createAdminCollege({
+          name,
+          slug,
+          emailSuffix,
+          quotaLimit: Math.round(bud * 1000000),
+          initialMemberQuota: 1000000,
+          dailyMemberLimit: 200000,
+          incentivePoolTotal: Math.round(pool * 1000000),
+          warnThresholdPct: 80
+        });
+        document.getElementById('ncName').value = '';
+        document.getElementById('ncSlug').value = '';
+        closeNewCollegeModal();
+        await refreshAllAdminData();
+
+        const creds = res.initialCredentials || {};
+        const list = [];
+        if (creds.dean && creds.dean.username) {
+          list.push({ label: '院方只读账号 (dean_*)', username: creds.dean.username, password: creds.dean.password || '' });
+        }
+        if (creds.ops && creds.ops.username) {
+          list.push({ label: '校内运营账号 (ops_*)', username: creds.ops.username, password: creds.ops.password || '' });
+        }
+        if (list.length) {
+          openCredentialsModal(`「${name}」已开通 · 一次性初始口令`, list);
+        }
+        showToast(`已开通「${name}」并生成校方账号`);
+      } catch (err) {
+        showToast(err.message || '开通合作学院失败');
+      } finally {
+        btn.disabled = false;
+        btn.textContent = '开通并生成账号';
+      }
     }
 
     function populatePolicySelect() {
       const sel = document.getElementById('policyCollegeSelect');
       if (!sel) return;
       const prev = sel.value;
-      sel.innerHTML = colleges.map(c => `<option value="${c.id}">${c.name}</option>`).join('');
+      sel.innerHTML = colleges.map(c => `<option value="${escHtml(c.id)}">${escHtml(c.name)}</option>`).join('');
       if (prev && colleges.some(c => c.id === prev)) sel.value = prev;
       loadCollegePolicy();
     }
@@ -907,29 +1227,31 @@
       if (!col) return;
       document.getElementById('polInitQuota').value = col.initQuota || 1000000;
       document.getElementById('polDailyCap').value = col.dailyCap || 200000;
-      document.getElementById('polTermBudget').value = Math.round((col.budgetTotal || 300) * 1000000);
+      document.getElementById('polTermBudget').value = col.quotaLimit || Math.round((col.budgetTotal || 100) * 1000000);
+      document.getElementById('polPoolTotal').value = col.incentivePoolTotal || Math.round((col.poolTotal || 20) * 1000000);
       document.getElementById('polWarnPct').value = col.warnPct || 80;
+      document.getElementById('polMax24hIps').value = col.max24hIps || 8;
     }
 
-    function saveCollegePolicy() {
+    async function saveCollegePolicy() {
       const sel = document.getElementById('policyCollegeSelect');
       const col = colleges.find(c => c.id === sel.value) || colleges[0];
-      if (!col) return;
-      col.initQuota = Number(document.getElementById('polInitQuota').value) || 1000000;
-      col.dailyCap = Number(document.getElementById('polDailyCap').value) || 200000;
-      const termTokens = Number(document.getElementById('polTermBudget').value) || 300000000;
-      col.budgetTotal = +(termTokens / 1000000).toFixed(1);
-      col.warnPct = Number(document.getElementById('polWarnPct').value) || 80;
-      auditLogs.unshift({
-        time: '刚刚',
-        scope: '浣溪平台端',
-        actor: 'ouyangchao',
-        detail: `更新「${col.name}」配额策略（初始 ${col.initQuota.toLocaleString('zh-CN')} / 日上限 ${col.dailyCap.toLocaleString('zh-CN')} / 预警 ${col.warnPct}%）`,
-        res: '已生效'
-      });
-      renderBadges();
-      renderOverviewColleges();
-      showToast(`已保存「${col.name}」配额与限流配置`);
+      if (!col) { showToast('暂无可配置学院'); return; }
+      const payload = {
+        initialMemberQuota: Math.max(0, Math.floor(Number(document.getElementById('polInitQuota').value) || 1000000)),
+        dailyMemberLimit: Math.max(0, Math.floor(Number(document.getElementById('polDailyCap').value) || 200000)),
+        quotaLimit: Math.max(0, Math.floor(Number(document.getElementById('polTermBudget').value) || 100000000)),
+        incentivePoolTotal: Math.max(0, Math.floor(Number(document.getElementById('polPoolTotal').value) || 20000000)),
+        warnThresholdPct: Math.max(1, Math.min(100, Math.floor(Number(document.getElementById('polWarnPct').value) || 80))),
+        max24hIps: Math.max(1, Math.floor(Number(document.getElementById('polMax24hIps').value) || 8))
+      };
+      try {
+        await adminApi.updateCollegePolicy(col.id, payload);
+        await refreshAllAdminData();
+        showToast(`已保存「${col.name}」配额与限流配置`);
+      } catch (err) {
+        showToast(err.message || '保存策略失败');
+      }
     }
 
     function setQuotaSub(s) {
@@ -942,7 +1264,12 @@
     }
 
     function renderApprovals() {
-      document.getElementById('approvalsTableBody').innerHTML = approvals.map(a => {
+      const tbody = document.getElementById('approvalsTableBody');
+      if (!approvals.length) {
+        tbody.innerHTML = `<tr><td colspan="8" class="px-4 py-8 text-center text-[#848CA4]">暂无待审批增池单</td></tr>`;
+        return;
+      }
+      tbody.innerHTML = approvals.map(a => {
         const statusBadge = a.status === 'pending'
           ? `<span class="adm-badge" style="background:var(--warn-soft); color:var(--warn);">待审批</span>`
           : a.status === 'approved'
@@ -1036,9 +1363,14 @@
     }
 
     function renderRisks() {
-      document.getElementById('risksTableBody').innerHTML = risks.map(r => {
-        const isFrozen = r.status === 'frozen';
-        const isCleared = r.status === 'cleared';
+      const tbody = document.getElementById('risksTableBody');
+      if (!risks.length) {
+        tbody.innerHTML = `<tr><td colspan="7" class="px-4 py-8 text-center text-[#848CA4]">暂无风控异常告警</td></tr>`;
+        return;
+      }
+      tbody.innerHTML = risks.map(r => {
+        const isFrozen = r.riskStatus === 'frozen' || r.status === 'frozen';
+        const isCleared = !isFrozen && (r.status === 'cleared' || r.status === 'resolved');
         const levelBadge = r.level === 'high'
           ? `<span class="adm-badge" style="background:var(--coral-soft); color:var(--coral);">高危</span>`
           : `<span class="adm-badge" style="background:var(--warn-soft); color:var(--warn);">中危</span>`;
@@ -1053,104 +1385,138 @@
 
         let actionHtml = '';
         if (isFrozen) {
-          actionHtml = `<button onclick="unfreezeRisk('${r.id}')" class="adm-btn px-2.5 py-1 text-[11px]">解冻密钥</button>`;
+          actionHtml = `<button type="button" data-user-id="${escHtml(r.userId)}" data-target="${escHtml(r.target)}" class="adm-btn px-2.5 py-1 text-[11px] js-unfreeze-risk">解冻密钥</button>`;
         } else if (isCleared) {
           actionHtml = `<span class="text-[11px] text-[#848CA4]">已处理</span>`;
-        } else if (r.level === 'high') {
+        } else {
           actionHtml = `
             <div class="inline-flex items-center gap-1.5">
-              <button onclick="openFreezeModal('${r.id}')" class="adm-btn-danger px-2.5 py-1 text-[11px]">冻结密钥</button>
-              <button onclick="clearRisk('${r.id}')" class="adm-btn px-2.5 py-1 text-[11px]">标记误报</button>
+              <button type="button" data-alert-id="${escHtml(r.id)}" class="adm-btn-danger px-2.5 py-1 text-[11px] js-open-freeze">冻结密钥</button>
             </div>
           `;
-        } else {
-          actionHtml = `<button onclick="clearRisk('${r.id}')" class="adm-btn-primary px-2.5 py-1 text-[11px]">复核</button>`;
         }
+
+        const appealBox = r.appealContent
+          ? `<div class="mt-1.5 px-2.5 py-1.5 rounded-md bg-[#FFFBE6] border border-[#FDE68A] text-[11px] text-[#92400E]"><strong>解冻申诉（${escHtml(r.appealStatus || '待复核')}）：</strong>${escHtml(r.appealContent)}</div>`
+          : '';
 
         return `
           <tr>
             <td class="px-4 py-3">${levelBadge}</td>
-            <td class="px-3 py-3 font-medium text-[#1E2238]">${r.type}</td>
-            <td class="px-3 py-3 mono text-[#624AFF]">${r.target}</td>
-            <td class="px-3 py-3 text-[#4E5569]">${r.college}</td>
-            <td class="px-3 py-3 text-[#4E5569] max-w-sm">${r.evidence}</td>
+            <td class="px-3 py-3 font-medium text-[#1E2238]">${escHtml(r.type)}</td>
+            <td class="px-3 py-3 mono text-[#624AFF]">
+              <div>${escHtml(r.target)}</div>
+              ${r.targetName ? `<div class="text-[11px] text-[#848CA4] font-sans">${escHtml(r.targetName)}</div>` : ''}
+            </td>
+            <td class="px-3 py-3 text-[#4E5569]">${escHtml(r.college)}</td>
+            <td class="px-3 py-3 text-[#4E5569] max-w-sm">
+              <div>${escHtml(r.evidence)}</div>
+              ${appealBox}
+            </td>
             <td class="px-3 py-3">${statusBadge}</td>
             <td class="px-4 py-3 text-right whitespace-nowrap">${actionHtml}</td>
           </tr>
         `;
       }).join('');
+
+      tbody.querySelectorAll('.js-open-freeze').forEach(btn => {
+        btn.addEventListener('click', () => openFreezeModal(btn.dataset.alertId));
+      });
+      tbody.querySelectorAll('.js-unfreeze-risk').forEach(btn => {
+        btn.addEventListener('click', () => unfreezeRisk(btn.dataset.userId, btn.dataset.target, btn));
+      });
     }
 
-    function openFreezeModal(id) {
-      freezeTargetId = id;
-      const r = risks.find(x => x.id === id);
+    function openFreezeModal(alertId) {
+      const r = risks.find(x => String(x.id) === String(alertId));
       if (!r) return;
+      freezeTargetAlertId = r.id;
+      freezeTargetUserId = r.userId;
       document.getElementById('freezeTargetDesc').textContent = `目标对象：${r.target}（${r.college}）。确认后将立即阻断该密钥全部 API 调用。`;
+      document.getElementById('freezeReasonInput').value = r.evidence || '检测到异常高频或跨多 IP 共享调用';
       document.getElementById('freezeModal').classList.remove('hidden');
     }
-    function closeFreezeModal() { document.getElementById('freezeModal').classList.add('hidden'); }
-    function confirmFreeze() {
-      const r = risks.find(x => x.id === freezeTargetId);
-      const reason = document.getElementById('freezeReasonInput').value.trim();
-      if (r) {
-        r.status = 'frozen';
-        auditLogs.unshift({ time: '刚刚', scope: '浣溪平台端', actor: 'ouyangchao', detail: `冻结 ${r.target} API Key（原因：${reason}）`, res: '已阻断' });
-      }
-      closeFreezeModal();
-      renderBadges();
-      renderHeaderBar();
-      renderRisks();
-      if (r) showToast(`已冻结 ${r.target} 的 API Key`);
+    function closeFreezeModal() {
+      freezeTargetAlertId = null;
+      freezeTargetUserId = null;
+      document.getElementById('freezeModal').classList.add('hidden');
     }
-    function unfreezeRisk(id) {
-      const r = risks.find(x => x.id === id);
-      if (r) {
-        r.status = 'cleared';
-        auditLogs.unshift({ time: '刚刚', scope: '浣溪平台端', actor: 'ouyangchao', detail: `复核解冻 ${r.target} API Key`, res: '已解冻' });
+
+    async function confirmFreeze() {
+      if (!freezeTargetUserId) return;
+      const reason = document.getElementById('freezeReasonInput').value.trim() || '触发平台风控策略，临时冻结 API Key';
+      try {
+        await adminApi.freezeRiskUser(freezeTargetUserId, reason);
+        closeFreezeModal();
+        await refreshAllAdminData();
+        showToast('已冻结目标账号的 API Key');
+      } catch (err) {
+        showToast(err.message || '冻结密钥失败');
       }
-      renderBadges();
-      renderHeaderBar();
-      renderRisks();
-      if (r) showToast(`已解冻 ${r.target}`);
     }
-    function clearRisk(id) {
-      const r = risks.find(x => x.id === id);
-      if (r) {
-        r.status = 'cleared';
-        auditLogs.unshift({ time: '刚刚', scope: '浣溪平台端', actor: 'ouyangchao', detail: `复核归档告警 ${r.target}`, res: '已复核' });
+
+    async function unfreezeRisk(userId, targetLabel, btnEl) {
+      if (!userId) return;
+      if (btnEl) { btnEl.disabled = true; btnEl.textContent = '解冻中...'; }
+      try {
+        await adminApi.unfreezeRiskUser(userId);
+        await refreshAllAdminData();
+        showToast(`已解冻 ${targetLabel || userId} 的 API Key`);
+      } catch (err) {
+        showToast(err.message || '解冻失败');
+        if (btnEl) { btnEl.disabled = false; btnEl.textContent = '解冻密钥'; }
       }
-      renderBadges();
-      renderHeaderBar();
-      renderRisks();
-      showToast('告警状态已更新');
     }
 
     function renderAuditLogs() {
       const sc = document.getElementById('logScopeFilter').value;
       const q = (document.getElementById('logSearch').value || '').trim().toLowerCase();
-      const list = auditLogs.filter(l => (sc === 'all' || l.scope === sc) && (!q || l.actor.toLowerCase().includes(q) || l.detail.toLowerCase().includes(q)));
+      const list = auditLogs.filter(l => (sc === 'all' || l.scope === sc) && (!q || String(l.actor || '').toLowerCase().includes(q) || String(l.detail || '').toLowerCase().includes(q)));
       const cntEl = document.getElementById('auditLogCount');
       if (cntEl) cntEl.textContent = `共 ${list.length} 条`;
 
-      document.getElementById('auditLogsBody').innerHTML = list.map(l => {
-        const resStyle = l.res.includes('高危') || l.res.includes('阻断') || l.res.includes('驳回')
+      const tbody = document.getElementById('auditLogsBody');
+      if (!list.length) {
+        tbody.innerHTML = `<tr><td colspan="5" class="px-4 py-8 text-center text-[#848CA4]">暂无操作审计日志</td></tr>`;
+        return;
+      }
+
+      tbody.innerHTML = list.map(l => {
+        const resTxt = String(l.res || '');
+        const resStyle = resTxt.includes('高危') || resTxt.includes('阻断') || resTxt.includes('驳回') || resTxt.includes('冻结')
           ? 'background:var(--coral-soft); color:var(--coral);'
-          : l.res.includes('待')
+          : resTxt.includes('待')
             ? 'background:var(--warn-soft); color:var(--warn);'
             : 'background:var(--accent-soft); color:var(--accent-ink);';
         return `
           <tr>
-            <td class="px-4 py-2.5 mono text-[#848CA4] whitespace-nowrap">${l.time}</td>
-            <td class="px-3 py-2.5 whitespace-nowrap"><span class="adm-badge bg-[#EEF0F6] text-[#4E5569]">${l.scope}</span></td>
-            <td class="px-3 py-2.5 mono text-[#1E2238] whitespace-nowrap">${l.actor}</td>
-            <td class="px-3 py-2.5 text-[#1E2238]">${l.detail}</td>
-            <td class="px-4 py-2.5 text-right whitespace-nowrap"><span class="adm-badge" style="${resStyle}">${l.res}</span></td>
+            <td class="px-4 py-2.5 mono text-[#848CA4] whitespace-nowrap">${escHtml(l.time)}</td>
+            <td class="px-3 py-2.5 whitespace-nowrap"><span class="adm-badge bg-[#EEF0F6] text-[#4E5569]">${escHtml(l.scope)}</span></td>
+            <td class="px-3 py-2.5 mono text-[#1E2238] whitespace-nowrap">${escHtml(l.actor)}</td>
+            <td class="px-3 py-2.5 text-[#1E2238]">${escHtml(l.detail)}</td>
+            <td class="px-4 py-2.5 text-right whitespace-nowrap"><span class="adm-badge" style="${resStyle}">${escHtml(resTxt)}</span></td>
           </tr>
         `;
       }).join('');
     }
 
-    switchMenu('overview');
+    (function bootPlatformAdmin() {
+      const showBar = PortalAPI.initProtoDebugBar('protoSwitcherBar');
+      const shell = document.getElementById('adminConsoleShell');
+      if (shell && showBar) {
+        shell.classList.remove('lg:h-screen');
+        shell.classList.add('lg:h-[calc(100vh-32px)]');
+      }
+      if (adminApi.getToken()) {
+        enterAdminConsole(adminApi.getStaffMeta());
+      } else if (showBar && new URLSearchParams(window.location.search).get('demo') === '1') {
+        document.getElementById('adminAuthGate').classList.add('hidden');
+        document.getElementById('adminConsoleShell').classList.remove('hidden');
+        switchMenu('overview');
+      } else {
+        showAdminAuthGate('');
+      }
+    })();
   </script>
 </body>
 </html>

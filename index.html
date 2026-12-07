@@ -3,8 +3,9 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>浣溪AI Lab · 学生端 V1 高保真交互原型（Token 门户 · 学习与挑战 · 作品广场）</title>
+  <title>浣溪AI Lab · 学生端（Token 门户 · 学习与挑战 · 作品广场）</title>
   <script src="./tailwindcss.min.js"></script>
+  <script src="./portal-api.js"></script>
   <style>
     :root {
       /* ModelScope Studios Design Tokens */
@@ -308,8 +309,8 @@
 </head>
 <body class="antialiased min-h-screen">
 
-  <!-- Top 32px Prototype Switcher Bar -->
-  <div id="protoSwitcherBar" class="h-8 shrink-0 bg-[#1E1D3A] text-slate-300 text-[11px] px-4 flex items-center justify-between gap-3 border-b border-white/10 overflow-x-auto">
+  <!-- Top 32px Prototype Switcher Bar (Hidden unless ?proto_debug=1) -->
+  <div id="protoSwitcherBar" class="hidden h-8 shrink-0 bg-[#1E1D3A] text-slate-300 text-[11px] px-4 flex items-center justify-between gap-3 border-b border-white/10 overflow-x-auto">
     <div class="flex items-center gap-1.5 whitespace-nowrap shrink-0">
       <a href="./overview.html" class="hover:text-white px-1.5 py-0.5 rounded transition">✦ 原型总览</a>
       <span class="text-slate-600">|</span>
@@ -322,6 +323,7 @@
       <span class="text-slate-400 text-[10.5px] mr-0.5 hidden md:inline">学生态：</span>
       <button onclick="setAppState('normal')" data-state-btn="normal" class="state-pill px-2 py-0.5 rounded-full text-[10.5px] font-medium transition">已认证</button>
       <button onclick="setAppState('auth')" data-state-btn="auth" class="state-pill px-2 py-0.5 rounded-full text-[10.5px] font-medium transition">登录页</button>
+      <button onclick="setAppState('guest')" data-state-btn="guest" class="state-pill px-2 py-0.5 rounded-full text-[10.5px] font-medium transition">游客浏览</button>
       <button onclick="setAppState('pending')" data-state-btn="pending" class="state-pill px-2 py-0.5 rounded-full text-[10.5px] font-medium transition">待审核</button>
       <button onclick="setAppState('frozen')" data-state-btn="frozen" class="state-pill px-2 py-0.5 rounded-full text-[10.5px] font-medium transition">风控冻结</button>
     </div>
@@ -331,20 +333,20 @@
   <div id="toast" class="fixed top-14 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full text-xs font-medium shadow-lg pointer-events-none opacity-0 -translate-y-2" style="background:#27254C; color:#FFFFFF; box-shadow:0 8px 24px rgba(39,37,76,0.20);"></div>
 
   <!-- ==================== VIEW 0: CPAMC-INSPIRED SPLIT AUTH VIEW ==================== -->
-  <div id="authView" class="hidden min-h-[calc(100vh-32px)] bg-white grid-cols-1 lg:grid-cols-12">
+  <div id="authView" class="hidden min-h-screen bg-white grid-cols-1 lg:grid-cols-12">
     <!-- Left Dot-Matrix Geometric Canvas -->
     <div class="hidden lg:flex lg:col-span-6 relative flex-col justify-between p-12 border-r border-slate-100 overflow-hidden bg-white">
       <svg id="dotMatrixSvg" viewBox="0 0 520 580" class="absolute inset-0 w-full h-full object-cover opacity-80 pointer-events-none"></svg>
       <div class="relative z-10 flex items-center gap-2.5">
         <span class="w-8 h-8 rounded-xl inline-flex items-center justify-center font-bold text-sm text-white" style="background:var(--primary);">✦</span>
-        <span class="text-sm font-semibold tracking-tight">浣溪AI Lab</span>
+        <span class="text-sm font-semibold tracking-tight" data-product-name>浣溪AI Lab</span>
       </div>
       <div class="relative z-10 space-y-3 max-w-md">
-        <h1 class="text-4xl font-bold tracking-tight leading-tight" style="color:var(--ink);">Welcome to<br/>浣溪AI Lab.</h1>
-        <p class="text-sm leading-relaxed" style="color:var(--muted);">面向高校学生的免费 AI 算力门户、实战教学课堂与作品激励社区。使用学校教育邮箱验证码登录，即刻开始创作。</p>
+        <h1 class="text-4xl font-bold tracking-tight leading-tight" style="color:var(--ink);">Welcome to<br/><span data-product-name>浣溪AI Lab</span>.</h1>
+        <p class="text-sm leading-relaxed" style="color:var(--muted);">面向高校学生的免费 DeepSeek 算力门户、实战教学课堂与作品激励社区。使用学校教育邮箱验证码登录，即刻开始创作。</p>
         <div class="pt-2 flex items-center gap-3 text-xs" style="color:var(--muted);">
-          <span class="px-2.5 py-1 rounded-full border border-slate-200 bg-white">华科软件学院试点</span>
-          <button onclick="enterGuestSquare()" class="font-medium hover:underline" style="color:var(--primary);">先免登逛逛作品广场 →</button>
+          <span id="authLeftCollegeBadge" class="px-2.5 py-1 rounded-full border border-slate-200 bg-white">高校 AI 算力试点</span>
+          <button type="button" onclick="enterGuestSquare()" class="font-medium hover:underline" style="color:var(--primary);">先免登逛逛作品广场 →</button>
         </div>
       </div>
     </div>
@@ -354,16 +356,16 @@
       <div class="flex items-center justify-between">
         <div class="flex items-center gap-2 lg:hidden">
           <span class="w-7 h-7 rounded-lg inline-flex items-center justify-center font-bold text-xs text-white" style="background:var(--primary);">✦</span>
-          <span class="text-sm font-semibold">浣溪AI Lab</span>
+          <span class="text-sm font-semibold" data-product-name>浣溪AI Lab</span>
         </div>
         <div class="hidden lg:block text-xs" style="color:var(--muted);">高校 AI 创新实践平台</div>
-        <span class="text-xs px-3 py-1 rounded-full border border-slate-200" style="color:var(--muted);">华中科技大学软件学院</span>
+        <span id="authCardCollegeBadge" class="text-xs px-3 py-1 rounded-full border border-slate-200" style="color:var(--muted);">试点合作学院</span>
       </div>
 
       <div class="w-full max-w-sm mx-auto space-y-6 my-8">
         <div>
-          <h2 class="text-2xl font-bold tracking-tight">校园邮箱登录</h2>
-          <p class="text-xs mt-1.5" style="color:var(--muted);">仅需学校专属教育邮箱与验证码即可登录，首次登录自动匹配学院白名单开通额度。</p>
+          <h2 id="authCardTitle" class="text-2xl font-bold tracking-tight">校园邮箱登录</h2>
+          <p id="authCardDesc" class="text-xs mt-1.5" style="color:var(--muted);">仅需学校专属教育邮箱与验证码即可登录，首次登录自动匹配学院白名单开通额度。</p>
         </div>
 
         <div class="space-y-4 text-xs">
@@ -373,34 +375,35 @@
               <span style="color:var(--muted);">匹配允许的教育邮箱域名</span>
             </div>
             <select id="authCollege" onchange="onCollegeChange()" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white text-xs focus:outline-none focus:border-[#624AFF]">
-              <option value="hust.edu.cn">华中科技大学 · 软件学院（@hust.edu.cn）</option>
-              <option value="whu.edu.cn">武汉大学 · 计算机学院（试点预留 · @whu.edu.cn）</option>
+              <option value="">正在加载合作学院...</option>
             </select>
           </div>
 
           <div>
             <div class="flex items-center justify-between mb-1.5">
               <label class="font-medium">学校专属教育邮箱</label>
-              <span class="text-[11px]" style="color:var(--muted);">白名单演示：<code class="mono">linzhixing@hust.edu.cn</code></span>
+              <span id="authEmailSuffixHint" class="text-[11px]" style="color:var(--muted);">请使用学院教育邮箱</span>
             </div>
-            <input id="authEmail" type="email" value="linzhixing@hust.edu.cn" placeholder="name@hust.edu.cn" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 mono text-xs focus:outline-none focus:border-[#624AFF]" />
-            <div class="mt-1 text-[11px]" style="color:var(--muted);">输入其他同校邮箱（如 <code class="mono">new@hust.edu.cn</code>）可演示待校内审核态</div>
+            <input id="authEmail" type="email" value="" placeholder="name@hust.edu.cn" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 mono text-xs focus:outline-none focus:border-[#624AFF]" />
+            <div id="authEmailNote" class="mt-1 text-[11px]" style="color:var(--muted);">白名单学生秒发 1,000,000 初始额度；同校非白名单邮箱提交后进入待校内核验队列</div>
           </div>
 
           <div>
             <label class="block font-medium mb-1.5">邮箱验证码</label>
             <div class="flex gap-2">
-              <input id="authCode" type="text" value="668822" placeholder="输入 6 位验证码" class="flex-1 px-3.5 py-2.5 rounded-xl border border-slate-300 mono text-xs focus:outline-none focus:border-[#624AFF]" />
-              <button id="sendCodeBtn" onclick="sendDemoCode()" class="px-4 py-2 rounded-xl border border-slate-200 hover:bg-slate-50 text-xs font-medium shrink-0">获取验证码</button>
+              <input id="authCode" type="text" value="" maxlength="6" placeholder="输入 6 位数字验证码" onkeydown="if(event.key==='Enter') submitAuth()" class="flex-1 px-3.5 py-2.5 rounded-xl border border-slate-300 mono text-xs focus:outline-none focus:border-[#624AFF]" />
+              <button id="sendCodeBtn" type="button" onclick="sendOtpCode()" class="px-4 py-2 rounded-xl border border-slate-200 hover:bg-slate-50 text-xs font-medium shrink-0">获取验证码</button>
             </div>
           </div>
 
           <label class="flex items-center gap-2 text-xs select-none cursor-pointer" style="color:var(--muted);">
-            <input type="checkbox" checked class="rounded border-slate-300 accent-[#624AFF]" />
+            <input id="authRememberMe" type="checkbox" checked class="rounded border-slate-300 accent-[#624AFF]" />
             <span>30 天内保持本机登录状态</span>
           </label>
 
-          <button onclick="submitAuth()" class="w-full py-3 rounded-xl text-xs font-semibold text-white transition hover:opacity-95" style="background:linear-gradient(90deg,#27254C 0%,#624AFF 100%); box-shadow:0 6px 18px rgba(98,74,255,0.22);">登录 / 首次认证进入工作台</button>
+          <div id="authErrorBox" class="hidden p-2.5 rounded-xl text-[11px] font-medium" style="background:var(--coral-soft); color:var(--coral);"></div>
+
+          <button id="authSubmitBtn" type="button" onclick="submitAuth()" class="w-full py-3 rounded-xl text-xs font-semibold text-white transition hover:opacity-95" style="background:linear-gradient(90deg,#27254C 0%,#624AFF 100%); box-shadow:0 6px 18px rgba(98,74,255,0.22);">登录 / 首次认证进入工作台</button>
         </div>
       </div>
 
@@ -422,8 +425,8 @@
             <button onclick="switchTab('token')" class="flex items-center gap-3 text-left group">
               <span class="w-10 h-10 rounded-2xl inline-flex items-center justify-center font-bold text-sm text-white shrink-0 transition group-hover:scale-105" style="background:linear-gradient(135deg, #27254C 0%, #624AFF 62%, #36CFD1 100%); box-shadow:0 8px 18px rgba(98, 74, 255, 0.26);">✦</span>
               <div class="leading-tight">
-                <div class="text-[15px] font-bold tracking-tight" style="color:var(--ink);">浣溪AI Lab</div>
-                <div class="text-[11px] font-medium mt-0.5" style="color:var(--primary);">华科软件学院 · 创空间</div>
+                <div class="text-[15px] font-bold tracking-tight" style="color:var(--ink);" data-product-name>浣溪AI Lab</div>
+                <div id="sideCollegeBadge" class="text-[11px] font-medium mt-0.5" style="color:var(--primary);">高校 AI 创空间</div>
               </div>
             </button>
             <button onclick="openPublishModal()" class="md:hidden cpa-pill-btn px-3.5 py-1.5 text-xs font-semibold shrink-0">+ 发作品</button>
@@ -503,20 +506,20 @@
         <div class="rounded-2xl bg-white/90 border border-white p-3 space-y-2.5" style="box-shadow:0 6px 18px rgba(39, 37, 76, 0.05);">
           <div class="flex items-center gap-2.5 min-w-0">
             <span class="relative w-9 h-9 rounded-full inline-flex items-center justify-center text-xs font-bold text-white shrink-0" style="background:linear-gradient(135deg, #27254C 0%, #624AFF 100%);">
-              <span id="avatarInitial">林</span>
+              <span id="avatarInitial">✦</span>
               <span id="avatarAlertDot" class="hidden absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full ring-2 ring-white" style="background:var(--coral);"></span>
             </span>
             <div class="min-w-0 flex-1 leading-tight">
               <div class="flex items-center gap-1.5">
-                <span id="headerUserName" class="font-semibold text-xs truncate" style="color:var(--ink);">林知行</span>
-                <span id="sideRoleTag" class="px-1.5 py-0.5 rounded-full text-[10px] font-medium shrink-0" style="background:var(--accent-soft); color:var(--accent-ink);">已认证</span>
+                <span id="headerUserName" class="font-semibold text-xs truncate" style="color:var(--ink);">—</span>
+                <span id="sideRoleTag" class="px-1.5 py-0.5 rounded-full text-[10px] font-medium shrink-0" style="background:#EEF0F6; color:#4E5569;">未登录</span>
               </div>
-              <div id="headerStudentId" class="mono text-[11px] truncate mt-0.5" style="color:var(--muted);">linzhixing@hust.edu.cn</div>
+              <div id="headerStudentId" class="mono text-[11px] truncate mt-0.5" style="color:var(--muted);">—</div>
             </div>
           </div>
           <div class="pt-2 border-t border-slate-100 flex items-center justify-between text-[11px]">
-            <span class="text-[11px]" style="color:var(--muted);">教育邮箱通行证</span>
-            <button id="headerAuthBtn" onclick="setAppState('auth')" class="font-medium hover:underline transition" style="color:var(--coral);">退出登录</button>
+            <span id="sidePassLabel" class="text-[11px]" style="color:var(--muted);">教育邮箱通行证</span>
+            <button id="headerAuthBtn" onclick="handleHeaderAuthAction()" class="font-medium hover:underline transition" style="color:var(--coral);">退出登录</button>
           </div>
         </div>
       </aside>
@@ -530,14 +533,25 @@
         <!-- ==================== TAB 1: TOKEN 门户 (CPAMC v8.1.2 INSPIRED) ==================== -->
         <section id="tab-token" class="space-y-7">
 
+        <!-- Guest Mask -->
+        <div id="tokenGuestMask" class="hidden cpa-card p-10 text-center space-y-3 mt-4">
+          <div class="w-12 h-12 rounded-full mx-auto flex items-center justify-center text-lg font-bold text-white" style="background:linear-gradient(135deg,#27254C 0%,#624AFF 100%);">✦</div>
+          <h2 class="text-lg font-bold">登录后领取 1,000,000 免费 DeepSeek 算力</h2>
+          <p class="text-xs max-w-md mx-auto leading-relaxed" style="color:var(--muted);">使用试点学院教育邮箱验证码登录，白名单匹配自动开通个人专属 API Key，支持 DeepSeek-V3 / DeepSeek-R1 接入 Claude Code、Cursor 与 Python 脚本。</p>
+          <div class="flex items-center justify-center gap-3 pt-3">
+            <button type="button" onclick="setAppState('auth')" class="cpa-pill-btn px-5 py-2 text-xs font-semibold">去教育邮箱登录领 1.0M 算力 →</button>
+            <button type="button" onclick="openAllSquare()" class="cpa-ghost-pill px-4 py-2 text-xs font-medium">继续逛逛作品广场</button>
+          </div>
+        </div>
+
         <!-- Pending Mask -->
         <div id="tokenPendingMask" class="hidden cpa-card p-10 text-center space-y-3 mt-4">
           <div class="w-12 h-12 rounded-full mx-auto flex items-center justify-center text-lg" style="background:var(--warn-soft); color:var(--warn);">⏳</div>
           <h2 class="text-lg font-bold">校园身份核验中。</h2>
-          <p class="text-xs max-w-md mx-auto leading-relaxed" style="color:var(--muted);">你的教育邮箱 <span id="pendingEmailText" class="mono font-medium" style="color:var(--ink);">new@hust.edu.cn</span> 已验证通过，但暂未在学院首批导入的邮箱白名单内。校内运营志愿者核验通过后，将自动签发专属 API Key 并发放 1,000,000 初始免费 Token。</p>
+          <p class="text-xs max-w-md mx-auto leading-relaxed" style="color:var(--muted);">你的教育邮箱 <span id="pendingEmailText" class="mono font-medium" style="color:var(--ink);">—</span> 已验证通过，但暂未在学院首批导入的邮箱白名单内。校内运营志愿者核验通过后，将自动签发专属 API Key 并发放 1,000,000 初始免费 Token。</p>
           <div class="flex items-center justify-center gap-3 pt-3">
-            <button onclick="switchTab('studio')" class="cpa-ghost-pill px-4 py-2 text-xs font-medium">先去「学习与挑战」看教程</button>
-            <button onclick="switchTab('square')" class="cpa-pill-btn px-4 py-2 text-xs font-medium">先逛逛作品广场 →</button>
+            <button type="button" onclick="switchTab('studio')" class="cpa-ghost-pill px-4 py-2 text-xs font-medium">先去「学习与挑战」看教程</button>
+            <button type="button" onclick="openAllSquare()" class="cpa-pill-btn px-4 py-2 text-xs font-medium">先逛逛作品广场 →</button>
           </div>
         </div>
 
@@ -555,19 +569,19 @@
                   </div>
 
                   <div class="flex flex-wrap items-baseline gap-x-3.5 gap-y-1.5">
-                    <div class="text-4xl sm:text-[42px] leading-none font-bold mono tracking-tight" style="color:var(--ink);">1,482,500</div>
-                    <div class="text-xs flex flex-wrap items-center gap-1.5" style="color:var(--muted);">
-                      <span>初始 1.0M</span>
+                    <div id="heroRemainingTokens" class="text-4xl sm:text-[42px] leading-none font-bold mono tracking-tight" style="color:var(--ink);">—</div>
+                    <div id="heroQuotaBreakdown" class="text-xs flex flex-wrap items-center gap-1.5" style="color:var(--muted);">
+                      <span>初始 —</span>
                       <span>+</span>
-                      <span style="color:var(--accent-ink);" class="font-medium">激励增额 1.0M</span>
-                      <span>· 余量 74.1%</span>
+                      <span style="color:var(--accent-ink);" class="font-medium">激励增额 —</span>
+                      <span>· 余量 —</span>
                     </div>
                   </div>
 
                   <div class="mono text-xs flex flex-wrap items-center gap-x-2 gap-y-1 pt-0.5" style="color:var(--muted);">
-                    <span>华科软件学院 · linzhixing@hust.edu.cn</span>
+                    <span id="heroUserOrgLine">—</span>
                     <span class="hidden sm:inline opacity-50">|</span>
-                    <span class="px-2 py-0.5 rounded-md bg-white/70 border border-[#E5E8F5]/90 text-[11px]" style="color:var(--ink);">Base URL: https://api.huanxi-lab.cn/v1</span>
+                    <span id="heroBaseUrlBadge" class="px-2 py-0.5 rounded-md bg-white/70 border border-[#E5E8F5]/90 text-[11px]" style="color:var(--ink);">Base URL: —</span>
                   </div>
                 </div>
 
@@ -583,8 +597,8 @@
                   <div class="space-y-1">
                     <div class="text-xs font-medium" style="color:var(--muted);">已处理请求 · 个人调用总览</div>
                     <div class="flex flex-wrap items-baseline gap-2.5 pt-0.5">
-                      <span class="text-3xl font-bold mono tracking-tight leading-none" style="color:var(--ink);">312</span>
-                      <span class="text-xs mono" style="color:var(--muted);">累计消耗 517,500 Tokens · 近 7 天</span>
+                      <span id="heroTotalReq7d" class="text-3xl font-bold mono tracking-tight leading-none" style="color:var(--ink);">0</span>
+                      <span id="heroTokens7d" class="text-xs mono" style="color:var(--muted);">累计消耗 0 Tokens · 近 7 天</span>
                     </div>
                   </div>
                   <span id="liveBadge" class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium border shrink-0" style="background:var(--accent-soft); color:var(--accent-ink); border-color:#A7F3D0;">
@@ -595,15 +609,15 @@
                 <!-- Clean Proportional Success / Failure Ratio Bar -->
                 <div class="space-y-2.5">
                   <div class="flex items-center gap-1.5 h-2">
-                    <div class="h-full rounded-full" style="width:98.5%; background:linear-gradient(90deg, #13C2C2 0%, #36CFD1 100%);"></div>
-                    <div class="h-full rounded-full" style="width:1.5%; min-width:8px; background:var(--coral);"></div>
+                    <div id="heroOkBar" class="h-full rounded-full" style="width:100%; background:linear-gradient(90deg, #13C2C2 0%, #36CFD1 100%);"></div>
+                    <div id="heroFailBar" class="hidden h-full rounded-full" style="width:0%; background:var(--coral);"></div>
                   </div>
                   <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
                     <div class="flex items-center gap-3.5">
-                      <span class="inline-flex items-center gap-1.5"><span class="w-2 h-2 rounded-full" style="background:var(--accent);"></span> 成功 <strong class="mono">310</strong></span>
-                      <span class="inline-flex items-center gap-1.5"><span class="w-2 h-2 rounded-full" style="background:var(--coral);"></span> 失败 <strong class="mono">2</strong></span>
+                      <span class="inline-flex items-center gap-1.5"><span class="w-2 h-2 rounded-full" style="background:var(--accent);"></span> 成功 <strong id="heroOkCount" class="mono">0</strong></span>
+                      <span class="inline-flex items-center gap-1.5"><span class="w-2 h-2 rounded-full" style="background:var(--coral);"></span> 失败 <strong id="heroFailCount" class="mono">0</strong></span>
                     </div>
-                    <span class="text-[11px]" style="color:var(--muted);">配额已用 25.9% · 余量充足</span>
+                    <span id="heroUsedPctHint" class="text-[11px]" style="color:var(--muted);">配额已用 0.0% · 余量充足</span>
                   </div>
                 </div>
               </div>
@@ -636,9 +650,9 @@
             <div class="cpa-card p-5 space-y-3">
               <div class="w-6 h-[3px] rounded-full" style="background:var(--accent);"></div>
               <div class="text-xs" style="color:var(--muted);">调用成功率</div>
-              <div class="text-2xl font-bold mono">99.4%</div>
+              <div id="kpiSuccessRate" class="text-2xl font-bold mono">100.0%</div>
               <div class="h-[3px] rounded-full overflow-hidden" style="background:var(--accent-soft);">
-                <div class="h-full rounded-full" style="width:99.4%; background:var(--accent);"></div>
+                <div id="kpiSuccessRateBar" class="h-full rounded-full" style="width:100%; background:var(--accent);"></div>
               </div>
             </div>
 
@@ -646,11 +660,11 @@
               <div class="w-6 h-[3px] rounded-full" style="background:var(--primary);"></div>
               <div class="flex items-center gap-1 text-xs" style="color:var(--muted);">
                 <span>额度余量占比</span>
-                <span title="总额度 2.0M（初始 1.0M + 激励增额 1.0M）- 已消耗 517.5K" class="cursor-help opacity-70">ⓘ</span>
+                <span id="kpiRemainTooltip" title="总额度与已消耗统计" class="cursor-help opacity-70">ⓘ</span>
               </div>
-              <div class="text-2xl font-bold mono">74.1%</div>
+              <div id="kpiRemainPct" class="text-2xl font-bold mono">100.0%</div>
               <div class="h-[3px] rounded-full overflow-hidden" style="background:#F1F1FD;">
-                <div class="h-full rounded-full" style="width:74.1%; background:var(--primary);"></div>
+                <div id="kpiRemainPctBar" class="h-full rounded-full" style="width:100%; background:var(--primary);"></div>
               </div>
             </div>
 
@@ -658,20 +672,20 @@
               <div class="w-6 h-[3px] rounded-full bg-slate-300"></div>
               <div class="flex items-center gap-1 text-xs" style="color:var(--muted);">
                 <span>可用模型数</span>
-                <span title="支持 Codex / Claude / Gemini 等多模型统一网关调用" class="cursor-help opacity-70">ⓘ</span>
+                <span id="kpiModelsTooltip" title="支持 DeepSeek-V3 / DeepSeek-R1 统一网关调用" class="cursor-help opacity-70">ⓘ</span>
               </div>
-              <div class="text-2xl font-bold mono">18</div>
-              <div class="text-[11px]" style="color:var(--muted);">含代码 / 推理 / 多模态</div>
+              <div id="kpiModelsCount" class="text-2xl font-bold mono">2</div>
+              <div id="kpiModelsSub" class="text-[11px] mono truncate" style="color:var(--muted);">deepseek-chat · deepseek-reasoner</div>
             </div>
 
             <div class="cpa-card p-5 space-y-3">
               <div class="w-6 h-[3px] rounded-full" style="background:linear-gradient(90deg, #624AFF 0%, #36CFD1 100%);"></div>
               <div class="flex items-center gap-1 text-xs" style="color:var(--muted);">
                 <span>今日已消耗</span>
-                <span title="今日累计 133 次调用，平均每次约 1,963 Tokens" class="cursor-help opacity-70">ⓘ</span>
+                <span id="kpiTodayTooltip" title="今日累计调用与单日防刷限额" class="cursor-help opacity-70">ⓘ</span>
               </div>
-              <div class="text-2xl font-bold mono">261.1K</div>
-              <div class="text-[11px]" style="color:var(--muted);">今日 133 次请求 · 峰值 14:00</div>
+              <div id="kpiTodayTokens" class="text-2xl font-bold mono">0</div>
+              <div id="kpiTodaySub" class="text-[11px]" style="color:var(--muted);">今日 0 次请求 · 峰值 —</div>
             </div>
           </div>
 
@@ -735,8 +749,8 @@
               <div class="cpa-card p-5 space-y-4">
                 <div class="flex items-center justify-between gap-2">
                   <div>
-                    <div class="text-sm font-semibold">浣溪中转站 · OpenAI / Anthropic 兼容</div>
-                    <div class="mono text-xs mt-1 px-2.5 py-1 rounded-lg inline-block" style="background:var(--bg-subtle); color:var(--ink);">https://api.huanxi-lab.cn/v1</div>
+                    <div class="text-sm font-semibold">浣溪中转站 · DeepSeek OpenAI / Anthropic 兼容</div>
+                    <div id="keyBaseUrlText" class="mono text-xs mt-1 px-2.5 py-1 rounded-lg inline-block" style="background:var(--bg-subtle); color:var(--ink);">—</div>
                   </div>
                   <span id="keyStateBadge" class="px-2.5 py-1 rounded-full text-xs font-medium" style="background:var(--accent-soft); color:var(--accent-ink);">● 生效中</span>
                 </div>
@@ -747,7 +761,7 @@
                     <span class="mono text-xs px-2 py-0.5 rounded bg-white border border-slate-200" style="color:var(--muted);">#1</span>
                     <div class="min-w-0">
                       <div class="text-[11px]" style="color:var(--muted);">专属 API 密钥 <span id="keyOnceHint" class="ml-1">（刷新后仅显示掩码）</span></div>
-                      <div id="apiKeyText" class="mono text-xs font-medium truncate mt-0.5">sk-hx******9f4a</div>
+                      <div id="apiKeyText" class="mono text-xs font-medium truncate mt-0.5">尚未发放</div>
                     </div>
                   </div>
                   <div class="flex items-center gap-3 text-xs font-medium shrink-0">
@@ -761,7 +775,7 @@
                 <div class="space-y-2 pt-1">
                   <div class="flex items-center justify-between text-xs">
                     <span style="color:var(--muted);">最近 20 次请求健康记录</span>
-                    <span class="mono text-[11px]"><span style="color:var(--accent-ink);">成功 19</span> · <span style="color:var(--coral);">失败 1</span></span>
+                    <span id="healthSummaryText" class="mono text-[11px]" style="color:var(--muted);">暂无调用记录</span>
                   </div>
                   <div id="healthStrip" class="grid grid-cols-[repeat(20,minmax(0,1fr))] gap-1"></div>
                 </div>
@@ -782,34 +796,8 @@
                 </div>
               </div>
 
-              <div class="cpa-card p-5 space-y-4">
-                <div class="space-y-1.5 text-xs">
-                  <div class="flex items-center justify-between gap-2">
-                    <span class="font-semibold mono">claude-sonnet-4</span>
-                    <span class="mono" style="color:var(--muted);">146 次 · 284.1K · <strong style="color:var(--ink);">54.9%</strong></span>
-                  </div>
-                  <div class="h-2 rounded-full overflow-hidden" style="background:var(--bg-subtle);">
-                    <div class="h-full rounded-full" style="width:54.9%; background:#624AFF;"></div>
-                  </div>
-                </div>
-                <div class="space-y-1.5 text-xs">
-                  <div class="flex items-center justify-between gap-2">
-                    <span class="font-semibold mono">gpt-5-codex</span>
-                    <span class="mono" style="color:var(--muted);">112 次 · 178.0K · <strong style="color:var(--ink);">34.4%</strong></span>
-                  </div>
-                  <div class="h-2 rounded-full overflow-hidden" style="background:var(--bg-subtle);">
-                    <div class="h-full rounded-full" style="width:34.4%; background:#36CFD1;"></div>
-                  </div>
-                </div>
-                <div class="space-y-1.5 text-xs">
-                  <div class="flex items-center justify-between gap-2">
-                    <span class="font-semibold mono">gemini-2.5-pro</span>
-                    <span class="mono" style="color:var(--muted);">54 次 · 55.4K · <strong style="color:var(--ink);">10.7%</strong></span>
-                  </div>
-                  <div class="h-2 rounded-full overflow-hidden" style="background:var(--bg-subtle);">
-                    <div class="h-full rounded-full" style="width:10.7%; background:#64748B;"></div>
-                  </div>
-                </div>
+              <div id="modelBreakdownList" class="cpa-card p-5 space-y-4">
+                <div class="py-4 text-center text-xs" style="color:var(--muted);">正在加载 DeepSeek 模型分布...</div>
               </div>
             </div>
           </div>
@@ -1067,11 +1055,11 @@
     <div class="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-sm p-6 space-y-4">
       <div class="space-y-1.5">
         <h3 class="text-sm font-bold">确认重置 API 密钥？</h3>
-        <p class="text-xs leading-relaxed" style="color:var(--muted);">重置后旧密钥 <span class="mono">sk-hx******9f4a</span> 将<strong>立即失效</strong>，需同步更新到 Codex / Claude Code 配置中。本操作将记入平台安全审计日志。</p>
+        <p class="text-xs leading-relaxed" style="color:var(--muted);">重置后旧密钥 <span id="resetOldKeyHint" class="mono">当前有效密钥</span> 将<strong>立即失效</strong>，需同步更新到 Claude Code / Cursor / Python 配置中。重置后剩余额度按已消耗自动继承，本操作将记入平台安全审计日志。</p>
       </div>
       <div class="flex justify-end gap-2">
         <button onclick="closeResetKeyModal()" class="cpa-ghost-pill px-4 py-1.5 text-xs font-medium">取消</button>
-        <button onclick="confirmResetKey()" class="px-4 py-1.5 rounded-full text-xs font-semibold text-white" style="background:var(--coral);">确认重置</button>
+        <button id="confirmResetKeyBtn" onclick="confirmResetKey()" class="px-4 py-1.5 rounded-full text-xs font-semibold text-white" style="background:var(--coral);">确认重置</button>
       </div>
     </div>
   </div>
@@ -1081,12 +1069,12 @@
     <div class="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-md p-6 space-y-4">
       <div>
         <h3 class="text-sm font-bold">提交风控解冻申诉</h3>
-        <p class="text-xs mt-1" style="color:var(--muted);">请说明近期调用情况（例如在机房和寝室切换网络调试项目），申诉将推送至浣溪平台风控中心复核。</p>
+        <p class="text-xs mt-1" style="color:var(--muted);">请填写 5~500 字说明近期调用情况（例如在机房和寝室切换网络调试项目），申诉将推送至浣溪平台风控中心复核。</p>
       </div>
-      <textarea id="appealReason" rows="3" placeholder="例如：昨晚在实验室和寝室切换了校园网与手机热点调试毕设项目，确系本人使用..." class="w-full p-3.5 rounded-xl border border-slate-300 text-xs focus:outline-none focus:border-[#624AFF]"></textarea>
+      <textarea id="appealReason" rows="3" maxlength="500" placeholder="例如：昨晚在实验室和寝室切换了校园网与手机热点调试毕设项目，确系本人使用..." class="w-full p-3.5 rounded-xl border border-slate-300 text-xs focus:outline-none focus:border-[#624AFF]"></textarea>
       <div class="flex justify-end gap-2">
         <button onclick="closeAppealModal()" class="cpa-ghost-pill px-4 py-1.5 text-xs font-medium">取消</button>
-        <button onclick="submitAppeal()" class="cpa-pill-btn px-5 py-1.5 text-xs font-semibold">提交申诉</button>
+        <button id="submitAppealBtn" onclick="submitAppeal()" class="cpa-pill-btn px-5 py-1.5 text-xs font-semibold">提交申诉</button>
       </div>
     </div>
   </div>
@@ -1107,31 +1095,60 @@
     let squareTypeFilter = 'all';
     let squareSortFilter = 'hot';
     let publishMode = 'prompt';
-    let currentKeyPlain = 'sk-hx-live-98f2c71a0e4b3d9f4a';
     let suppressUrlSync = false;
 
-    const BAR_DATA = {
-      hourly: [
-        { t: '08:00', okReq: 6, failReq: 0, okTok: 12400, failTok: 0 },
-        { t: '09:00', okReq: 14, failReq: 1, okTok: 26800, failTok: 900 },
-        { t: '10:00', okReq: 9, failReq: 0, okTok: 19200, failTok: 0 },
-        { t: '11:00', okReq: 18, failReq: 0, okTok: 34500, failTok: 0 },
-        { t: '12:00', okReq: 4, failReq: 0, okTok: 6200, failTok: 0 },
-        { t: '13:00', okReq: 11, failReq: 0, okTok: 21000, failTok: 0 },
-        { t: '14:00', okReq: 22, failReq: 1, okTok: 44600, failTok: 1100 },
-        { t: '15:00', okReq: 16, failReq: 0, okTok: 31400, failTok: 0 },
-        { t: '16:00', okReq: 19, failReq: 0, okTok: 38900, failTok: 0 },
-        { t: '17:00', okReq: 12, failReq: 0, okTok: 24100, failTok: 0 }
+    let portalConfig = {
+      productName: '浣溪AI Lab',
+      relayBaseUrl: 'http://14.103.80.52/v1',
+      allowedModels: [
+        { id: 'deepseek-chat', label: 'DeepSeek-V3 (通用对话 / 代码主力)' },
+        { id: 'deepseek-reasoner', label: 'DeepSeek-R1 (深度思考 / 复杂推理)' }
       ],
-      daily: [
-        { t: '11-20', okReq: 28, failReq: 0, okTok: 42000, failTok: 0 },
-        { t: '11-21', okReq: 40, failReq: 1, okTok: 66800, failTok: 1200 },
-        { t: '11-22', okReq: 33, failReq: 0, okTok: 51000, failTok: 0 },
-        { t: '11-23', okReq: 58, failReq: 0, okTok: 94000, failTok: 0 },
-        { t: '11-24', okReq: 52, failReq: 0, okTok: 82000, failTok: 0 },
-        { t: '11-25', okReq: 63, failReq: 1, okTok: 107200, failTok: 1300 },
-        { t: '11-26', okReq: 36, failReq: 0, okTok: 72000, failTok: 0 }
+      colleges: [
+        { orgId: 'org_hust_software', slug: 'hust-software', name: '华中科技大学软件学院', emailSuffix: '@hust.edu.cn', status: 'active' },
+        { orgId: 'org_whu_cs', slug: 'whu-cs', name: '武汉大学计算机学院', emailSuffix: '@whu.edu.cn', status: 'active' }
       ]
+    };
+    let overviewData = null;
+    let sessionInitialPlainKey = '';
+    let otpCooldownTimer = null;
+
+    const studentApi = PortalAPI.createClient({
+      scope: 'student',
+      onUnauthorized: function () {
+        overviewData = null;
+        sessionInitialPlainKey = '';
+        if (appState !== 'guest') {
+          setAppState('auth');
+          showToast('登录状态已失效，请重新登录');
+        }
+      }
+    });
+
+    function getRelayBaseUrl() {
+      return (overviewData && overviewData.relayBaseUrl) || (portalConfig && portalConfig.relayBaseUrl) || 'http://14.103.80.52/v1';
+    }
+
+    function getCurrentUser() {
+      return (overviewData && overviewData.user) || null;
+    }
+
+    function getCurrentRiskStatus() {
+      const u = getCurrentUser();
+      return (u && u.riskStatus) || 'normal';
+    }
+
+    function getAllowedModels() {
+      const list = (overviewData && overviewData.allowedModels) || (portalConfig && portalConfig.allowedModels) || [];
+      return Array.isArray(list) && list.length ? list : [
+        { id: 'deepseek-chat', label: 'DeepSeek-V3' },
+        { id: 'deepseek-reasoner', label: 'DeepSeek-R1' }
+      ];
+    }
+
+    let BAR_DATA = {
+      hourly: [],
+      daily: []
     };
 
     const OFFICIAL_GUIDES = [
@@ -1140,44 +1157,24 @@
         badge: '推荐首选',
         icon: '⌘',
         name: 'Claude Code',
-        sub: '终端 Agent · 2 行环境变量',
+        sub: '终端 Agent · DeepSeek-V3 接入',
         time: '07:00',
         cover: './media/demo_cms_codex.jpg',
         bvid: 'BV1XtoKB2Ewr',
-        summary: '复制下方提示词/命令接入浣溪网关，直接在项目目录用自然语言完成建站、调试与发布。',
+        summary: '复制下方命令接入浣溪 DeepSeek 网关，在项目目录直接用自然语言完成建站、调试与发布。',
         steps: [
           '安装官方 CLI：npm i -g @anthropic-ai/claude-code（需 Node.js 18+）',
-          '在终端运行下方环境变量配置，接入浣溪网关并绑定个人 API Key',
-          '输入下方首作提示词，2 分钟生成可预览的校园单页工具'
+          '在终端运行下方环境变量配置，接入浣溪网关并指定 deepseek-chat 模型',
+          '点击下方「复制接入提示词」将自动注入个人密钥并复制到剪贴板'
         ],
-        code: `# ① 接入浣溪 Token（终端执行）
-export ANTHROPIC_BASE_URL="https://api.huanxi-lab.cn/v1"
-export ANTHROPIC_AUTH_TOKEN="sk-hx-live-98f2c71a0e4b3d9f4a"
+        code: `# ① 接入浣溪 DeepSeek Token（终端执行）
+export ANTHROPIC_BASE_URL="{{RELAY_BASE_URL}}"
+export ANTHROPIC_AUTH_TOKEN="{{API_KEY}}"
+export ANTHROPIC_MODEL="deepseek-chat"
+export ANTHROPIC_SMALL_FAST_MODEL="deepseek-chat"
 
 # ② 直接把下方提示词发给 Claude Code 开始创作：
-claude "请帮我做一个面向华科学生的「选课冲突检测与排课助手」单页 Web 应用，纯静态 HTML+JS 实现，清爽白底深海蓝风格，附 5 门示例课程数据。"`
-      },
-      {
-        id: 'og-codex',
-        badge: '官方支持',
-        icon: '>_',
-        name: 'Codex CLI',
-        sub: 'OpenAI 兼容 · 终端极速编码',
-        time: '12:02',
-        cover: './media/demo_cms_web.jpg',
-        bvid: 'BV1aFoyBnE4D',
-        summary: '通过 OpenAI 兼容协议接入浣溪 Token，调用 gpt-5-codex 一句指令生成并上线校园项目。',
-        steps: [
-          '全局安装官方 CLI：npm i -g @openai/codex',
-          '将 OPENAI_BASE_URL 指向浣溪中转站并填入个人 API Key',
-          '运行下方创作提示词，在「Token 门户」可实时看到请求与额度消耗'
-        ],
-        code: `# ① 接入浣溪 Token（终端执行）
-export OPENAI_BASE_URL="https://api.huanxi-lab.cn/v1"
-export OPENAI_API_KEY="sk-hx-live-98f2c71a0e4b3d9f4a"
-
-# ② 直接把下方提示词发给 Codex 开始创作：
-codex "请帮我生成一个轻量化的「自习番茄钟 + 今日任务清单」单页网站，支持本地保存进度与专注统计，完成后输出单文件 index.html。"`
+claude "请帮我做一个面向高校学生的「选课冲突检测与排课助手」单页 Web 应用，纯静态 HTML+JS 实现，清爽白底深海蓝风格，附 5 门示例课程数据。"`
       },
       {
         id: 'og-ide',
@@ -1188,41 +1185,71 @@ codex "请帮我生成一个轻量化的「自习番茄钟 + 今日任务清单�
         time: '28:06',
         cover: './media/demo_cms_agent.jpg',
         bvid: 'BV1iQQYB7EpN',
-        summary: '在 Cursor 或 VS Code（Cline / Roo Code）中填入浣溪网关地址与 Key，直接对话写项目。',
+        summary: '在 Cursor 或 VS Code（Cline / Roo Code）中填入浣溪网关地址与 Key，模型选择 deepseek-chat 或 deepseek-reasoner。',
         steps: [
           '在 Cursor Settings → Models 或 Cline 设置中选择 OpenAI Compatible',
-          'Base URL 填 https://api.huanxi-lab.cn/v1，API Key 填个人密钥，模型选 claude-sonnet-4',
+          'Base URL 填 {{RELAY_BASE_URL}}，API Key 填个人密钥，模型填 deepseek-chat（复杂推理可选 deepseek-reasoner）',
           '在聊天框粘贴下方提示词，一键生成你的第一个校园 AI 小工具'
         ],
         code: `【网关参数】
-Base URL：https://api.huanxi-lab.cn/v1
-API Key ：sk-hx-live-98f2c71a0e4b3d9f4a
-Model   ：claude-sonnet-4
+Base URL：{{RELAY_BASE_URL}}
+API Key ：{{API_KEY}}
+Model   ：deepseek-chat（深度思考可选 deepseek-reasoner）
 
 【可直接粘贴到对话框的首作提示词】
 请帮我在当前目录创建一个「论文精读卡片生成器」Web 页面：支持粘贴论文摘要，自动提炼核心痛点、方法创新与复现清单，并可一键导出 Markdown。`
       },
       {
+        id: 'og-openai',
+        badge: '桌面 / CLI',
+        icon: '>_',
+        name: 'Cherry Studio / OpenAI CLI',
+        sub: 'OpenAI 兼容协议 · 全工具通用',
+        time: '12:02',
+        cover: './media/demo_cms_web.jpg',
+        bvid: 'BV1aFoyBnE4D',
+        summary: '在 Cherry Studio 客户端或终端 OpenAI 兼容 CLI 中配置 Base URL 与 deepseek-chat 模型即可使用。',
+        steps: [
+          '打开 Cherry Studio 设置 → 模型服务 → 添加 OpenAI 兼容接口（或终端配置 OPENAI_* 环境变量）',
+          '接口地址填写 {{RELAY_BASE_URL}}，添加模型 deepseek-chat 与 deepseek-reasoner',
+          '点击下方复制按钮注入个人 API Key，在「Token 门户」可实时查看请求与额度消耗'
+        ],
+        code: `# ① 环境变量 / Cherry Studio 兼容参数
+export OPENAI_BASE_URL="{{RELAY_BASE_URL}}"
+export OPENAI_API_KEY="{{API_KEY}}"
+# 推荐模型：deepseek-chat（通用对话/编码）、deepseek-reasoner（深度推理）
+
+# ② 首作测试提示词：
+请帮我生成一个轻量化的「自习番茄钟 + 今日任务清单」单页网站，支持本地保存进度与专注统计，完成后输出单文件 index.html。`
+      },
+      {
         id: 'og-api',
         badge: '科研 / 应用',
         icon: 'Py',
-        name: 'Python / API',
-        sub: '在自研应用与脚本中调用模型',
+        name: 'Python / OpenAI SDK',
+        sub: '在自研应用与科研脚本中调用 DeepSeek',
         time: '111:11',
         cover: './media/demo_cms_hackathon.jpg',
         bvid: 'BV1hKZGY6Emb',
-        summary: '直接把下方提示词发给任意 AI 编程工具，自动生成调用浣溪网关的 Python 科研或应用脚本。',
+        summary: '使用标准 OpenAI Python SDK 指向浣溪网关，直接调用 deepseek-chat 与 deepseek-reasoner 完成科研或批量任务。',
         steps: [
           '安装官方 Python SDK：pip install openai',
-          '用环境变量管理你的个人 API Key，避免误提交到公开代码仓库',
-          '复制下方提示词让 AI 直接生成可运行脚本并接入 claude-sonnet-4 / gpt-5-codex'
+          '用环境变量 HUANXI_API_KEY 管理个人密钥，避免误提交到公开代码仓库',
+          '点击下方复制按钮获取含个人 API Key 的脚本示例，模型使用 deepseek-chat'
         ],
-        code: `【直接复制给 AI 生成调用代码】
-请帮我写一个 Python 3 脚本，使用 openai SDK 接入浣溪AI Lab 网关：
-- base_url = "https://api.huanxi-lab.cn/v1"
-- api_key 从环境变量 HUANXI_API_KEY 读取（测试可用 sk-hx-live-98f2c71a0e4b3d9f4a）
-- model = "claude-sonnet-4"
-功能：读取本地 papers/ 目录下的文本摘要，批量输出结构化中文笔记 Markdown。`
+        code: `import os
+from openai import OpenAI
+
+client = OpenAI(
+    base_url="{{RELAY_BASE_URL}}",
+    api_key=os.environ.get("HUANXI_API_KEY", "{{API_KEY}}"),
+)
+
+resp = client.chat.completions.create(
+    model="deepseek-chat",
+    messages=[{"role": "user", "content": "请帮我提炼这篇论文摘要的 3 个核心创新点"}],
+)
+print(resp.choices[0].message.content)`
       }
     ];
 
@@ -1548,8 +1575,11 @@ Model   ：claude-sonnet-4
     }
 
     function copyText(txt, tip) {
-      if (navigator.clipboard) navigator.clipboard.writeText(txt).catch(() => {});
-      showToast(tip || '已复制到剪贴板');
+      PortalAPI.copyToClipboard(txt).then(() => {
+        showToast(tip || '已复制到剪贴板');
+      }).catch(() => {
+        showToast('复制失败，请手动选中复制');
+      });
     }
 
     const STORAGE_KEY = 'hx_stu_spotlight_v1';
@@ -1593,7 +1623,8 @@ Model   ：claude-sonnet-4
     function buildHref(params = {}) {
       const base = window.location.pathname || './student-portal.html';
       const usp = new URLSearchParams();
-      if (appState === 'pending' || appState === 'frozen') usp.set('view', appState);
+      if (PortalAPI.isProtoDebug()) usp.set('proto_debug', '1');
+      if (appState === 'pending' || appState === 'frozen' || appState === 'guest') usp.set('view', appState);
       Object.entries(params).forEach(([k, v]) => {
         if (v !== undefined && v !== null && v !== '') usp.set(k, String(v));
       });
@@ -1605,10 +1636,13 @@ Model   ：claude-sonnet-4
       if (suppressUrlSync) return;
       const base = window.location.pathname || './student-portal.html';
       const usp = new URLSearchParams();
+      if (PortalAPI.isProtoDebug()) usp.set('proto_debug', '1');
       if (appState === 'auth') {
         usp.set('view', 'auth');
       } else {
-        if (appState === 'pending' || appState === 'frozen') usp.set('view', appState);
+        if (appState === 'guest' || (PortalAPI.isProtoDebug() && (appState === 'pending' || appState === 'frozen'))) {
+          usp.set('view', appState);
+        }
         if (standaloneRoute) {
           usp.set(standaloneRoute.kind, standaloneRoute.id);
           if (standaloneRoute.fromChallenge) usp.set('fromChallenge', standaloneRoute.fromChallenge);
@@ -1639,6 +1673,196 @@ Model   ：claude-sonnet-4
       }
     }
 
+    function renderPortalOverview() {
+      const ov = overviewData || {};
+      const user = ov.user || {};
+      const quota = ov.quota || {};
+      const keyInfo = ov.key || {};
+      const kpi = ov.kpi || {};
+      const telemetry = ov.telemetry || {};
+      const relayBaseUrl = getRelayBaseUrl();
+      const models = getAllowedModels();
+      const riskStatus = user.riskStatus || 'normal';
+
+      const setTxt = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
+
+      // Hero Left
+      const initialGranted = Number(quota.initialGranted || 0);
+      const incentiveGranted = Number(quota.incentiveGranted || 0);
+      const totalGranted = Number(quota.totalGranted || (initialGranted + incentiveGranted));
+      const totalUsed = Number(quota.totalUsed || 0);
+      const remaining = Number(quota.remaining ?? Math.max(0, totalGranted - totalUsed));
+      const remainingPct = quota.remainingPct != null ? Number(quota.remainingPct) : (totalGranted > 0 ? (remaining / totalGranted) * 100 : 0);
+      const usedPct = Math.max(0, Math.min(100, 100 - remainingPct));
+
+      setTxt('heroRemainingTokens', PortalAPI.formatNum(remaining));
+      const qb = document.getElementById('heroQuotaBreakdown');
+      if (qb) {
+        qb.innerHTML =
+          `<span>初始 ${escapeHtml(PortalAPI.formatCompact(initialGranted))}</span>` +
+          `<span>+</span>` +
+          `<span style="color:var(--accent-ink);" class="font-medium">激励增额 ${escapeHtml(PortalAPI.formatCompact(incentiveGranted))}</span>` +
+          `<span>· 余量 ${remainingPct.toFixed(1)}%</span>`;
+      }
+      setTxt('heroUserOrgLine', `${user.orgName || '试点学院'} · ${user.email || ''}`);
+      setTxt('heroBaseUrlBadge', `Base URL: ${relayBaseUrl}`);
+
+      // Hero Right Telemetry
+      const totalReqs7d = Number(telemetry.totalRequests7d || 0);
+      const okReqs7d = Number(telemetry.okRequests7d || 0);
+      const failReqs7d = Number(telemetry.failRequests7d || 0);
+      const tokens7d = Number(telemetry.tokens7d || 0);
+
+      setTxt('heroTotalReq7d', PortalAPI.formatNum(totalReqs7d));
+      setTxt('heroTokens7d', `累计消耗 ${PortalAPI.formatNum(tokens7d)} Tokens · 近 7 天`);
+      setTxt('heroOkCount', PortalAPI.formatNum(okReqs7d));
+      setTxt('heroFailCount', PortalAPI.formatNum(failReqs7d));
+      setTxt('heroUsedPctHint', `配额已用 ${usedPct.toFixed(1)}% · ${remainingPct >= 20 ? '余量充足' : '余量偏低'}`);
+
+      const okBar = document.getElementById('heroOkBar');
+      const failBar = document.getElementById('heroFailBar');
+      if (okBar && failBar) {
+        if (totalReqs7d <= 0) {
+          okBar.style.width = '100%';
+          okBar.style.background = '#E5E8F0';
+          failBar.classList.add('hidden');
+        } else {
+          const okPct = Math.max(0, Math.min(100, (okReqs7d / totalReqs7d) * 100));
+          const fPct = 100 - okPct;
+          okBar.style.background = 'linear-gradient(90deg, #13C2C2 0%, #36CFD1 100%)';
+          okBar.style.width = okPct.toFixed(1) + '%';
+          if (failReqs7d > 0) {
+            failBar.classList.remove('hidden');
+            failBar.style.width = Math.max(1.5, fPct).toFixed(1) + '%';
+            failBar.style.minWidth = '8px';
+          } else {
+            failBar.classList.add('hidden');
+          }
+        }
+      }
+
+      // 4 KPI Cards
+      const successRatePct = kpi.successRatePct != null ? Number(kpi.successRatePct) : (totalReqs7d > 0 ? (okReqs7d / totalReqs7d) * 100 : 100);
+      setTxt('kpiSuccessRate', successRatePct.toFixed(1) + '%');
+      const srBar = document.getElementById('kpiSuccessRateBar');
+      if (srBar) srBar.style.width = Math.max(0, Math.min(100, successRatePct)).toFixed(1) + '%';
+
+      const kpiRemPct = kpi.remainingPct != null ? Number(kpi.remainingPct) : remainingPct;
+      setTxt('kpiRemainPct', kpiRemPct.toFixed(1) + '%');
+      const remBar = document.getElementById('kpiRemainPctBar');
+      if (remBar) remBar.style.width = Math.max(0, Math.min(100, kpiRemPct)).toFixed(1) + '%';
+      const remTip = document.getElementById('kpiRemainTooltip');
+      if (remTip) remTip.title = `总额度 ${PortalAPI.formatCompact(totalGranted)}（初始 ${PortalAPI.formatCompact(initialGranted)} + 激励增额 ${PortalAPI.formatCompact(incentiveGranted)}）- 已消耗 ${PortalAPI.formatCompact(totalUsed)}`;
+
+      const modelCount = kpi.availableModelsCount != null ? Number(kpi.availableModelsCount) : models.length;
+      setTxt('kpiModelsCount', String(modelCount));
+      setTxt('kpiModelsSub', models.map(m => m.id).join(' · ') || 'deepseek-chat · deepseek-reasoner');
+
+      const todayTokens = Number(kpi.todayTokens || quota.todayUsed || 0);
+      const todayReqs = Number(kpi.todayRequests || 0);
+      const peakHour = kpi.todayPeakHour || '—';
+      setTxt('kpiTodayTokens', PortalAPI.formatCompact(todayTokens));
+      setTxt('kpiTodaySub', `今日 ${PortalAPI.formatNum(todayReqs)} 次请求 · 峰值 ${peakHour}`);
+      const todayTip = document.getElementById('kpiTodayTooltip');
+      if (todayTip) todayTip.title = `今日累计 ${PortalAPI.formatNum(todayReqs)} 次调用，单日防刷上限 ${PortalAPI.formatNum(quota.dailyLimit || 200000)} Tokens`;
+
+      // Key & Base URL card
+      setTxt('keyBaseUrlText', relayBaseUrl);
+      const keyDisplay = sessionInitialPlainKey || keyInfo.hint || '尚未发放';
+      setTxt('apiKeyText', keyDisplay);
+      const keyOnceEl = document.getElementById('keyOnceHint');
+      if (keyOnceEl) {
+        if (sessionInitialPlainKey) {
+          keyOnceEl.textContent = '（新密钥仅本次明文展示，请立即保存）';
+          keyOnceEl.style.color = '#624AFF';
+        } else {
+          keyOnceEl.textContent = '（出于安全考虑，刷新后仅显示掩码）';
+          keyOnceEl.style.color = 'var(--muted)';
+        }
+      }
+      setTxt('resetOldKeyHint', keyInfo.hint || '当前有效密钥');
+
+      const keyBadge = document.getElementById('keyStateBadge');
+      if (keyBadge && riskStatus === 'normal') {
+        if (keyInfo.state === 'pending') {
+          keyBadge.textContent = '● 待补发';
+          keyBadge.style.background = 'var(--warn-soft)';
+          keyBadge.style.color = 'var(--warn)';
+        } else if (keyInfo.state === 'failed') {
+          keyBadge.textContent = '● 待修复';
+          keyBadge.style.background = 'var(--coral-soft)';
+          keyBadge.style.color = 'var(--coral)';
+        } else {
+          keyBadge.textContent = '● 生效中';
+          keyBadge.style.background = 'var(--accent-soft)';
+          keyBadge.style.color = 'var(--accent-ink)';
+        }
+      }
+
+      // Map chart data from telemetry
+      const mapChartRows = (list) => (Array.isArray(list) ? list : []).map(r => {
+        const okReq = Number(r.okReqs ?? r.okReq ?? 0);
+        const failReq = Number(r.failReqs ?? r.failReq ?? 0);
+        const totalReq = Number(r.totalReqs ?? (okReq + failReq));
+        const tokens = Number(r.tokens ?? ((Number(r.okTok || 0)) + (Number(r.failTok || 0))));
+        const failTok = failReq > 0 && totalReq > 0 ? Math.round(tokens * (failReq / totalReq)) : Number(r.failTok || 0);
+        const okTok = Math.max(0, tokens - failTok);
+        return {
+          t: String(r.label ?? r.t ?? ''),
+          okReq,
+          failReq,
+          okTok,
+          failTok
+        };
+      });
+      BAR_DATA.hourly = mapChartRows(telemetry.hourlyToday);
+      BAR_DATA.daily = mapChartRows(telemetry.daily7d);
+
+      renderStackedBar();
+      renderHealthStrip();
+      renderModelBreakdown();
+    }
+
+    function renderModelBreakdown() {
+      const box = document.getElementById('modelBreakdownList');
+      if (!box) return;
+      const telemetry = (overviewData && overviewData.telemetry) || {};
+      const items = Array.isArray(telemetry.modelBreakdown) ? telemetry.modelBreakdown : [];
+      const hasCalls = items.some(m => Number(m.requests || 0) > 0 || Number(m.tokens || 0) > 0);
+      if (!items.length || !hasCalls) {
+        box.innerHTML = `
+          <div class="py-6 text-center space-y-3">
+            <div class="w-10 h-10 rounded-2xl mx-auto flex items-center justify-center text-sm font-bold" style="background:#F1F1FD; color:var(--primary);">✦</div>
+            <div class="space-y-1">
+              <div class="text-xs font-semibold" style="color:var(--ink);">暂无 DeepSeek 模型调用记录</div>
+              <p class="text-[11px] leading-relaxed max-w-xs mx-auto" style="color:var(--muted);">网关已就绪，支持 <span class="mono">deepseek-chat</span> 与 <span class="mono">deepseek-reasoner</span>。去「学习与挑战」一键复制接入命令即可开始调用。</p>
+            </div>
+            <button type="button" onclick="switchTab('studio')" class="cpa-ghost-pill px-4 py-1.5 text-xs font-medium">前往 01 Token 接入 →</button>
+          </div>
+        `;
+        return;
+      }
+      const colors = { 'deepseek-chat': '#624AFF', 'deepseek-reasoner': '#36CFD1' };
+      box.innerHTML = items.map((m, idx) => {
+        const modelName = String(m.model || 'unknown');
+        const reqs = Number(m.requests || 0);
+        const toks = Number(m.tokens || 0);
+        const pct = Math.max(0, Math.min(100, Number(m.sharePct || 0)));
+        const color = colors[modelName] || (idx === 0 ? '#624AFF' : idx === 1 ? '#36CFD1' : '#64748B');
+        return `
+          <div class="space-y-1.5 text-xs">
+            <div class="flex items-center justify-between gap-2">
+              <span class="font-semibold mono">${escapeHtml(modelName)}</span>
+              <span class="mono" style="color:var(--muted);">${PortalAPI.formatNum(reqs)} 次 · ${escapeHtml(PortalAPI.formatCompact(toks))} · <strong style="color:var(--ink);">${pct.toFixed(1)}%</strong></span>
+            </div>
+            <div class="h-2 rounded-full overflow-hidden" style="background:var(--bg-subtle);">
+              <div class="h-full rounded-full" style="width:${pct.toFixed(1)}%; background:${color};"></div>
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
     function setAppState(state, skipSync = false) {
       appState = state;
       document.querySelectorAll('.state-pill').forEach(btn => {
@@ -1651,6 +1875,7 @@ Model   ：claude-sonnet-4
       const shell = document.getElementById('portalShell');
       const standalone = document.getElementById('standaloneShell');
       const banner = document.getElementById('statusBanner');
+      const guestMask = document.getElementById('tokenGuestMask');
       const pendingMask = document.getElementById('tokenPendingMask');
       const tokenMain = document.getElementById('tokenMainContent');
 
@@ -1660,6 +1885,7 @@ Model   ：claude-sonnet-4
         shell.classList.add('hidden');
         standalone.classList.add('hidden');
         ensureFeaturedVideo(false);
+        renderCollegeSelect();
         if (!skipSync) syncUrlFromState(false);
         return;
       }
@@ -1667,6 +1893,7 @@ Model   ：claude-sonnet-4
       authView.classList.remove('grid');
 
       banner.classList.add('hidden');
+      if (guestMask) guestMask.classList.add('hidden');
       pendingMask.classList.add('hidden');
       tokenMain.classList.remove('hidden');
 
@@ -1676,32 +1903,65 @@ Model   ：claude-sonnet-4
       const heroCopyBtn = document.getElementById('heroCopyBtn');
       const copyKeyBtn = document.getElementById('copyKeyBtn');
       const resetKeyBtn = document.getElementById('resetKeyBtn');
+      const user = getCurrentUser();
+      const riskStatus = getCurrentRiskStatus();
 
-      const displayName = state === 'pending' ? '新同学' : '林知行';
-      const displayEmail = state === 'pending' ? (window.__pendingEmail || 'new@hust.edu.cn') : 'linzhixing@hust.edu.cn';
+      const displayName = state === 'guest'
+        ? '访客浏览中'
+        : ((user && user.name) || (state === 'pending' ? '待核验同学' : '已认证同学'));
+      const displayEmail = state === 'guest'
+        ? '去教育邮箱登录领 1.0M 算力'
+        : ((user && user.email) || '');
+
       document.getElementById('headerUserName').textContent = displayName;
       document.getElementById('headerStudentId').textContent = displayEmail;
+      const sideCollegeEl = document.getElementById('sideCollegeBadge');
+      if (sideCollegeEl) {
+        sideCollegeEl.textContent = state === 'guest' ? '高校 AI 创空间' : `${(user && user.orgName) || '试点学院'} · 创空间`;
+      }
       const avInit = document.getElementById('avatarInitial');
-      if (avInit) avInit.textContent = displayName.slice(0, 1);
+      if (avInit) avInit.textContent = state === 'guest' ? '访' : displayName.slice(0, 1);
+
       const roleTag = document.getElementById('sideRoleTag');
       if (roleTag) {
-        if (state === 'pending') {
+        if (state === 'guest') {
+          roleTag.textContent = '未登录';
+          roleTag.style.background = '#EEF0F6';
+          roleTag.style.color = '#4E5569';
+        } else if (state === 'pending') {
           roleTag.textContent = '待核验';
           roleTag.style.background = 'var(--warn-soft)';
           roleTag.style.color = 'var(--warn)';
-        } else if (state === 'frozen') {
+        } else if (state === 'frozen' || riskStatus === 'frozen') {
           roleTag.textContent = '风控受限';
           roleTag.style.background = 'var(--coral-soft)';
           roleTag.style.color = 'var(--coral)';
+        } else if (riskStatus === 'daily_capped') {
+          roleTag.textContent = '今日熔断';
+          roleTag.style.background = 'var(--warn-soft)';
+          roleTag.style.color = 'var(--warn)';
         } else {
           roleTag.textContent = '已认证';
           roleTag.style.background = 'var(--accent-soft)';
           roleTag.style.color = 'var(--accent-ink)';
         }
       }
-      const mn = document.getElementById('menuUserName'); if (mn) mn.textContent = displayName;
-      const me = document.getElementById('menuUserEmail'); if (me) me.textContent = displayEmail;
-      document.getElementById('headerAuthBtn').textContent = state === 'pending' ? '切换登录' : '退出登录';
+
+      const passLabel = document.getElementById('sidePassLabel');
+      const authBtn = document.getElementById('headerAuthBtn');
+      if (state === 'guest') {
+        if (passLabel) passLabel.textContent = '游客免登浏览';
+        if (authBtn) {
+          authBtn.textContent = '去登录';
+          authBtn.style.color = 'var(--primary)';
+        }
+      } else {
+        if (passLabel) passLabel.textContent = '教育邮箱通行证';
+        if (authBtn) {
+          authBtn.textContent = '退出登录';
+          authBtn.style.color = 'var(--coral)';
+        }
+      }
 
       // defaults
       heroConn.textContent = '已连接中转网关';
@@ -1715,24 +1975,31 @@ Model   ：claude-sonnet-4
       keyBadge.style.color = 'var(--accent-ink)';
       [heroCopyBtn, copyKeyBtn, resetKeyBtn].forEach(b => { b.disabled = false; b.style.opacity = '1'; });
 
-      if (state === 'pending') {
+      if (state === 'guest') {
+        if (guestMask) guestMask.classList.remove('hidden');
+        tokenMain.classList.add('hidden');
+      } else if (state === 'pending') {
         banner.classList.remove('hidden');
         banner.innerHTML = `
           <div class="p-3.5 px-4 rounded-2xl border flex flex-wrap items-center justify-between gap-3 text-xs" style="background:var(--warn-soft); border-color:#FCD34D; color:#92400E;">
             <div><strong>待校内运营核验：</strong>你的教育邮箱已验证，暂未在首批白名单中。核验通过前可先在「学习与挑战」看教程或在「作品广场」浏览，通过后自动解锁 API Key。</div>
-            <button onclick="setAppState('normal'); showToast('已模拟校内核验通过，1,000,000 初始额度已到账！')" class="px-3.5 py-1 rounded-full font-medium bg-white border border-amber-300 text-amber-900 shrink-0">模拟核验通过</button>
+            <button type="button" onclick="refreshPortalStatus()" class="px-3.5 py-1 rounded-full font-medium bg-white border border-amber-300 text-amber-900 shrink-0">刷新核验状态</button>
           </div>
         `;
         const pem = document.getElementById('pendingEmailText');
-        if (pem) pem.textContent = window.__pendingEmail || 'new@hust.edu.cn';
+        if (pem) pem.textContent = (user && user.email) || '—';
         pendingMask.classList.remove('hidden');
         tokenMain.classList.add('hidden');
-      } else if (state === 'frozen') {
+      } else if (state === 'frozen' || riskStatus === 'frozen') {
+        const appealPending = Boolean((overviewData && overviewData.appealPending) || (user && user.appealPending));
+        const reasonText = escapeHtml((user && user.riskReason) || '安全审计检测到异常高频调用，已临时暂停调用以保护公益算力。');
         banner.classList.remove('hidden');
         banner.innerHTML = `
           <div class="p-3.5 px-4 rounded-2xl border flex flex-wrap items-center justify-between gap-3 text-xs" style="background:var(--coral-soft); border-color:#FCA5A5; color:#991B1B;">
-            <div><strong>密钥已被浣溪风控临时冻结：</strong>安全审计检测到近 24h 内跨 19 个来源 IP 异常高频调用，已临时暂停调用以保护公益算力。</div>
-            <button onclick="openAppealModal()" class="px-3.5 py-1 rounded-full font-semibold text-white shrink-0" style="background:var(--coral);">提交解冻申诉</button>
+            <div><strong>密钥已被浣溪风控临时冻结：</strong>${reasonText}</div>
+            ${appealPending
+              ? `<span class="px-3.5 py-1 rounded-full font-semibold bg-white border border-rose-200 text-rose-700 shrink-0">解冻申诉审核中</span>`
+              : `<button type="button" onclick="openAppealModal()" class="px-3.5 py-1 rounded-full font-semibold text-white shrink-0" style="background:var(--coral);">提交解冻申诉</button>`}
           </div>
         `;
         heroConn.textContent = '风控已阻断调用';
@@ -1745,6 +2012,27 @@ Model   ：claude-sonnet-4
         keyBadge.style.background = 'var(--coral-soft)';
         keyBadge.style.color = 'var(--coral)';
         [heroCopyBtn, copyKeyBtn, resetKeyBtn].forEach(b => { b.disabled = true; b.style.opacity = '0.45'; });
+      } else if (riskStatus === 'daily_capped') {
+        const dailyLimit = Number((overviewData && overviewData.quota && overviewData.quota.dailyLimit) || 200000);
+        banner.classList.remove('hidden');
+        banner.innerHTML = `
+          <div class="p-3.5 px-4 rounded-2xl border flex flex-wrap items-center justify-between gap-3 text-xs" style="background:var(--warn-soft); border-color:#FCD34D; color:#92400E;">
+            <div><strong>今日调用已熔断：</strong>已触发今日 ${PortalAPI.formatNum(dailyLimit)} Token 防刷上限，明日 00:00 自动恢复调用</div>
+          </div>
+        `;
+        heroConn.textContent = '今日额度已达上限';
+        heroConn.style.color = 'var(--warn)';
+        liveBadge.innerHTML = `<span class="w-1.5 h-1.5 rounded-full" style="background:var(--warn);"></span> 今日熔断`;
+        liveBadge.style.background = 'var(--warn-soft)';
+        liveBadge.style.color = 'var(--warn)';
+        liveBadge.style.borderColor = '#FDE68A';
+        keyBadge.textContent = '● 今日熔断';
+        keyBadge.style.background = 'var(--warn-soft)';
+        keyBadge.style.color = 'var(--warn)';
+      }
+
+      if (state === 'normal' || state === 'frozen') {
+        renderPortalOverview();
       }
 
       if (standaloneRoute) {
@@ -1760,53 +2048,208 @@ Model   ：claude-sonnet-4
       }
     }
 
-    function onCollegeChange() {
-      const domain = document.getElementById('authCollege').value;
-      const emailEl = document.getElementById('authEmail');
-      const prefix = (emailEl.value.split('@')[0] || 'linzhixing');
-      emailEl.value = `${prefix}@${domain}`;
-      emailEl.placeholder = `name@${domain}`;
+    function normalizeSuffix(suffix) {
+      const s = String(suffix || '').trim().toLowerCase();
+      if (!s) return '@hust.edu.cn';
+      return s.startsWith('@') ? s : ('@' + s);
     }
 
-    function sendDemoCode() {
+    function getSelectedCollege() {
+      const sel = document.getElementById('authCollege');
+      const list = (portalConfig && Array.isArray(portalConfig.colleges)) ? portalConfig.colleges : [];
+      if (!list.length) return null;
+      const slug = sel ? sel.value : '';
+      return list.find(c => c.slug === slug) || list[0];
+    }
+
+    function renderCollegeSelect() {
+      const sel = document.getElementById('authCollege');
+      if (!sel) return;
+      const list = (portalConfig && Array.isArray(portalConfig.colleges)) ? portalConfig.colleges : [];
+      if (!list.length) return;
+      const prev = sel.value;
+      sel.innerHTML = list.map(c => {
+        const suffix = normalizeSuffix(c.emailSuffix);
+        return `<option value="${escapeHtml(c.slug)}">${escapeHtml(c.name)}（${escapeHtml(suffix)}）</option>`;
+      }).join('');
+      if (prev && list.some(c => c.slug === prev)) {
+        sel.value = prev;
+      }
+      onCollegeChange();
+    }
+
+    function onCollegeChange() {
+      const col = getSelectedCollege();
+      if (!col) return;
+      const suffix = normalizeSuffix(col.emailSuffix);
+      const emailEl = document.getElementById('authEmail');
+      if (emailEl) {
+        emailEl.placeholder = `name${suffix}`;
+        const val = emailEl.value.trim();
+        if (val && val.includes('@')) {
+          const prefix = val.split('@')[0];
+          if (prefix) emailEl.value = `${prefix}${suffix}`;
+        }
+      }
+      const leftBadge = document.getElementById('authLeftCollegeBadge');
+      if (leftBadge) leftBadge.textContent = `${col.name}试点`;
+      const cardBadge = document.getElementById('authCardCollegeBadge');
+      if (cardBadge) cardBadge.textContent = col.name;
+      const cardTitle = document.getElementById('authCardTitle');
+      if (cardTitle) cardTitle.textContent = `${col.name} · 校园邮箱登录`;
+      const cardDesc = document.getElementById('authCardDesc');
+      if (cardDesc) {
+        cardDesc.textContent = `请使用 ${col.name} 专属教育邮箱（${suffix}）接收验证码登录，白名单匹配自动开通 1,000,000 免费 DeepSeek 算力。`;
+      }
+      const suffixHint = document.getElementById('authEmailSuffixHint');
+      if (suffixHint) suffixHint.textContent = `需以 ${suffix} 结尾`;
+      clearAuthError();
+    }
+
+    function showAuthError(msg) {
+      const box = document.getElementById('authErrorBox');
+      if (box) {
+        box.textContent = msg || '';
+        box.classList.toggle('hidden', !msg);
+      }
+    }
+
+    function clearAuthError() {
+      showAuthError('');
+    }
+
+    function startOtpCooldown(seconds) {
       const btn = document.getElementById('sendCodeBtn');
+      if (!btn) return;
+      clearInterval(otpCooldownTimer);
+      let sec = Math.max(1, Number(seconds) || 60);
       btn.disabled = true;
-      let sec = 60;
       btn.textContent = `${sec}s 后重发`;
-      showToast('演示验证码 668822 已发送至教育邮箱');
-      const timer = setInterval(() => {
+      otpCooldownTimer = setInterval(() => {
         sec--;
-        if (sec <= 0) { clearInterval(timer); btn.disabled = false; btn.textContent = '获取验证码'; }
-        else btn.textContent = `${sec}s 后重发`;
+        if (sec <= 0) {
+          clearInterval(otpCooldownTimer);
+          btn.disabled = false;
+          btn.textContent = '获取验证码';
+        } else {
+          btn.textContent = `${sec}s 后重发`;
+        }
       }, 1000);
     }
 
-    function submitAuth() {
-      const email = document.getElementById('authEmail').value.trim().toLowerCase();
-      const code = document.getElementById('authCode').value.trim();
-      const domain = document.getElementById('authCollege').value;
-      if (!email || !email.endsWith('@' + domain)) {
-        showToast(`请使用所选学院的教育邮箱（@${domain}）登录`);
+    async function sendOtpCode() {
+      clearAuthError();
+      const col = getSelectedCollege();
+      const orgSlug = col ? col.slug : '';
+      const suffix = col ? normalizeSuffix(col.emailSuffix) : '@hust.edu.cn';
+      const email = (document.getElementById('authEmail').value || '').trim().toLowerCase();
+      if (!email || !email.endsWith(suffix)) {
+        const msg = `请使用所选学院的教育邮箱（${suffix}）`;
+        showAuthError(msg);
+        showToast(msg);
         return;
       }
-      if (!code || code.length < 4) {
-        showToast('请输入邮箱收到的验证码（演示可用 668822）');
-        return;
-      }
-      activeTab = 'token';
-      if (email === 'linzhixing@hust.edu.cn' || email === 'u202314820@hust.edu.cn') {
-        setAppState('normal');
-        showToast('邮箱白名单核验通过，欢迎进入 浣溪AI Lab');
-      } else {
-        window.__pendingEmail = email;
-        setAppState('pending');
-        showToast('邮箱已验证，已提交校内运营志愿者核验开通');
+      const btn = document.getElementById('sendCodeBtn');
+      btn.disabled = true;
+      btn.textContent = '发送中...';
+      try {
+        const res = await studentApi.sendEmailCode({ orgSlug, email });
+        startOtpCooldown(res.cooldownSeconds || 60);
+        showToast('验证码已发送至你的教育邮箱，请注意查收');
+      } catch (err) {
+        btn.disabled = false;
+        btn.textContent = '获取验证码';
+        showAuthError(err.message || '验证码发送失败');
+        showToast(err.message || '验证码发送失败');
       }
     }
 
-    function enterGuestSquare() {
+    async function submitAuth() {
+      clearAuthError();
+      const col = getSelectedCollege();
+      const orgSlug = col ? col.slug : '';
+      const suffix = col ? normalizeSuffix(col.emailSuffix) : '@hust.edu.cn';
+      const email = (document.getElementById('authEmail').value || '').trim().toLowerCase();
+      const code = (document.getElementById('authCode').value || '').trim();
+      const rememberMe = Boolean(document.getElementById('authRememberMe') && document.getElementById('authRememberMe').checked);
+
+      if (!email || !email.endsWith(suffix)) {
+        const msg = `请使用所选学院的教育邮箱（${suffix}）登录`;
+        showAuthError(msg);
+        showToast(msg);
+        return;
+      }
+      if (!code || code.length < 4) {
+        const msg = '请输入教育邮箱收到的 6 位验证码';
+        showAuthError(msg);
+        showToast(msg);
+        return;
+      }
+
+      const submitBtn = document.getElementById('authSubmitBtn');
+      submitBtn.disabled = true;
+      submitBtn.textContent = '验证中...';
+      try {
+        const res = await studentApi.verifyEmailCode({ orgSlug, email, code, rememberMe });
+        studentApi.setToken(res.token, rememberMe);
+        sessionInitialPlainKey = res.initialPlainKey || '';
+        document.getElementById('authCode').value = '';
+        await loadPortalOverview();
+        await loadPublicSquare();
+        activeTab = 'token';
+        const user = getCurrentUser() || res.user || {};
+        const nextState = user.admissionStatus === 'pending_review'
+          ? 'pending'
+          : (user.riskStatus === 'frozen' ? 'frozen' : 'normal');
+        setAppState(nextState);
+        if (nextState === 'pending') {
+          showToast('邮箱已验证，已提交校内运营志愿者核验开通');
+        } else {
+          showToast(`欢迎进入 ${portalConfig.productName || '浣溪AI Lab'}`);
+        }
+      } catch (err) {
+        showAuthError(err.message || '登录验证失败');
+        showToast(err.message || '登录验证失败');
+      } finally {
+        submitBtn.disabled = false;
+        submitBtn.textContent = '登录 / 首次认证进入工作台';
+      }
+    }
+
+    async function handleHeaderAuthAction() {
+      if (appState === 'guest') {
+        setAppState('auth');
+        return;
+      }
+      await studentApi.logout();
+      overviewData = null;
+      sessionInitialPlainKey = '';
+      setAppState('auth');
+      showToast('已安全退出登录');
+    }
+
+    async function enterGuestSquare() {
       activeTab = 'square';
-      setAppState('pending');
+      squareMode = 'all';
+      standaloneRoute = null;
+      await loadPublicSquare();
+      setAppState('guest');
+    }
+
+    async function refreshPortalStatus() {
+      try {
+        await loadPortalOverview();
+        const user = getCurrentUser();
+        if (user && user.admissionStatus === 'active') {
+          setAppState(user.riskStatus === 'frozen' ? 'frozen' : 'normal');
+          showToast('校内核验已通过，1,000,000 初始额度已到账！');
+        } else {
+          setAppState('pending');
+          showToast('当前仍在待核验队列中，请耐心等待校内运营放行');
+        }
+      } catch (err) {
+        showToast(err.message || '状态刷新失败');
+      }
     }
 
     function syncNavHighlight() {
@@ -1837,7 +2280,8 @@ Model   ：claude-sonnet-4
     function switchTab(tab, skipSync = false) {
       standaloneRoute = null;
       activeTab = tab;
-      document.title = '浣溪AI Lab · 学生端 V1 高保真交互原型（Token 门户 · 学习与挑战 · 作品广场）';
+      const prodName = (portalConfig && portalConfig.productName) || '浣溪AI Lab';
+      document.title = `${prodName} · 学生端（Token 门户 · 学习与挑战 · 作品广场）`;
       document.getElementById('standaloneShell').classList.add('hidden');
       document.getElementById('standaloneBody').innerHTML = '';
       if (appState !== 'auth') {
@@ -1847,7 +2291,16 @@ Model   ：claude-sonnet-4
         document.getElementById('tab-' + t).classList.toggle('hidden', t !== tab);
       });
       syncNavHighlight();
-      if (tab === 'token') { ensureFeaturedVideo(); renderStackedBar(); renderHealthStrip(); }
+      if (tab === 'token') {
+        ensureFeaturedVideo();
+        if (appState === 'guest') {
+          showToast('请先使用教育邮箱登录查看个人 Token 门户');
+        } else if (appState === 'normal' || appState === 'frozen') {
+          renderStackedBar();
+          renderHealthStrip();
+          renderModelBreakdown();
+        }
+      }
       if (tab === 'studio') {
         renderStudioClassic();
       }
@@ -1874,9 +2327,22 @@ Model   ：claude-sonnet-4
         b.style.color = a ? '#624AFF' : '#464D5B';
       });
 
-      const rows = BAR_DATA[chartRange];
+      const chartEl = document.getElementById('stackedBarChart');
+      const tableEl = document.getElementById('chartDataTable');
+      const rows = BAR_DATA[chartRange] || [];
+      if (!rows.length) {
+        if (chartEl) {
+          chartEl.innerHTML = `<div class="h-44 flex flex-col items-center justify-center text-xs gap-1.5" style="color:var(--muted);"><span>暂无近期调用数据</span><span class="text-[11px]">通过上方 API Key 发起 DeepSeek 请求后将在此实时统计</span></div>`;
+        }
+        if (tableEl) {
+          tableEl.innerHTML = `<div class="py-4 text-center text-xs" style="color:var(--muted);">暂无明细数据</div>`;
+        }
+        return;
+      }
+
       const vals = rows.map(r => chartMetric === 'requests' ? { ok: r.okReq, fail: r.failReq } : { ok: r.okTok, fail: r.failTok });
-      const maxTotal = Math.max(...vals.map(v => v.ok + v.fail)) * 1.15;
+      const rawMax = Math.max(...vals.map(v => v.ok + v.fail), 0);
+      const maxTotal = Math.max(1, rawMax * 1.15);
       const w = 780, h = 165, padL = 42, padR = 16, padT = 18, padB = 26;
       const plotW = w - padL - padR;
       const plotH = h - padT - padB;
@@ -1887,7 +2353,7 @@ Model   ：claude-sonnet-4
       [0, 0.25, 0.5, 0.75, 1].forEach(f => {
         const y = padT + plotH * (1 - f);
         const tick = Math.round(maxTotal * f);
-        const tickStr = chartMetric === 'tokens' && tick >= 1000 ? `${Math.round(tick/1000)}K` : `${tick}`;
+        const tickStr = chartMetric === 'tokens' && tick >= 1000 ? `${Math.round(tick / 1000)}K` : `${tick}`;
         svg += `<line x1="${padL}" y1="${y}" x2="${w - padR}" y2="${y}" stroke="#ECEDF1" stroke-dasharray="3 3" stroke-width="1"/>`;
         svg += `<text x="${padL - 8}" y="${y + 4}" text-anchor="end" fill="#94A3B8" font-size="10" class="mono">${tickStr}</text>`;
       });
@@ -1896,27 +2362,37 @@ Model   ：claude-sonnet-4
         const v = vals[i];
         const total = v.ok + v.fail;
         const cx = padL + i * slot + slot / 2;
-        const okH = (v.ok / maxTotal) * plotH;
-        const failH = (v.fail / maxTotal) * plotH;
+        const okH = total > 0 ? (v.ok / maxTotal) * plotH : 0;
+        const failH = total > 0 ? (v.fail / maxTotal) * plotH : 0;
         const okY = padT + plotH - okH;
         const failY = okY - failH;
-        const labelVal = chartMetric === 'tokens' ? `${(total/1000).toFixed(1)}K` : `${total}`;
-        const tipStr = `${r.t} · 请求 ${r.okReq + r.failReq} 次（成功 ${r.okReq} / 失败 ${r.failReq}）· 消耗 ${((r.okTok + r.failTok)/1000).toFixed(1)}K Token`;
+        const labelVal = chartMetric === 'tokens' ? (total >= 1000 ? `${(total / 1000).toFixed(1)}K` : `${total}`) : `${total}`;
+        const tipStr = `${r.t} · 请求 ${r.okReq + r.failReq} 次（成功 ${r.okReq} / 失败 ${r.failReq}）· 消耗 ${((r.okTok + r.failTok) / 1000).toFixed(1)}K Token`;
 
-        svg += `<g class="cursor-pointer" onmouseenter="document.getElementById('barHoverHint').textContent='${tipStr}'" onmouseleave="document.getElementById('barHoverHint').textContent='悬停柱条查看精准数值'">`;
-        svg += `<rect x="${cx - barW/2}" y="${okY}" width="${barW}" height="${Math.max(2, okH)}" rx="4" fill="#624AFF"/>`;
+        svg += `<g class="cursor-pointer bar-col-hover" data-tip="${escapeHtml(tipStr)}">`;
+        svg += `<rect x="${cx - barW / 2}" y="${total > 0 ? okY : padT + plotH - 2}" width="${barW}" height="${total > 0 ? Math.max(2, okH) : 2}" rx="4" fill="${total > 0 ? '#624AFF' : '#E5E8F0'}"/>`;
         if (v.fail > 0) {
-          svg += `<rect x="${cx - barW/2}" y="${failY - 2}" width="${barW}" height="${Math.max(4, failH)}" rx="3" fill="#FF4D4F"/>`;
+          svg += `<rect x="${cx - barW / 2}" y="${failY - 2}" width="${barW}" height="${Math.max(4, failH)}" rx="3" fill="#FF4D4F"/>`;
         }
-        svg += `<text x="${cx}" y="${Math.min(okY, failY) - 6}" text-anchor="middle" fill="#64748B" font-size="10" class="mono">${labelVal}</text>`;
-        svg += `<text x="${cx}" y="${h - 6}" text-anchor="middle" fill="#64748B" font-size="11" class="mono">${r.t}</text>`;
+        svg += `<text x="${cx}" y="${Math.min(okY, failY) - 6}" text-anchor="middle" fill="#64748B" font-size="10" class="mono">${escapeHtml(labelVal)}</text>`;
+        svg += `<text x="${cx}" y="${h - 6}" text-anchor="middle" fill="#64748B" font-size="11" class="mono">${escapeHtml(r.t)}</text>`;
         svg += `</g>`;
       });
       svg += `</svg>`;
-      document.getElementById('stackedBarChart').innerHTML = svg;
+      chartEl.innerHTML = svg;
+      chartEl.querySelectorAll('.bar-col-hover').forEach(g => {
+        g.addEventListener('mouseenter', () => {
+          const hint = document.getElementById('barHoverHint');
+          if (hint) hint.textContent = g.dataset.tip || '';
+        });
+        g.addEventListener('mouseleave', () => {
+          const hint = document.getElementById('barHoverHint');
+          if (hint) hint.textContent = '悬停柱条查看精准数值';
+        });
+      });
 
       // Render collapsible data table
-      document.getElementById('chartDataTable').innerHTML = `
+      tableEl.innerHTML = `
         <table class="w-full text-xs text-left border-collapse">
           <thead>
             <tr class="border-b border-slate-200 text-[11px]" style="color:var(--muted);">
@@ -1929,7 +2405,7 @@ Model   ：claude-sonnet-4
           <tbody class="divide-y divide-slate-100 mono">
             ${rows.map(r => `
               <tr>
-                <td class="py-2">${r.t}</td>
+                <td class="py-2">${escapeHtml(r.t)}</td>
                 <td class="py-2">${r.okReq + r.failReq}</td>
                 <td class="py-2"><span style="color:var(--accent-ink);">${r.okReq}</span> / <span style="color:var(--coral);">${r.failReq}</span></td>
                 <td class="py-2 text-right">${(r.okTok + r.failTok).toLocaleString('zh-CN')}</td>
@@ -1946,27 +2422,120 @@ Model   ：claude-sonnet-4
       document.getElementById('tableArrow').textContent = tableOpen ? '▴' : '▾';
     }
 
-    function renderHealthStrip() {
-      const hist = [1,1,1,1,1,0,1,1,1,1,1,1,1,1,1,1,1,1,1,1];
-      document.getElementById('healthStrip').innerHTML = hist.map((ok, idx) => `
-        <div title="最近第 ${20 - idx} 次请求：${ok ? '成功 (200)' : '限流重试 (429)'}" class="h-5 rounded-[4px] transition hover:opacity-80" style="background:${ok ? '#624AFF' : '#FF4D4F'}; opacity:${ok ? (0.45 + idx * 0.028).toFixed(2) : '0.95'};"></div>
-      `).join('');
+    function formatHealthTime(rawTime) {
+      if (rawTime == null || rawTime === '') return '';
+      const num = Number(rawTime);
+      if (!isNaN(num) && num > 0) {
+        const ms = num > 1e12 ? num : num * 1000;
+        const d = new Date(ms);
+        if (!isNaN(d.getTime())) {
+          const pad = n => String(n).padStart(2, '0');
+          return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+        }
+      }
+      return String(rawTime);
     }
 
-    function copyCurrentKey() {
-      if (appState === 'frozen') return;
-      copyText(currentKeyPlain, 'API Key 已复制，可直接配置到 Codex / Claude Code');
+    function renderHealthStrip() {
+      const strip = document.getElementById('healthStrip');
+      const sumEl = document.getElementById('healthSummaryText');
+      if (!strip) return;
+      const recent = (overviewData && overviewData.telemetry && Array.isArray(overviewData.telemetry.recentHealth))
+        ? overviewData.telemetry.recentHealth.slice(-20)
+        : [];
+      if (!recent.length) {
+        strip.innerHTML = Array.from({ length: 20 }).map(() =>
+          `<div title="暂无请求记录" class="h-5 rounded-[4px]" style="background:#ECEDF1;"></div>`
+        ).join('');
+        if (sumEl) sumEl.textContent = '暂无调用记录';
+        return;
+      }
+      const padCount = Math.max(0, 20 - recent.length);
+      let okCnt = 0;
+      let failCnt = 0;
+      const pads = Array.from({ length: padCount }).map(() =>
+        `<div title="暂无更早记录" class="h-5 rounded-[4px]" style="background:#ECEDF1;"></div>`
+      );
+      const bars = recent.map((item, idx) => {
+        const code = Number(item.status || 200);
+        const ok = code >= 200 && code < 400;
+        if (ok) okCnt++; else failCnt++;
+        const timeStr = formatHealthTime(item.time);
+        const latStr = item.latencyMs ? ` · ${item.latencyMs}ms` : '';
+        const title = `${timeStr ? timeStr + ' · ' : ''}${ok ? '成功' : '异常'} (${code})${latStr}`;
+        const opacity = ok ? (0.45 + (padCount + idx) * 0.028).toFixed(2) : '0.95';
+        return `<div title="${escapeHtml(title)}" class="h-5 rounded-[4px] transition hover:opacity-80" style="background:${ok ? '#624AFF' : '#FF4D4F'}; opacity:${opacity};"></div>`;
+      });
+      strip.innerHTML = [...pads, ...bars].join('');
+      if (sumEl) {
+        sumEl.innerHTML = `<span style="color:var(--accent-ink);">成功 ${okCnt}</span> · <span style="color:var(--coral);">失败 ${failCnt}</span>`;
+      }
     }
-    function openResetKeyModal() { if (appState !== 'frozen') document.getElementById('resetKeyModal').classList.remove('hidden'); }
+
+    async function copyCurrentKey() {
+      if (appState === 'guest') {
+        showToast('请先使用教育邮箱登录后获取个人 API Key');
+        setAppState('auth');
+        return;
+      }
+      if (appState === 'pending') {
+        showToast('校园身份待校内运营核验通过后即可复制个人 API Key');
+        return;
+      }
+      if (appState === 'frozen' || getCurrentRiskStatus() === 'frozen') {
+        showToast('密钥已被风控冻结，请先提交解冻申诉');
+        return;
+      }
+      try {
+        const res = await studentApi.revealKey();
+        if (res && res.key) {
+          await PortalAPI.copyToClipboard(res.key);
+          showToast('API Key 已复制，可直接配置到 Claude Code / Cursor / Python');
+        } else {
+          showToast('暂未获取到可用密钥');
+        }
+      } catch (err) {
+        showToast(err.message || '获取 API Key 失败');
+      }
+    }
+
+    function openResetKeyModal() {
+      if (appState === 'guest') { showToast('请先登录后再操作'); return; }
+      if (appState === 'pending') { showToast('校园身份核验通过后即可管理密钥'); return; }
+      if (appState === 'frozen' || getCurrentRiskStatus() === 'frozen') { showToast('密钥已被风控冻结，暂不可重置'); return; }
+      const hintEl = document.getElementById('resetOldKeyHint');
+      const keyInfo = (overviewData && overviewData.key) || {};
+      if (hintEl) hintEl.textContent = keyInfo.hint || '当前有效密钥';
+      document.getElementById('resetKeyModal').classList.remove('hidden');
+    }
+
     function closeResetKeyModal() { document.getElementById('resetKeyModal').classList.add('hidden'); }
-    function confirmResetKey() {
-      const rand = Math.random().toString(16).slice(2, 10);
-      currentKeyPlain = `sk-hx-live-${rand}e8c2`;
-      document.getElementById('apiKeyText').textContent = currentKeyPlain;
-      document.getElementById('keyOnceHint').textContent = '（新密钥仅本次明文展示，请立即保存）';
-      document.getElementById('keyOnceHint').style.color = '#624AFF';
-      closeResetKeyModal();
-      showToast('API Key 已重置，旧密钥已立即失效');
+
+    async function confirmResetKey() {
+      const btn = document.getElementById('confirmResetKeyBtn');
+      if (btn) { btn.disabled = true; btn.textContent = '重置中...'; }
+      try {
+        const res = await studentApi.rotateKey();
+        sessionInitialPlainKey = res.key || '';
+        if (overviewData && overviewData.key) {
+          overviewData.key.hint = res.hint || overviewData.key.hint;
+        }
+        const keyTextEl = document.getElementById('apiKeyText');
+        if (keyTextEl) keyTextEl.textContent = res.key || res.hint || '已重置';
+        const hintEl = document.getElementById('keyOnceHint');
+        if (hintEl) {
+          hintEl.textContent = '（新密钥仅本次明文展示，请立即保存）';
+          hintEl.style.color = '#624AFF';
+        }
+        const oldHintEl = document.getElementById('resetOldKeyHint');
+        if (oldHintEl && res.hint) oldHintEl.textContent = res.hint;
+        closeResetKeyModal();
+        showToast('API Key 已重置，旧密钥已立即失效');
+      } catch (err) {
+        showToast(err.message || '重置密钥失败');
+      } finally {
+        if (btn) { btn.disabled = false; btn.textContent = '确认重置'; }
+      }
     }
 
     // ===== STUDIO (SINGLE OFFICIAL VIDEO + PER-TOOL PROMPTS + STANDALONE DETAIL PAGES) =====
@@ -1986,19 +2555,39 @@ Model   ：claude-sonnet-4
       renderOfficialGuides();
     }
 
-    function copyActiveOfficialPrompt() {
+    async function copyActiveOfficialPrompt() {
+      if (appState === 'guest') {
+        showToast('请先使用教育邮箱登录后获取个人接入密钥');
+        return;
+      }
+      if (appState === 'pending') {
+        showToast('校园身份待校内运营核验通过后即可复制含个人密钥的接入命令');
+        return;
+      }
+      if (appState === 'frozen' || getCurrentRiskStatus() === 'frozen') {
+        showToast('密钥已被风控冻结，请先提交解冻申诉');
+        return;
+      }
       const g = OFFICIAL_GUIDES.find(x => x.id === activeOfficialTool) || OFFICIAL_GUIDES[0];
-      const txt = g.code.replace(/sk-hx-live-98f2c71a0e4b3d9f4a/g, currentKeyPlain);
-      copyText(txt, `${g.name} 官方接入与创作提示词已复制`);
+      const relayBaseUrl = getRelayBaseUrl();
+      try {
+        const res = await studentApi.revealKey();
+        if (!res || !res.key) {
+          showToast('暂未获取到可用 API Key');
+          return;
+        }
+        const txt = g.code
+          .replace(/\{\{RELAY_BASE_URL\}\}/g, relayBaseUrl)
+          .replace(/\{\{API_KEY\}\}/g, res.key);
+        await PortalAPI.copyToClipboard(txt);
+        showToast(`${g.name} 接入命令（已注入个人 DeepSeek Key）已复制`);
+      } catch (err) {
+        showToast(err.message || '获取个人密钥失败，请稍后重试');
+      }
     }
 
     function escapeHtml(str) {
-      return String(str || '')
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;')
-        .replace(/'/g, '&#39;');
+      return PortalAPI.escapeHtml(str);
     }
 
     function scrollToStudioSection(id) {
@@ -2021,6 +2610,11 @@ Model   ：claude-sonnet-4
 
     function openMyWorks() {
       closeUserMenu();
+      if (appState === 'guest') {
+        showToast('请先使用教育邮箱登录后查看我的作品');
+        setAppState('auth');
+        return;
+      }
       standaloneRoute = null;
       squareMode = 'mine';
       switchTab('square');
@@ -2028,9 +2622,10 @@ Model   ：claude-sonnet-4
     }
 
     function syncMyWorksBadges() {
-      const total = myWorks.length;
-      const rejected = myWorks.filter(w => w.status === 'rejected').length;
-      const hasAlert = rejected > 0 && appState !== 'pending';
+      const isAuthed = appState !== 'guest' && appState !== 'auth';
+      const total = isAuthed ? myWorks.length : 0;
+      const rejected = isAuthed ? myWorks.filter(w => w.status === 'rejected').length : 0;
+      const hasAlert = rejected > 0 && appState !== 'pending' && appState !== 'guest';
 
       const setTxt = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
       const setVis = (id, show) => { const el = document.getElementById(id); if (el) el.classList.toggle('hidden', !show); };
@@ -2152,9 +2747,13 @@ Model   ：claude-sonnet-4
       const g = OFFICIAL_GUIDES.find(x => x.id === activeOfficialTool) || OFFICIAL_GUIDES[0];
       const tabsHtml = OFFICIAL_GUIDES.map(item => {
         const a = item.id === g.id;
-        return `<button onclick="selectOfficialTool('${item.id}')" class="px-2.5 py-1 rounded-full font-medium border transition" style="${a ? 'background:#27254C; color:#FFFFFF; box-shadow:0 8px 24px rgba(39,37,76,0.20); border-color:#0A2540;' : 'background:#FFFFFF; color:#64748B; border-color:var(--border);'}">${item.name}</button>`;
+        return `<button onclick="selectOfficialTool('${item.id}')" class="px-2.5 py-1 rounded-full font-medium border transition" style="${a ? 'background:#27254C; color:#FFFFFF; box-shadow:0 8px 24px rgba(39,37,76,0.20); border-color:#0A2540;' : 'background:#FFFFFF; color:#64748B; border-color:var(--border);'}">${escapeHtml(item.name)}</button>`;
       }).join('');
-      const promptTxt = g.code.replace(/sk-hx-live-98f2c71a0e4b3d9f4a/g, currentKeyPlain);
+      const relayBaseUrl = getRelayBaseUrl();
+      const maskedPlaceholder = '<YOUR_API_KEY>';
+      const promptTxt = g.code
+        .replace(/\{\{RELAY_BASE_URL\}\}/g, relayBaseUrl)
+        .replace(/\{\{API_KEY\}\}/g, maskedPlaceholder);
 
       const tabsEl = document.getElementById('v1OfficialToolTabs');
       if (tabsEl) tabsEl.innerHTML = tabsHtml;
@@ -2220,7 +2819,7 @@ Model   ：claude-sonnet-4
           <div class="space-y-2.5">
             <textarea id="${inputId}" rows="3" placeholder="${placeholder}" class="w-full p-3.5 rounded-xl border border-slate-200 text-xs focus:outline-none focus:border-[#624AFF] bg-slate-50/60 focus:bg-white transition"></textarea>
             <div class="flex items-center justify-between gap-2 text-xs">
-              <span class="text-[11px]" style="color:var(--muted);">当前身份：<strong style="color:var(--ink);">${appState === 'pending' ? '新同学' : '林知行'}</strong> · 华科软件学院</span>
+              <span class="text-[11px]" style="color:var(--muted);">当前身份：<strong style="color:var(--ink);">${escapeHtml(appState === 'guest' ? '访客浏览中' : ((getCurrentUser() && getCurrentUser().name) || '待核验同学'))}</strong> · ${escapeHtml(appState === 'guest' ? '登录后参与交流' : ((getCurrentUser() && getCurrentUser().orgName) || '试点学院'))}</span>
               <button onclick="submitDiscussionComment('${threadKey}')" class="cpa-pill-btn px-4 py-1.5 text-xs font-medium">发表评论</button>
             </div>
           </div>
@@ -2250,15 +2849,21 @@ Model   ：claude-sonnet-4
     }
 
     function submitDiscussionComment(threadKey) {
+      if (appState === 'guest') {
+        showToast('请先使用教育邮箱登录后发表评论');
+        setAppState('auth');
+        return;
+      }
       const inputId = 'commentInput-' + threadKey.replace(/[^a-z0-9_-]/gi, '-');
       const input = document.getElementById(inputId);
       if (!input) return;
       const body = input.value.trim();
       if (!body) { showToast('请先输入评论内容'); return; }
+      const user = getCurrentUser();
       if (!DISCUSSIONS[threadKey]) DISCUSSIONS[threadKey] = [];
       DISCUSSIONS[threadKey].unshift({
-        author: appState === 'pending' ? '新同学' : '林知行',
-        role: appState === 'pending' ? '待核验同学' : '本科 · 大三',
+        author: (user && user.name) || (appState === 'pending' ? '待核验同学' : '认证同学'),
+        role: appState === 'pending' ? '待核验同学' : ((user && user.degree) || '在校学生'),
         time: '刚刚',
         likes: 0,
         liked: false,
@@ -2495,20 +3100,20 @@ Model   ：claude-sonnet-4
                 <div class="p-3.5 rounded-2xl border border-slate-200/85 hover:border-[#624AFF]/45 hover:bg-[#F7F9FD] transition flex flex-wrap sm:flex-nowrap items-center justify-between gap-3.5">
                   <a href="${workHref}" target="_blank" rel="noopener" class="flex items-center gap-3 min-w-0 flex-1 no-underline text-inherit group">
                     <span class="w-8 h-8 rounded-xl mono text-xs font-bold inline-flex items-center justify-center shrink-0" style="${rankStyle}">#${rank}</span>
-                    <img src="${w.cover}" alt="${w.title}" class="w-20 h-14 rounded-xl object-cover border border-slate-200 bg-slate-100 shrink-0 hidden sm:block" onerror="handleCoverError(this)" />
+                    <img src="${escapeHtml(w.cover)}" alt="${escapeHtml(w.title)}" class="w-20 h-14 rounded-xl object-cover border border-slate-200 bg-slate-100 shrink-0 hidden sm:block" onerror="handleCoverError(this)" />
                     <div class="min-w-0 space-y-1">
                       <div class="flex items-center gap-2 flex-wrap">
-                        <span class="text-xs sm:text-sm font-bold truncate group-hover:text-[#624AFF] transition">${w.title} ↗</span>
-                        <span class="px-2 py-0.5 rounded-full text-[10px] font-medium" style="background:var(--bg-subtle); color:var(--muted);">${w.type}</span>
-                        ${w.awardBadge ? `<span class="px-2 py-0.5 rounded-full text-[10px] font-semibold" style="background:linear-gradient(90deg,#F1F1FD 0%,#E6FFFB 100%); color:#624AFF; border:1px solid #D9D4FF;">${w.awardBadge}</span>` : ''}
+                        <span class="text-xs sm:text-sm font-bold truncate group-hover:text-[#624AFF] transition">${escapeHtml(w.title)} ↗</span>
+                        <span class="px-2 py-0.5 rounded-full text-[10px] font-medium" style="background:var(--bg-subtle); color:var(--muted);">${escapeHtml(w.type)}</span>
+                        ${w.awardBadge ? `<span class="px-2 py-0.5 rounded-full text-[10px] font-semibold" style="background:linear-gradient(90deg,#F1F1FD 0%,#E6FFFB 100%); color:#624AFF; border:1px solid #D9D4FF;">${escapeHtml(w.awardBadge)}</span>` : ''}
                       </div>
-                      <p class="text-xs truncate" style="color:var(--muted);">${w.desc}</p>
-                      <div class="text-[11px]" style="color:var(--muted);"><strong style="color:var(--ink);">${w.author}</strong> · ${w.degree}</div>
+                      <p class="text-xs truncate" style="color:var(--muted);">${escapeHtml(w.desc)}</p>
+                      <div class="text-[11px]" style="color:var(--muted);"><strong style="color:var(--ink);">${escapeHtml(w.author)}</strong> · ${escapeHtml(w.degree)}</div>
                     </div>
                   </a>
                   <div class="flex items-center gap-2 text-xs shrink-0">
                     <a href="${buildHref({ work: w.id, fromChallenge: ch.id, mode: 'preview' })}" target="_blank" rel="noopener" class="cpa-ghost-pill px-3 py-1.5 text-xs font-medium no-underline">${w.type === 'Web' ? '在线预览 ↗' : '安装包 ↗'}</a>
-                    <button onclick="toggleVote('${w.id}')" class="px-3.5 py-1.5 rounded-full mono text-xs font-semibold border transition" style="${w.voted ? 'background:#F1F1FD; color:#624AFF; border-color:#D2C4FF;' : 'background:#FFFFFF; color:var(--ink); border-color:var(--border);'}">▲ ${w.likes}</button>
+                    <button type="button" data-vote-work-id="${escapeHtml(w.id)}" onclick="toggleVote(this.dataset.voteWorkId)" class="px-3.5 py-1.5 rounded-full mono text-xs font-semibold border transition" style="${w.voted ? 'background:#F1F1FD; color:#624AFF; border-color:#D2C4FF;' : 'background:#FFFFFF; color:var(--ink); border-color:var(--border);'}">▲ ${Number(w.likes || 0)}</button>
                   </div>
                 </div>
               `;
@@ -2759,8 +3364,8 @@ Model   ：claude-sonnet-4
             `}
             <span class="text-slate-300 hidden sm:inline">|</span>
             <div class="min-w-0 hidden sm:flex items-center gap-2">
-              <span class="font-bold text-sm truncate max-w-[200px]" style="color:var(--ink);">${w.title}</span>
-              <span class="text-xs shrink-0" style="color:var(--muted);">@${w.author}</span>
+              <span class="font-bold text-sm truncate max-w-[200px]" style="color:var(--ink);">${escapeHtml(w.title)}</span>
+              <span class="text-xs shrink-0" style="color:var(--muted);">@${escapeHtml(w.author)}</span>
               <span id="workDetailRankBadge" class="mono text-[11px] font-bold px-2 py-0.5 rounded-full shrink-0" style="background:#F1F1FD; color:#624AFF;">广场热度 #${r}</span>
             </div>
           </div>
@@ -2770,7 +3375,7 @@ Model   ：claude-sonnet-4
               <button onclick="setWorkDetailMode('overview')" class="px-3 py-1 rounded-full font-semibold transition" style="${workTab === 'overview' ? 'background:#FFFFFF; color:#624AFF; box-shadow:0 2px 6px rgba(39,37,76,0.06);' : 'color:#64748B;'}">介绍与交流</button>
               <button onclick="setWorkDetailMode('preview')" class="px-3 py-1 rounded-full font-semibold transition" style="${workTab === 'preview' ? 'background:#FFFFFF; color:#624AFF; box-shadow:0 2px 6px rgba(39,37,76,0.06);' : 'color:#64748B;'}">${w.type === 'Web' ? '在线预览体验' : '安装包说明'}</button>
             </div>
-            <button id="workDetailTopVoteBtn" onclick="toggleVote('${w.id}')" class="px-3.5 py-1.5 rounded-full mono text-xs font-semibold border transition" style="${w.voted ? 'background:#F1F1FD; color:#624AFF; border-color:#D2C4FF;' : 'background:#FFFFFF; color:var(--ink); border-color:var(--border);'}">${w.voted ? '✓ 已赞' : '▲ 点赞'} ${w.likes}</button>
+            <button id="workDetailTopVoteBtn" onclick="toggleVote('${escapeHtml(w.id)}')" class="px-3.5 py-1.5 rounded-full mono text-xs font-semibold border transition" style="${w.voted ? 'background:#F1F1FD; color:#624AFF; border-color:#D2C4FF;' : 'background:#FFFFFF; color:var(--ink); border-color:var(--border);'}">${w.voted ? '✓ 已赞' : '▲ 点赞'} ${w.likes}</button>
           </div>
         </div>
       `;
@@ -2785,23 +3390,23 @@ Model   ：claude-sonnet-4
                   <span class="w-2.5 h-2.5 rounded-full bg-amber-400"></span>
                   <span class="w-2.5 h-2.5 rounded-full bg-emerald-400"></span>
                 </span>
-                <span class="mono px-3 py-1 rounded-lg bg-white border border-slate-200 truncate max-w-md" style="color:var(--ink);">${w.url}</span>
+                <span class="mono px-3 py-1 rounded-lg bg-white border border-slate-200 truncate max-w-md" style="color:var(--ink);">${escapeHtml(w.url)}</span>
                 <span class="px-2 py-0.5 rounded-full text-[11px] font-medium shrink-0" style="background:var(--accent-soft); color:var(--accent-ink);">${w.type === 'Web' ? '● 静态托管运行中' : '● 安装包已通过安全扫描'}</span>
               </div>
               <div class="flex items-center gap-2">
-                <button onclick="copyText('${w.url}', '作品地址已复制')" class="cpa-ghost-pill px-3 py-1 text-xs font-medium bg-white">复制地址</button>
-                <button onclick="showToast('演示原型：正在${w.type === 'Web' ? '独立窗口打开 ' : '开始下载 '}${w.url}')" class="cpa-pill-btn px-4 py-1 text-xs font-semibold">${w.type === 'Web' ? '全屏运行 ↗' : '立即下载安装包 ↓'}</button>
+                <button onclick="copyWorkUrl('${escapeHtml(w.id)}')" class="cpa-ghost-pill px-3 py-1 text-xs font-medium bg-white">复制地址</button>
+                <button onclick="showToast('正在${w.type === 'Web' ? '打开演示预览' : '下载安装包'}')" class="cpa-pill-btn px-4 py-1 text-xs font-semibold">${w.type === 'Web' ? '全屏运行 ↗' : '立即下载安装包 ↓'}</button>
               </div>
             </div>
             <div class="p-6 sm:p-8 bg-gradient-to-b from-[#F8F9FE] to-white space-y-6">
               <div class="max-w-3xl mx-auto space-y-5">
                 <div class="aspect-video cover-box rounded-2xl border border-slate-200 shadow-lg">
-                  <img src="${w.cover}" alt="${w.title}" class="cover-img" onerror="handleCoverError(this)" />
+                  <img src="${escapeHtml(w.cover)}" alt="${escapeHtml(w.title)}" class="cover-img" onerror="handleCoverError(this)" />
                 </div>
                 <div class="cpa-card p-5 bg-white flex flex-wrap items-center justify-between gap-4">
                   <div class="space-y-1">
-                    <div class="text-sm font-bold">${w.title} · ${w.type === 'Web' ? '创空间交互沙盒预览' : '客户端安装包归档'}</div>
-                    <p class="text-xs" style="color:var(--muted);">${w.desc}</p>
+                    <div class="text-sm font-bold">${escapeHtml(w.title)} · ${w.type === 'Web' ? '创空间交互沙盒预览' : '客户端安装包归档'}</div>
+                    <p class="text-xs" style="color:var(--muted);">${escapeHtml(w.desc)}</p>
                   </div>
                   <button onclick="setWorkDetailMode('overview')" class="cpa-ghost-pill px-4 py-2 text-xs font-semibold" style="color:var(--primary); border-color:#D2C4FF;">查看讨论与评价 (${(DISCUSSIONS[threadKey] || []).length}) →</button>
                 </div>
@@ -2815,28 +3420,28 @@ Model   ：claude-sonnet-4
             <div class="lg:col-span-8 space-y-6">
               <div class="cpa-card overflow-hidden bg-white">
                 <div class="aspect-video cover-box w-full relative bg-slate-100">
-                  <img src="${w.cover}" alt="${w.title}" class="cover-img" onerror="handleCoverError(this)" />
+                  <img src="${escapeHtml(w.cover)}" alt="${escapeHtml(w.title)}" class="cover-img" onerror="handleCoverError(this)" />
                   <div class="absolute top-3.5 left-3.5 right-3.5 flex items-center justify-between gap-2 z-10">
-                    <span class="px-3 py-1 rounded-full text-xs font-medium bg-white/95 shadow-sm">${w.type === 'Web' ? 'Web · 在线体验' : w.type + ' · 安装包'}</span>
+                    <span class="px-3 py-1 rounded-full text-xs font-medium bg-white/95 shadow-sm">${w.type === 'Web' ? 'Web · 在线体验' : escapeHtml(w.type) + ' · 安装包'}</span>
                     <span class="mono text-xs font-bold px-2.5 py-1 rounded-full bg-black/65 text-white backdrop-blur-sm">广场热度 #${r}</span>
                   </div>
                 </div>
                 <div class="p-5 sm:p-6 space-y-3.5">
                   <div class="flex flex-wrap items-center gap-2 text-xs">
-                    <span class="font-semibold" style="color:var(--ink);">@${w.author}</span>
-                    <span style="color:var(--muted);">· ${w.degree} · 发布于 ${w.createdAt}</span>
+                    <span class="font-semibold" style="color:var(--ink);">@${escapeHtml(w.author)}</span>
+                    <span style="color:var(--muted);">· ${escapeHtml(w.degree)} · 发布于 ${escapeHtml(w.createdAt)}</span>
                     ${w.featured ? `<span class="px-2 py-0.5 rounded-full text-[11px] font-medium" style="background:#F1F1FD; color:var(--primary);">★ 精选应用</span>` : ''}
-                    ${w.awardBadge ? `<a href="${buildHref({ challenge: w.awardChallengeId || 'ch-starter' })}" target="_blank" rel="noopener" class="px-2.5 py-0.5 rounded-full text-[11px] font-semibold hover:opacity-85 transition no-underline" style="background:linear-gradient(90deg,#F1F1FD 0%,#E6FFFB 100%); color:#624AFF; border:1px solid #D9D4FF;">${w.awardBadge} · 查看公示 ↗</a>` : ''}
-                    ${relCh ? `<a href="${buildHref({ challenge: relCh.id })}" target="_blank" rel="noopener" class="mono hover:underline no-underline" style="color:var(--accent-ink);">${w.tag} ↗</a>` : ''}
+                    ${w.awardBadge ? `<a href="${buildHref({ challenge: w.awardChallengeId || 'ch-starter' })}" target="_blank" rel="noopener" class="px-2.5 py-0.5 rounded-full text-[11px] font-semibold hover:opacity-85 transition no-underline" style="background:linear-gradient(90deg,#F1F1FD 0%,#E6FFFB 100%); color:#624AFF; border:1px solid #D9D4FF;">${escapeHtml(w.awardBadge)} · 查看公示 ↗</a>` : ''}
+                    ${relCh ? `<a href="${buildHref({ challenge: relCh.id })}" target="_blank" rel="noopener" class="mono hover:underline no-underline" style="color:var(--accent-ink);">${escapeHtml(w.tag)} ↗</a>` : ''}
                   </div>
-                  <h1 class="text-xl sm:text-2xl font-bold tracking-tight">${w.title}</h1>
-                  <p class="text-xs sm:text-[13px] leading-relaxed" style="color:var(--muted);">${w.desc}</p>
+                  <h1 class="text-xl sm:text-2xl font-bold tracking-tight">${escapeHtml(w.title)}</h1>
+                  <p class="text-xs sm:text-[13px] leading-relaxed" style="color:var(--muted);">${escapeHtml(w.desc)}</p>
                   <div class="pt-3 flex flex-wrap items-center justify-between gap-3 border-t border-slate-100">
                     <div class="flex flex-wrap items-center gap-2.5">
-                      <button id="workDetailVoteBtn" onclick="toggleVote('${w.id}')" class="px-4 py-2 rounded-full text-xs font-semibold border transition" style="${w.voted ? 'background:#F1F1FD; color:#624AFF; border-color:#D2C4FF;' : 'background:#FFFFFF; color:var(--ink); border-color:var(--border);'}">${w.voted ? '✓ 已点赞' : '▲ 点赞支持'}（${w.likes}）</button>
+                      <button id="workDetailVoteBtn" onclick="toggleVote('${escapeHtml(w.id)}')" class="px-4 py-2 rounded-full text-xs font-semibold border transition" style="${w.voted ? 'background:#F1F1FD; color:#624AFF; border-color:#D2C4FF;' : 'background:#FFFFFF; color:var(--ink); border-color:var(--border);'}">${w.voted ? '✓ 已点赞' : '▲ 点赞支持'}（${w.likes}）</button>
                       <button onclick="setWorkDetailMode('preview')" class="cpa-pill-btn px-5 py-2 text-xs font-semibold">${w.type === 'Web' ? '切换到在线预览体验 →' : '查看安装包说明 ↓'}</button>
                     </div>
-                    <span class="mono text-[11px] truncate max-w-[240px]" style="color:var(--muted);">${w.url}</span>
+                    <span class="mono text-[11px] truncate max-w-[240px]" style="color:var(--muted);">${escapeHtml(w.url)}</span>
                   </div>
                 </div>
               </div>
@@ -2849,10 +3454,10 @@ Model   ：claude-sonnet-4
                 <a href="${buildHref({ challenge: relCh.id })}" target="_blank" rel="noopener" class="cpa-card p-4 block space-y-1.5 bg-white hover:border-[#624AFF] transition no-underline text-inherit group">
                   <div class="flex items-center justify-between text-[11px]">
                     <span class="font-semibold" style="color:var(--primary);">所属主题挑战赛</span>
-                    <span class="mono" style="color:var(--muted);">${relCh.deadline}</span>
+                    <span class="mono" style="color:var(--muted);">${escapeHtml(relCh.deadline)}</span>
                   </div>
-                  <div class="text-xs font-bold group-hover:text-[#624AFF] transition">${relCh.title} ↗</div>
-                  <div class="text-[11px]" style="color:var(--muted);">${relCh.shortPoolText} · 点击查看实时作品榜</div>
+                  <div class="text-xs font-bold group-hover:text-[#624AFF] transition">${escapeHtml(relCh.title)} ↗</div>
+                  <div class="text-[11px]" style="color:var(--muted);">${escapeHtml(relCh.shortPoolText)} · 点击查看实时作品榜</div>
                 </a>
               ` : ''}
 
@@ -2863,11 +3468,11 @@ Model   ：claude-sonnet-4
                 </div>
                 <div class="space-y-3">
                   ${others.map(o => `
-                    <a href="${buildHref({ work: o.id })}" onclick="return navDetailInPlace(event, { kind: 'work', id: '${o.id}' })" class="flex items-center gap-3 group no-underline text-inherit">
-                      <img src="${o.cover}" alt="${o.title}" class="w-24 h-14 rounded-lg object-cover border border-slate-200 bg-slate-100 shrink-0" onerror="handleCoverError(this)" />
+                    <a href="${buildHref({ work: o.id })}" onclick="return navDetailInPlace(event, { kind: 'work', id: '${escapeHtml(o.id)}' })" class="flex items-center gap-3 group no-underline text-inherit">
+                      <img src="${escapeHtml(o.cover)}" alt="${escapeHtml(o.title)}" class="w-24 h-14 rounded-lg object-cover border border-slate-200 bg-slate-100 shrink-0" onerror="handleCoverError(this)" />
                       <div class="min-w-0">
-                        <div class="text-xs font-semibold leading-snug line-clamp-2 group-hover:text-[#624AFF] transition">${o.title}</div>
-                        <div class="text-[11px] mono mt-1" style="color:var(--muted);">@${o.author} · ▲ ${o.likes}</div>
+                        <div class="text-xs font-semibold leading-snug line-clamp-2 group-hover:text-[#624AFF] transition">${escapeHtml(o.title)}</div>
+                        <div class="text-[11px] mono mt-1" style="color:var(--muted);">@${escapeHtml(o.author)} · ▲ ${o.likes}</div>
                       </div>
                     </a>
                   `).join('')}
@@ -2878,6 +3483,11 @@ Model   ：claude-sonnet-4
         `;
       }
       if (scrollTop) window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+
+    function copyWorkUrl(id) {
+      const w = squareWorks.find(x => x.id === id);
+      if (w && w.url) copyText(w.url, '作品地址已复制');
     }
 
     function copyLessonCode(id) {
@@ -2899,42 +3509,50 @@ Model   ：claude-sonnet-4
         rejected: `<span class="px-2.5 py-0.5 rounded-full text-[11px] font-medium" style="background:var(--coral-soft); color:var(--coral);">需修改</span>`
       };
 
-      document.getElementById('myWorksList').innerHTML = myWorks.length ? myWorks.map(w => `
+      const listEl = document.getElementById('myWorksList');
+      listEl.innerHTML = myWorks.length ? myWorks.map(w => `
         <div class="cpa-card p-4 sm:p-5 space-y-3 bg-white">
           <div class="flex flex-wrap sm:flex-nowrap items-start justify-between gap-4">
             <div class="flex items-start gap-3.5 min-w-0">
-              <img src="${w.cover || './media/demo_cms_web.jpg'}" alt="${w.title}" class="w-24 h-16 rounded-xl object-cover border border-slate-200 bg-slate-100 shrink-0 hidden sm:block" onerror="handleCoverError(this)" />
+              <img src="${escapeHtml(w.cover || './media/demo_cms_web.jpg')}" alt="${escapeHtml(w.title)}" class="w-24 h-16 rounded-xl object-cover border border-slate-200 bg-slate-100 shrink-0 hidden sm:block" onerror="handleCoverError(this)" />
               <div class="space-y-1.5 min-w-0">
                 <div class="flex items-center gap-2 flex-wrap">
-                  <span class="text-sm font-bold">${w.title}</span>
-                  ${statusBadge[w.status]}
-                  <span class="px-2.5 py-0.5 rounded-full text-[11px]" style="background:var(--bg-subtle);">${w.type}</span>
+                  <span class="text-sm font-bold">${escapeHtml(w.title)}</span>
+                  ${statusBadge[w.status] || ''}
+                  <span class="px-2.5 py-0.5 rounded-full text-[11px]" style="background:var(--bg-subtle);">${escapeHtml(w.type)}</span>
                   ${w.featured ? `<span class="px-2.5 py-0.5 rounded-full text-[11px] font-medium" style="background:#F1F1FD; color:var(--primary);">★ 精选应用</span>` : ''}
-                  ${w.awardBadge ? `<span class="px-2.5 py-0.5 rounded-full text-[11px] font-semibold" style="background:linear-gradient(90deg,#F1F1FD 0%,#E6FFFB 100%); color:#624AFF; border:1px solid #D9D4FF;">${w.awardBadge}</span>` : ''}
-                  ${w.tag ? `<span class="mono text-[11px]" style="color:var(--accent-ink);">${w.tag}</span>` : ''}
+                  ${w.awardBadge ? `<span class="px-2.5 py-0.5 rounded-full text-[11px] font-semibold" style="background:linear-gradient(90deg,#F1F1FD 0%,#E6FFFB 100%); color:#624AFF; border:1px solid #D9D4FF;">${escapeHtml(w.awardBadge)}</span>` : ''}
+                  ${w.tag ? `<span class="mono text-[11px]" style="color:var(--accent-ink);">${escapeHtml(w.tag)}</span>` : ''}
                 </div>
-                <p class="text-xs" style="color:var(--muted);">${w.desc}</p>
+                <p class="text-xs" style="color:var(--muted);">${escapeHtml(w.desc)}</p>
               </div>
             </div>
             <div class="flex items-center gap-2 text-xs shrink-0">
               ${w.status === 'published' ? `
-                <span class="px-3 py-1 rounded-full mono font-medium" style="background:var(--bg-subtle);">▲ ${w.likes} · 黑客松 #${w.rank}</span>
+                <span class="px-3 py-1 rounded-full mono font-medium" style="background:var(--bg-subtle);">▲ ${Number(w.likes || 0)} · 黑客松 #${Number(w.rank || 0)}</span>
                 <a href="${buildHref({ work: w.workId || 'w-1' })}" target="_blank" rel="noopener" class="cpa-ghost-pill px-3 py-1 text-xs no-underline">查看详情 ↗</a>
-                <button onclick="withdrawWork('${w.id}')" class="cpa-ghost-pill px-3 py-1 text-xs">撤回</button>
+                <button type="button" data-withdraw-id="${escapeHtml(w.id)}" class="cpa-ghost-pill px-3 py-1 text-xs js-withdraw-work">撤回</button>
               ` : w.status === 'reviewing' ? `
-                <button onclick="withdrawWork('${w.id}')" class="cpa-ghost-pill px-3 py-1 text-xs">撤回申请</button>
+                <button type="button" data-withdraw-id="${escapeHtml(w.id)}" class="cpa-ghost-pill px-3 py-1 text-xs js-withdraw-work">撤回申请</button>
               ` : `
-                <button onclick="openPublishModal('${w.tag}', '${w.title}', '${w.id}')" class="cpa-pill-btn px-4 py-1.5 text-xs font-medium">修改重提</button>
+                <button type="button" data-reedit-id="${escapeHtml(w.id)}" data-reedit-tag="${escapeHtml(w.tag || '')}" data-reedit-title="${escapeHtml(w.title || '')}" class="cpa-pill-btn px-4 py-1.5 text-xs font-medium js-reedit-work">修改重提</button>
               `}
             </div>
           </div>
           ${w.status === 'rejected' ? `
             <div class="p-3 rounded-xl text-xs" style="background:var(--coral-soft); color:#991B1B;">
-              <strong>校内运营审核反馈：</strong>${w.rejectReason}
+              <strong>校内运营审核反馈：</strong>${escapeHtml(w.rejectReason || '')}
             </div>
           ` : ''}
         </div>
       `).join('') : `<div class="cpa-card p-10 text-center space-y-2 bg-white"><div class="text-sm font-semibold">还没有提交过作品</div><div class="text-xs" style="color:var(--muted);">去「学习与挑战」参加正在进行中的主题挑战赛赢取算力吧。</div></div>`;
+
+      listEl.querySelectorAll('.js-withdraw-work').forEach(btn => {
+        btn.addEventListener('click', () => withdrawWork(btn.dataset.withdrawId));
+      });
+      listEl.querySelectorAll('.js-reedit-work').forEach(btn => {
+        btn.addEventListener('click', () => openPublishModal(btn.dataset.reeditTag || '', btn.dataset.reeditTitle || '', btn.dataset.reeditId || ''));
+      });
     }
 
     function withdrawWork(id) {
@@ -2979,10 +3597,10 @@ Model   ：claude-sonnet-4
         <div class="cpa-card lesson-card group overflow-hidden flex flex-col justify-between">
           <a href="${href}" target="_blank" rel="noopener" class="block w-full no-underline text-inherit">
             <div class="aspect-video cover-box w-full overflow-hidden relative bg-slate-100 border-b border-slate-100">
-              <img src="${w.cover}" alt="${w.title}" class="cover-img group-hover:scale-[1.03] transition duration-300" onerror="handleCoverError(this)" />
+              <img src="${escapeHtml(w.cover)}" alt="${escapeHtml(w.title)}" class="cover-img group-hover:scale-[1.03] transition duration-300" onerror="handleCoverError(this)" />
               <div class="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/35 via-transparent to-transparent"></div>
               <div class="absolute top-2.5 left-2.5 right-2.5 flex items-center justify-between gap-2 z-10">
-                <span class="px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-white/95 backdrop-blur-sm shadow-sm">${w.type === 'Web' ? 'Web · 在线体验' : w.type + ' · 安装包'}</span>
+                <span class="px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-white/95 backdrop-blur-sm shadow-sm">${w.type === 'Web' ? 'Web · 在线体验' : escapeHtml(w.type) + ' · 安装包'}</span>
                 <div class="flex items-center gap-1.5">
                   ${w.featured ? `<span class="px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-white/95 shadow-sm" style="color:var(--primary);">★ 精选</span>` : ''}
                   <span class="mono text-[11px] font-bold px-2 py-0.5 rounded-full bg-black/65 text-white backdrop-blur-sm">#${r}</span>
@@ -2990,19 +3608,19 @@ Model   ：claude-sonnet-4
               </div>
             </div>
             <div class="p-4 space-y-1.5">
-              <h3 class="text-sm font-bold truncate group-hover:text-[#624AFF] transition">${w.title}</h3>
-              <p class="text-xs leading-relaxed line-clamp-2" style="color:var(--muted);">${w.desc}</p>
+              <h3 class="text-sm font-bold truncate group-hover:text-[#624AFF] transition">${escapeHtml(w.title)}</h3>
+              <p class="text-xs leading-relaxed line-clamp-2" style="color:var(--muted);">${escapeHtml(w.desc)}</p>
               ${(w.awardBadge || w.tag) ? `
                 <div class="pt-1 flex items-center gap-1.5 flex-wrap">
-                  ${w.awardBadge ? `<span class="px-2 py-0.5 rounded-full text-[11px] font-semibold" style="background:linear-gradient(90deg,#F1F1FD 0%,#E6FFFB 100%); color:#624AFF; border:1px solid #D9D4FF;">${w.awardBadge}</span>` : ''}
-                  ${w.tag ? `<span class="mono text-[11px]" style="color:var(--accent-ink);">${w.tag}</span>` : ''}
+                  ${w.awardBadge ? `<span class="px-2 py-0.5 rounded-full text-[11px] font-semibold" style="background:linear-gradient(90deg,#F1F1FD 0%,#E6FFFB 100%); color:#624AFF; border:1px solid #D9D4FF;">${escapeHtml(w.awardBadge)}</span>` : ''}
+                  ${w.tag ? `<span class="mono text-[11px]" style="color:var(--accent-ink);">${escapeHtml(w.tag)}</span>` : ''}
                 </div>
               ` : ''}
             </div>
           </a>
           <div class="px-4 py-3 border-t border-slate-100 flex items-center justify-between text-xs">
-            <a href="${href}" target="_blank" rel="noopener" class="truncate hover:text-[#624AFF] transition no-underline" style="color:var(--muted);"><strong style="color:var(--ink);">${w.author}</strong> · 💬 ${cmtCount}</a>
-            <button onclick="toggleVote('${w.id}')" class="px-3 py-1 rounded-full mono text-xs font-medium border transition shrink-0" style="${w.voted ? 'background:#F1F1FD; color:#624AFF; border-color:#D2C4FF;' : 'background:#FFFFFF; color:var(--ink); border-color:var(--border);'}">▲ ${w.likes}</button>
+            <a href="${href}" target="_blank" rel="noopener" class="truncate hover:text-[#624AFF] transition no-underline" style="color:var(--muted);"><strong style="color:var(--ink);">${escapeHtml(w.author)}</strong> · 💬 ${cmtCount}</a>
+            <button type="button" data-vote-work-id="${escapeHtml(w.id)}" onclick="toggleVote(this.dataset.voteWorkId)" class="px-3 py-1 rounded-full mono text-xs font-medium border transition shrink-0" style="${w.voted ? 'background:#F1F1FD; color:#624AFF; border-color:#D2C4FF;' : 'background:#FFFFFF; color:var(--ink); border-color:var(--border);'}">▲ ${Number(w.likes || 0)}</button>
           </div>
         </div>
       `;
@@ -3054,6 +3672,11 @@ Model   ：claude-sonnet-4
     }
 
     function toggleVote(id) {
+      if (appState === 'guest') {
+        showToast('请先使用教育邮箱登录后参与点赞');
+        setAppState('auth');
+        return;
+      }
       if (appState === 'pending') { showToast('教育邮箱核验通过后即可参与实名点赞投票'); return; }
       const w = squareWorks.find(x => x.id === id);
       if (!w) return;
@@ -3066,6 +3689,11 @@ Model   ：claude-sonnet-4
     }
 
     function openPublishModal(presetTag = '', presetTitle = '', editId = null) {
+      if (appState === 'guest') {
+        showToast('请先使用教育邮箱登录后发布作品');
+        setAppState('auth');
+        return;
+      }
       if (appState === 'pending') { showToast('教育邮箱核验通过后即可发布作品并报名主题挑战赛'); return; }
       editingWorkId = editId || null;
       populateOngoingChallengeSelects();
@@ -3096,8 +3724,10 @@ Model   ：claude-sonnet-4
     function updatePublishPrompt() {
       const tag = document.getElementById('promptTagSelect').value;
       const tagText = tag ? `并报名参加主题挑战赛「${tag}」` : '作为普通校园作品';
+      const user = getCurrentUser();
+      const email = (user && user.email) || '当前登录教育邮箱';
       document.getElementById('publishPromptText').textContent =
-        `请将当前项目打包为静态 Web 产物（或生成安装包摘要），附上一句话卖点与 2 张预览图，发布到「浣溪AI Lab」作品广场 · 我的作品${tagText}，归属账号 linzhixing@hust.edu.cn。`;
+        `请将当前项目打包为静态 Web 产物（或生成安装包摘要），附上一句话卖点与 2 张预览图，发布到「浣溪AI Lab」作品广场 · 我的作品${tagText}，归属账号 ${email}。`;
     }
     function copyPublishPrompt() { copyText(document.getElementById('publishPromptText').textContent, '一键发布 Prompt 已复制'); }
     function simulatePromptPublish() {
@@ -3144,11 +3774,93 @@ Model   ：claude-sonnet-4
       openMyWorks();
       showToast(`「${title}」已提交校内运营审核`);
     }
-    function openAppealModal() { document.getElementById('appealModal').classList.remove('hidden'); }
+    function openAppealModal() {
+      if (appState === 'guest' || appState === 'pending') return;
+      document.getElementById('appealModal').classList.remove('hidden');
+    }
     function closeAppealModal() { document.getElementById('appealModal').classList.add('hidden'); }
-    function submitAppeal() { closeAppealModal(); showToast('解冻申诉已提交至浣溪平台风控中心'); }
+    async function submitAppeal() {
+      const contentEl = document.getElementById('appealReason');
+      const content = (contentEl ? contentEl.value : '').trim();
+      if (content.length < 5 || content.length > 500) {
+        showToast('请填写 5~500 字的有效申诉说明');
+        return;
+      }
+      const btn = document.getElementById('submitAppealBtn');
+      if (btn) { btn.disabled = true; btn.textContent = '提交中...'; }
+      try {
+        await studentApi.appealKey(content);
+        if (overviewData) {
+          overviewData.appealPending = true;
+          if (overviewData.user) overviewData.user.appealPending = true;
+        }
+        closeAppealModal();
+        if (contentEl) contentEl.value = '';
+        setAppState(appState, true);
+        showToast('解冻申诉已提交至浣溪平台风控中心');
+      } catch (err) {
+        showToast(err.message || '提交申诉失败');
+      } finally {
+        if (btn) { btn.disabled = false; btn.textContent = '提交申诉'; }
+      }
+    }
 
-    function applyUrlToState() {
+    async function loadConfig() {
+      try {
+        const cfg = await studentApi.getConfig();
+        if (cfg && typeof cfg === 'object') {
+          portalConfig = Object.assign({}, portalConfig, cfg);
+          document.querySelectorAll('[data-product-name]').forEach(el => {
+            el.textContent = portalConfig.productName || '浣溪AI Lab';
+          });
+          renderCollegeSelect();
+        }
+      } catch (_) {
+        renderCollegeSelect();
+      }
+    }
+
+    async function loadPortalOverview() {
+      const ov = await studentApi.getPortalOverview();
+      overviewData = ov;
+      return ov;
+    }
+
+    function normalizePublicWork(w) {
+      const swType = String(w.softwareType || w.type || 'Web').toLowerCase();
+      const typeLabel = swType === 'app' ? 'APP' : swType === 'pc' ? 'PC' : 'Web';
+      const cover = (Array.isArray(w.previewImages) && w.previewImages[0]) || w.coverUrl || w.cover || './media/demo_cms_web.jpg';
+      return {
+        id: w.id || w.workId || ('w-' + Math.random().toString(36).slice(2, 8)),
+        title: w.title || '未命名作品',
+        type: typeLabel,
+        tag: w.tag || w.challengeTag || '',
+        extraTags: Array.isArray(w.extraTags) ? w.extraTags : [],
+        awardBadge: w.awardBadge || '',
+        awardChallengeId: w.awardChallengeId || '',
+        featured: Boolean(w.featured),
+        likes: Number(w.upvotesCount ?? w.likes ?? 0),
+        voted: Boolean(w.voted),
+        author: w.authorName || w.author || '校内创作者',
+        degree: w.degree || '在校学生',
+        desc: w.summary || w.desc || '',
+        createdAt: String(w.createdAt || '').slice(0, 10) || '2026-12-01',
+        accent: w.accent || '#624AFF',
+        cover: cover,
+        url: w.launchUrl || w.artifactUrl || w.url || ''
+      };
+    }
+
+    async function loadPublicSquare() {
+      try {
+        const res = await studentApi.getPublicSquare();
+        if (res && Array.isArray(res.works) && res.works.length) {
+          squareWorks = res.works.map(normalizePublicWork);
+        }
+      } catch (_) {}
+    }
+
+    async function applyUrlToState() {
       suppressUrlSync = true;
       const qs = new URLSearchParams(window.location.search);
       const urlView = qs.get('view');
@@ -3186,8 +3898,30 @@ Model   ：claude-sonnet-4
         };
       }
 
-      const nextState = ['auth', 'pending', 'frozen', 'normal'].includes(urlView) ? urlView : 'normal';
-      setAppState(nextState, true);
+      const token = studentApi.getToken();
+      if (PortalAPI.isProtoDebug() && ['auth', 'guest', 'pending', 'frozen', 'normal'].includes(urlView)) {
+        if (token && urlView !== 'auth' && urlView !== 'guest') {
+          try { await loadPortalOverview(); } catch (_) {}
+        }
+        setAppState(urlView, true);
+      } else if (token) {
+        try {
+          await loadPortalOverview();
+          const user = getCurrentUser() || {};
+          const nextState = user.admissionStatus === 'pending_review'
+            ? 'pending'
+            : (user.riskStatus === 'frozen' ? 'frozen' : 'normal');
+          setAppState(nextState, true);
+        } catch (_) {
+          studentApi.clearToken();
+          setAppState('auth', true);
+        }
+      } else if (urlView === 'guest' || standaloneRoute || urlTab === 'square') {
+        if (!urlTab && !standaloneRoute) activeTab = 'square';
+        setAppState('guest', true);
+      } else {
+        setAppState('auth', true);
+      }
       syncMyWorksBadges();
       suppressUrlSync = false;
     }
@@ -3204,11 +3938,17 @@ Model   ：claude-sonnet-4
       }
     });
 
-    loadSharedState();
-    initDotMatrix();
-    populateOngoingChallengeSelects();
-    syncChallengeRankKpi();
-    applyUrlToState();
+    async function bootStudentPortal() {
+      PortalAPI.initProtoDebugBar('protoSwitcherBar');
+      loadSharedState();
+      initDotMatrix();
+      populateOngoingChallengeSelects();
+      syncChallengeRankKpi();
+      await Promise.all([loadConfig(), loadPublicSquare()]);
+      await applyUrlToState();
+    }
+
+    bootStudentPortal();
   </script>
 </body>
 </html>
