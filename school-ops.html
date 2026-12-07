@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>浣溪AI Lab · 校内运营端</title>
   <script src="./tailwindcss.min.js"></script>
+  <script src="./portal-api.js"></script>
   <style>
     :root {
       --bg-canvas: #F5F7FB;
@@ -232,8 +233,8 @@
 </head>
 <body class="antialiased min-h-screen flex flex-col">
 
-  <!-- Top Prototype Switcher Bar (32px) -->
-  <div class="h-8 shrink-0 bg-[#1E1D3A] text-slate-300 text-[11px] px-4 flex items-center justify-between border-b border-white/10">
+  <!-- Top Prototype Switcher Bar (32px, hidden unless ?proto_debug=1) -->
+  <div id="protoSwitcherBar" class="hidden h-8 shrink-0 bg-[#1E1D3A] text-slate-300 text-[11px] px-4 flex items-center justify-between border-b border-white/10">
     <div class="flex items-center gap-1.5 overflow-x-auto">
       <a href="./overview.html" class="hover:text-white px-1.5 py-0.5 rounded transition whitespace-nowrap">✦ 原型总览</a>
       <span class="text-slate-600">|</span>
@@ -242,14 +243,43 @@
       <a href="./school-ops.html" class="bg-[#624AFF] text-white font-medium rounded px-2 py-0.5 whitespace-nowrap">③ 运营端</a>
       <a href="./platform-admin.html" class="hover:text-white px-1.5 py-0.5 rounded transition whitespace-nowrap">④ 平台管理端</a>
     </div>
-    <span class="mono text-[11px] text-slate-400 hidden sm:inline">ENV: HUST-SE</span>
+    <span class="mono text-[11px] text-slate-400 hidden sm:inline">ENV: SCHOOL-OPS</span>
   </div>
 
   <!-- Toast -->
   <div id="toast" class="fixed top-11 left-1/2 -translate-x-1/2 z-50 px-3.5 py-2 rounded-lg text-xs font-medium shadow-lg pointer-events-none opacity-0 -translate-y-2 bg-[#1E2238] text-white"></div>
 
+  <!-- Staff Login Gate -->
+  <div id="opsAuthGate" class="flex-1 flex items-center justify-center p-6">
+    <div class="adm-panel w-full max-w-sm p-6 space-y-5">
+      <div class="flex items-center justify-between">
+        <div class="flex items-center gap-2">
+          <span class="w-7 h-7 rounded-lg bg-[#624AFF] text-white inline-flex items-center justify-center font-bold text-xs">✦</span>
+          <span class="text-sm font-bold text-[#1E2238]">浣溪AI Lab</span>
+        </div>
+        <span class="adm-badge badge-violet">校内运营端</span>
+      </div>
+      <div>
+        <h1 class="text-lg font-bold text-[#1E2238]">校内运营账号登录</h1>
+        <p class="text-xs text-[#848CA4] mt-1">使用学院运营账号（如 ops_*）或管理员账号登录成员准入与白名单工作台。</p>
+      </div>
+      <form onsubmit="submitOpsLogin(event)" class="space-y-3.5 text-xs">
+        <div>
+          <label class="block font-medium text-[#4E5569] mb-1">员工账号</label>
+          <input id="opsLoginUser" type="text" autocomplete="username" placeholder="例如：ops_hust-software" class="adm-input w-full px-3 py-2 mono" required />
+        </div>
+        <div>
+          <label class="block font-medium text-[#4E5569] mb-1">登录密码</label>
+          <input id="opsLoginPass" type="password" autocomplete="current-password" placeholder="输入登录口令" class="adm-input w-full px-3 py-2" required />
+        </div>
+        <div id="opsLoginError" class="hidden px-3 py-2 rounded-lg text-[11px] font-medium bg-[#FFF2F0] text-[#FF4D4F] border border-[#FFCCC7]"></div>
+        <button id="opsLoginBtn" type="submit" class="adm-btn-primary w-full py-2.5 text-xs font-semibold">登录运营工作台</button>
+      </form>
+    </div>
+  </div>
+
   <!-- App-Shell Console Skeleton -->
-  <div class="flex-1 lg:h-[calc(100vh-32px)] flex flex-col lg:flex-row overflow-hidden">
+  <div id="opsConsoleShell" class="hidden flex-1 lg:h-screen flex flex-col lg:flex-row overflow-hidden">
 
     <!-- Left Fixed Sidebar -->
     <aside class="w-full lg:w-[232px] shrink-0 bg-[#FAFBFF] border-b lg:border-b-0 lg:border-r border-[#E5E8F0] flex flex-col justify-between">
@@ -260,12 +290,12 @@
             <span class="w-[26px] h-[26px] rounded-lg bg-[#624AFF] text-white inline-flex items-center justify-center font-bold text-xs">✦</span>
             <span class="text-sm font-bold tracking-tight text-[#1E2238]">浣溪AI Lab</span>
           </div>
-          <span class="adm-badge badge-violet">校内运营</span>
+          <span id="opsRoleBadge" class="adm-badge badge-violet">校内运营</span>
         </div>
 
         <!-- College Tenant Strip -->
         <div class="mx-3 mt-3 px-3 py-2 rounded-lg bg-white border border-[#E5E8F0] flex items-center justify-between text-xs">
-          <span class="font-medium text-[#1E2238] truncate">华中科技大学软件学院</span>
+          <span id="opsCollegeName" class="font-medium text-[#1E2238] truncate">所属学院</span>
           <span class="inline-flex items-center gap-1 text-[11px] text-[#006D75] shrink-0">
             <i class="w-1.5 h-1.5 rounded-full bg-[#13C2C2] inline-block"></i>运行中
           </span>
@@ -278,7 +308,7 @@
               <svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
               <span>成员与准入</span>
             </span>
-            <span id="badgePendingMembers" class="adm-badge badge-warn mono">3</span>
+            <span id="badgePendingMembers" class="adm-badge badge-neutral mono">0</span>
           </button>
 
           <button onclick="switchMenu('works')" data-menu="works" class="side-btn w-full px-2.5 py-2 flex items-center justify-between gap-2 text-left whitespace-nowrap">
@@ -308,12 +338,15 @@
       </div>
 
       <!-- Bottom Operator Bar -->
-      <div class="hidden lg:flex p-3 border-t border-[#E5E8F0] items-center gap-2.5 text-xs">
-        <span class="w-7 h-7 rounded-full bg-[#1E2238] text-white mono text-[11px] font-semibold inline-flex items-center justify-center shrink-0">OP</span>
-        <div class="min-w-0 flex-1">
-          <div class="mono text-xs font-medium text-[#1E2238] truncate">ops_hust_se_club</div>
-          <div class="text-[11px] text-[#848CA4]">校内管理员</div>
+      <div class="p-3 border-t border-[#E5E8F0] flex items-center justify-between gap-2 text-xs">
+        <div class="flex items-center gap-2.5 min-w-0">
+          <span id="opsOperatorInitial" class="w-7 h-7 rounded-full bg-[#1E2238] text-white mono text-[11px] font-semibold inline-flex items-center justify-center shrink-0">OP</span>
+          <div class="min-w-0 flex-1">
+            <div id="opsOperatorName" class="mono text-xs font-medium text-[#1E2238] truncate">—</div>
+            <div id="opsOperatorRoleLabel" class="text-[11px] text-[#848CA4]">校内管理员</div>
+          </div>
         </div>
+        <button id="opsLogoutBtn" onclick="opsLogout()" class="text-[11px] text-[#FF4D4F] hover:underline shrink-0 font-medium">退登</button>
       </div>
     </aside>
 
@@ -336,20 +369,20 @@
             <div class="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
               <div class="adm-panel px-4 py-3.5">
                 <div class="text-xs text-[#848CA4]">已认证成员</div>
-                <div id="kpiCertTotal" class="text-xl font-bold mono text-[#1E2238] mt-1">642</div>
+                <div id="kpiCertTotal" class="text-xl font-bold mono text-[#1E2238] mt-1">0</div>
               </div>
               <div class="adm-panel px-4 py-3.5">
                 <div class="text-xs text-[#848CA4]">本研分布</div>
                 <div class="flex items-baseline gap-1.5 mt-1">
-                  <span id="kpiDegSplit" class="text-xl font-bold mono text-[#1E2238]">436 / 206</span>
+                  <span id="kpiDegSplit" class="text-xl font-bold mono text-[#1E2238]">0 / 0</span>
                   <span class="text-[11px] text-[#848CA4]">本科 / 研究生</span>
                 </div>
               </div>
               <div class="adm-panel px-4 py-3.5">
                 <div class="text-xs text-[#848CA4]">待审核申请</div>
                 <div class="flex items-center gap-2 mt-1">
-                  <span id="kpiPendingMemCount" class="text-xl font-bold mono text-[#D48806]">3</span>
-                  <span id="kpiPendingMemBadge" class="adm-badge badge-warn">待核验</span>
+                  <span id="kpiPendingMemCount" class="text-xl font-bold mono text-[#D48806]">0</span>
+                  <span id="kpiPendingMemBadge" class="adm-badge badge-teal">已清零</span>
                 </div>
               </div>
               <div class="adm-panel px-4 py-3.5">
@@ -366,13 +399,14 @@
               <!-- Toolbar -->
               <div class="px-4 py-3 border-b border-[#E5E8F0] flex flex-wrap items-center justify-between gap-3">
                 <div class="adm-seg">
-                  <button onclick="setMemSub('pending')" data-msub="pending" class="msub-btn adm-seg-btn active">待审核申请 <span id="tabPendingCnt" class="mono ml-1 text-[11px]">3</span></button>
-                  <button onclick="setMemSub('list')" data-msub="list" class="msub-btn adm-seg-btn">已认证成员 <span id="tabCertCnt" class="mono ml-1 text-[11px]">642</span></button>
+                  <button onclick="setMemSub('pending')" data-msub="pending" class="msub-btn adm-seg-btn active">待审核申请 <span id="tabPendingCnt" class="mono ml-1 text-[11px]">0</span></button>
+                  <button onclick="setMemSub('list')" data-msub="list" class="msub-btn adm-seg-btn">已认证成员 <span id="tabCertCnt" class="mono ml-1 text-[11px]">0</span></button>
                   <button onclick="setMemSub('import')" data-msub="import" class="msub-btn adm-seg-btn">批量导入</button>
                 </div>
                 <div class="flex items-center gap-2">
                   <input id="memberSearch" oninput="renderMembersTable()" type="text" placeholder="搜索姓名或教育邮箱..." class="hidden adm-input px-3 py-1.5 w-52" />
-                  <button onclick="showToast('已下载模板：hust-software-roster-template.csv')" class="adm-btn px-3 py-1.5 text-xs font-medium">下载导入模板</button>
+                  <button onclick="loadOpsAdmissions()" class="adm-btn px-3 py-1.5 text-xs font-medium">刷新列表</button>
+                  <button onclick="downloadWhitelistTemplate()" class="adm-btn px-3 py-1.5 text-xs font-medium">下载导入模板</button>
                 </div>
               </div>
 
@@ -417,25 +451,28 @@
                     <span class="text-[#4E5569]">字段格式：</span>
                     <code class="mono font-semibold text-[#1E2238]">email, name, degree</code>
                   </div>
-                  <span class="mono text-[11px] text-[#848CA4]">UTF-8 CSV / XLSX · 单次 ≤ 10,000 行</span>
+                  <span class="mono text-[11px] text-[#848CA4]">UTF-8 CSV / XLSX · 单次 ≤ 10,000 行（自动将同院待核验学生转正并发放额度）</span>
                 </div>
 
-                <div class="p-8 rounded-lg border border-dashed border-[#C5CBE0] bg-[#FAFBFF] text-center space-y-3">
+                <div id="importDropZone" class="p-8 rounded-lg border border-dashed border-[#C5CBE0] bg-[#FAFBFF] text-center space-y-3 transition" ondragover="event.preventDefault(); this.classList.add('border-[#624AFF]');" ondragleave="this.classList.remove('border-[#624AFF]');" ondrop="handleWhitelistDrop(event)">
                   <svg class="w-7 h-7 mx-auto text-[#848CA4]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
-                  <div class="text-xs font-medium text-[#1E2238]">拖入名单文件或点击上传解析</div>
-                  <button onclick="simulateImportPreview()" class="adm-btn-primary px-4 py-1.5 text-xs font-medium">上传：2026秋软件学院补录名单.xlsx</button>
+                  <div class="text-xs font-medium text-[#1E2238]">拖入名单文件（.csv / .xlsx）或点击选择文件</div>
+                  <input id="whitelistFileInput" type="file" accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" class="hidden" onchange="onWhitelistFileSelected(this.files && this.files[0])" />
+                  <button type="button" onclick="document.getElementById('whitelistFileInput').click()" class="adm-btn-primary px-4 py-1.5 text-xs font-medium">选择 CSV / XLSX 文件</button>
                 </div>
 
                 <div id="importPreviewBox" class="hidden px-4 py-3 rounded-lg border border-[#99F6E4] bg-[#E6FFFB] flex flex-wrap items-center justify-between gap-3">
                   <div class="flex flex-wrap items-center gap-2">
-                    <span class="font-semibold text-[#006D75]">解析 128 行</span>
-                    <span class="mono text-[11px] text-[#006D75]">新增有效 124（本科 86 / 研究生 38） · 重复跳过 4 · 异常 0</span>
+                    <span id="importFileTitle" class="font-semibold text-[#006D75]">已选文件</span>
+                    <span id="importFileMeta" class="mono text-[11px] text-[#006D75]"></span>
                   </div>
                   <div class="flex items-center gap-2">
-                    <button onclick="document.getElementById('importPreviewBox').classList.add('hidden')" class="adm-btn px-3 py-1 text-xs">取消</button>
-                    <button onclick="confirmImport()" class="adm-btn-primary px-3.5 py-1 text-xs font-medium">确认导入 124 人</button>
+                    <button type="button" onclick="clearSelectedWhitelistFile()" class="adm-btn px-3 py-1 text-xs">取消</button>
+                    <button id="confirmImportBtn" type="button" onclick="confirmImport()" class="adm-btn-primary px-3.5 py-1 text-xs font-medium">上传并导入白名单</button>
                   </div>
                 </div>
+
+                <div id="importResultBox" class="hidden px-4 py-3 rounded-lg border border-[#E5E8F0] bg-white space-y-1.5"></div>
               </div>
             </div>
           </section>
@@ -939,9 +976,95 @@
     // ==================== STATE & DATA ====================
     let activeMenu = 'members';
     let memSub = 'pending';
-    let certifiedTotalCount = 642;
-    let degUgCount = 436;
-    let degPgCount = 206;
+    let certifiedTotalCount = 0;
+    let degUgCount = 0;
+    let degPgCount = 0;
+    let selectedWhitelistFile = null;
+
+    const opsApi = PortalAPI.createClient({
+      scope: 'ops',
+      onUnauthorized: function () {
+        showOpsAuthGate('登录已过期，请重新登录');
+      }
+    });
+
+    function showOpsAuthGate(errMsg) {
+      const gate = document.getElementById('opsAuthGate');
+      const shell = document.getElementById('opsConsoleShell');
+      if (gate) gate.classList.remove('hidden');
+      if (shell) shell.classList.add('hidden');
+      const errEl = document.getElementById('opsLoginError');
+      if (errEl) {
+        errEl.textContent = errMsg || '';
+        errEl.classList.toggle('hidden', !errMsg);
+      }
+    }
+
+    function applyOpsStaffMeta(meta) {
+      const m = meta || {};
+      const nameEl = document.getElementById('opsOperatorName');
+      const initEl = document.getElementById('opsOperatorInitial');
+      const colEl = document.getElementById('opsCollegeName');
+      const badgeEl = document.getElementById('opsRoleBadge');
+      const roleLabelEl = document.getElementById('opsOperatorRoleLabel');
+      const username = m.username || 'staff';
+      if (nameEl) nameEl.textContent = username;
+      if (initEl) initEl.textContent = username.slice(0, 2).toUpperCase();
+      if (colEl) colEl.textContent = m.orgName || '所属学院';
+      const isViewer = m.role === 'college_viewer';
+      if (badgeEl) badgeEl.textContent = isViewer ? '只读视图' : '校内运营';
+      if (roleLabelEl) roleLabelEl.textContent = isViewer ? '院方只读观察员' : '校内管理员';
+    }
+
+    async function submitOpsLogin(e) {
+      if (e) e.preventDefault();
+      const username = (document.getElementById('opsLoginUser').value || '').trim();
+      const password = (document.getElementById('opsLoginPass').value || '');
+      const errEl = document.getElementById('opsLoginError');
+      const btn = document.getElementById('opsLoginBtn');
+      if (errEl) errEl.classList.add('hidden');
+      if (!username || !password) return;
+      btn.disabled = true;
+      btn.textContent = '登录中...';
+      try {
+        const res = await opsApi.staffLogin({ username, password });
+        if (res.role === 'org_member') {
+          throw new Error('请使用校内运营或学院管理员账号登录');
+        }
+        opsApi.setToken(res.token, false);
+        opsApi.setStaffMeta(res);
+        document.getElementById('opsLoginPass').value = '';
+        await enterOpsConsole(res);
+      } catch (err) {
+        if (errEl) {
+          errEl.textContent = err.message || '登录失败';
+          errEl.classList.remove('hidden');
+        }
+        showToast(err.message || '登录失败');
+      } finally {
+        btn.disabled = false;
+        btn.textContent = '登录运营工作台';
+      }
+    }
+
+    async function opsLogout() {
+      await opsApi.logout();
+      pendingMembers = [];
+      certifiedMembers = [];
+      certifiedTotalCount = 0;
+      degUgCount = 0;
+      degPgCount = 0;
+      showOpsAuthGate('');
+      showToast('已退出校内运营端');
+    }
+
+    async function enterOpsConsole(meta) {
+      document.getElementById('opsAuthGate').classList.add('hidden');
+      document.getElementById('opsConsoleShell').classList.remove('hidden');
+      applyOpsStaffMeta(meta || opsApi.getStaffMeta());
+      switchMenu('members');
+      await loadOpsAdmissions();
+    }
 
     let opsWorkTag = 'all';
     let opsWorkStatus = 'all';
@@ -965,20 +1088,9 @@
     let poolTotal = 20000000;
     let poolDispatched = 14000000;
 
-    let pendingMembers = [
-      { id: 'pm-1', email: 'new@hust.edu.cn', name: '王思远', deg: '本科', time: '10 分钟前', note: '转专业新生' },
-      { id: 'pm-2', email: 'chenlei@hust.edu.cn', name: '陈磊', deg: '研究生', time: '1 小时前', note: '研一联培生' },
-      { id: 'pm-3', email: 'wangyu@hust.edu.cn', name: '王雨桐', deg: '本科', time: '3 小时前', note: '软件工程 2024 级' }
-    ];
+    let pendingMembers = [];
 
-    let certifiedMembers = [
-      { email: 'linzhixing@hust.edu.cn', name: '林知行', deg: '本科', used: '517.5K', works: 3, status: '正常' },
-      { email: 'zhouyuan@hust.edu.cn', name: '周予安', deg: '研究生', used: '426.0K', works: 2, status: '正常' },
-      { email: 'chenyiming@hust.edu.cn', name: '陈一鸣', deg: '本科', used: '365.0K', works: 1, status: '正常' },
-      { email: 'luxingye@hust.edu.cn', name: '陆星野', deg: '本科', used: '294.0K', works: 2, status: '正常' },
-      { email: 'sumingche@hust.edu.cn', name: '苏明澈', deg: '研究生', used: '268.5K', works: 1, status: '正常' },
-      { email: 'xujiahe@hust.edu.cn', name: '许嘉禾', deg: '研究生', used: '318.0K', works: 1, status: '正常' }
-    ];
+    let certifiedMembers = [];
 
     // 10 Works Aligned with Student Portal (with full inspection metadata)
     let opsWorks = [
@@ -1383,6 +1495,52 @@
       renderMembersTable();
     }
 
+    function formatOpsTime(ts) {
+      if (!ts) return '—';
+      if (typeof ts === 'string' && isNaN(Number(ts))) return ts;
+      const ms = Number(ts) > 1e12 ? Number(ts) : Number(ts) * 1000;
+      const d = new Date(ms);
+      if (isNaN(d.getTime())) return String(ts);
+      const pad = n => String(n).padStart(2, '0');
+      return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    }
+
+    async function loadOpsAdmissions() {
+      try {
+        const res = await opsApi.getOpsAdmissions();
+        if (res.orgName) {
+          const colEl = document.getElementById('opsCollegeName');
+          if (colEl) colEl.textContent = res.orgName;
+        }
+        pendingMembers = (Array.isArray(res.pending) ? res.pending : []).map(p => ({
+          id: p.userId || p.id,
+          email: p.email || '',
+          name: p.name || '待核验同学',
+          deg: p.degree || '本科',
+          time: formatOpsTime(p.createdAt),
+          note: '教育邮箱已核验 · 待准入'
+        }));
+        certifiedMembers = (Array.isArray(res.active) ? res.active : []).map(m => ({
+          userId: m.userId || m.id,
+          email: m.email || '',
+          name: m.name || '已认证同学',
+          deg: m.degree || '本科',
+          used: PortalAPI.formatCompact(m.totalUsed || 0),
+          works: Number(m.worksCount || 0),
+          status: m.riskStatus === 'frozen' ? '风控冻结' : (m.riskStatus === 'daily_capped' ? '今日熔断' : '正常'),
+          riskStatus: m.riskStatus || 'normal'
+        }));
+        const stats = res.stats || {};
+        certifiedTotalCount = Number(stats.activeCount ?? certifiedMembers.length);
+        degUgCount = Number(stats.ugCount ?? certifiedMembers.filter(m => m.deg !== '研究生').length);
+        degPgCount = Number(stats.pgCount ?? certifiedMembers.filter(m => m.deg === '研究生').length);
+        renderPendingMembers();
+        renderMembersTable();
+      } catch (err) {
+        showToast(err.message || '成员准入列表加载失败');
+      }
+    }
+
     function renderPendingMembers() {
       updateGlobalBadges();
       const tbody = document.getElementById('pendingMembersBody');
@@ -1398,63 +1556,149 @@
           <td class="text-[#848CA4]">${escHtml(m.time)}</td>
           <td class="text-[#4E5569]">${escHtml(m.note)}</td>
           <td class="text-right whitespace-nowrap space-x-1.5">
-            <button onclick="approveMember('${m.id}')" class="adm-btn-primary px-2.5 py-1 text-xs font-medium">通过</button>
-            <button onclick="rejectMember('${m.id}')" class="adm-btn px-2.5 py-1 text-xs font-medium">驳回</button>
+            <button type="button" data-approve-id="${escHtml(m.id)}" class="adm-btn-primary px-2.5 py-1 text-xs font-medium js-approve-member">通过</button>
+            <button type="button" data-reject-id="${escHtml(m.id)}" class="adm-btn px-2.5 py-1 text-xs font-medium js-reject-member">驳回</button>
           </td>
         </tr>
       `).join('');
+      tbody.querySelectorAll('.js-approve-member').forEach(btn => {
+        btn.addEventListener('click', () => approveMember(btn.dataset.approveId, btn));
+      });
+      tbody.querySelectorAll('.js-reject-member').forEach(btn => {
+        btn.addEventListener('click', () => rejectMember(btn.dataset.rejectId, btn));
+      });
     }
 
-    function approveMember(id) {
-      const m = pendingMembers.find(x => x.id === id);
-      if (!m) return;
-      pendingMembers = pendingMembers.filter(x => x.id !== id);
-      certifiedMembers.unshift({ email: m.email, name: m.name, deg: m.deg, used: '0', works: 0, status: '正常' });
-      certifiedTotalCount += 1;
-      if (m.deg === '研究生') degPgCount += 1;
-      else degUgCount += 1;
-      renderPendingMembers();
-      renderMembersTable();
-      showToast(`已通过 ${m.name} (${m.email})`);
+    async function approveMember(userId, btnEl) {
+      if (!userId) return;
+      if (btnEl) { btnEl.disabled = true; btnEl.textContent = '处理中...'; }
+      try {
+        await opsApi.approveOpsAdmission(userId);
+        await loadOpsAdmissions();
+        showToast('已通过审核，已自动发放 1,000,000 初始额度与 API Key');
+      } catch (err) {
+        showToast(err.message || '审批通过失败');
+        if (btnEl) { btnEl.disabled = false; btnEl.textContent = '通过'; }
+      }
     }
 
-    function rejectMember(id) {
-      pendingMembers = pendingMembers.filter(x => x.id !== id);
-      renderPendingMembers();
-      showToast('已驳回申请');
+    async function rejectMember(userId, btnEl) {
+      if (!userId) return;
+      if (btnEl) { btnEl.disabled = true; btnEl.textContent = '处理中...'; }
+      try {
+        await opsApi.rejectOpsAdmission(userId);
+        await loadOpsAdmissions();
+        showToast('已驳回申请');
+      } catch (err) {
+        showToast(err.message || '驳回失败');
+        if (btnEl) { btnEl.disabled = false; btnEl.textContent = '驳回'; }
+      }
     }
 
-    function simulateImportPreview() {
+    function downloadWhitelistTemplate() {
+      const csv = '\uFEFFemail,name,degree\nexample_ug@hust.edu.cn,张示例,本科\nexample_pg@hust.edu.cn,李示例,研究生\n';
+      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'whitelist-template.csv';
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      showToast('已下载白名单模板 whitelist-template.csv');
+    }
+
+    function handleWhitelistDrop(e) {
+      e.preventDefault();
+      const dz = document.getElementById('importDropZone');
+      if (dz) dz.classList.remove('border-[#624AFF]');
+      const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+      if (file) onWhitelistFileSelected(file);
+    }
+
+    function onWhitelistFileSelected(file) {
+      if (!file) return;
+      const lower = file.name.toLowerCase();
+      if (!lower.endsWith('.csv') && !lower.endsWith('.xlsx')) {
+        showToast('仅支持 .csv 或 .xlsx 白名单文件');
+        return;
+      }
+      if (file.size > 10 * 1024 * 1024) {
+        showToast('文件大小不能超过 10 MB');
+        return;
+      }
+      selectedWhitelistFile = file;
+      document.getElementById('importFileTitle').textContent = file.name;
+      document.getElementById('importFileMeta').textContent = `${(file.size / 1024).toFixed(1)} KB · 准备就绪`;
       document.getElementById('importPreviewBox').classList.remove('hidden');
+      document.getElementById('importResultBox').classList.add('hidden');
     }
 
-    function confirmImport() {
+    function clearSelectedWhitelistFile() {
+      selectedWhitelistFile = null;
+      const inp = document.getElementById('whitelistFileInput');
+      if (inp) inp.value = '';
       document.getElementById('importPreviewBox').classList.add('hidden');
-      certifiedTotalCount += 124;
-      degUgCount += 86;
-      degPgCount += 38;
-      updateGlobalBadges();
-      showToast('已导入 124 名白名单成员');
+    }
+
+    async function confirmImport() {
+      if (!selectedWhitelistFile) {
+        showToast('请先选择要导入的 CSV 或 XLSX 文件');
+        return;
+      }
+      const btn = document.getElementById('confirmImportBtn');
+      btn.disabled = true;
+      btn.textContent = '导入中...';
+      try {
+        const res = await opsApi.importOpsWhitelistFile(selectedWhitelistFile);
+        const imported = Number(res.importedCount || 0);
+        const promoted = Number(res.promotedCount || 0);
+        const skipped = Number(res.skippedCount || 0);
+        const invalid = Number(res.invalidCount || 0);
+        const errors = Array.isArray(res.errors) ? res.errors : [];
+
+        const box = document.getElementById('importResultBox');
+        box.innerHTML = `
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <span class="font-semibold text-[#006D75]">白名单导入完成</span>
+            <span class="mono text-[11px] text-[#4E5569]">新增/更新 ${imported} · 待审转正 ${promoted} · 跳过 ${skipped} · 无效 ${invalid}</span>
+          </div>
+          ${errors.length ? `<div class="text-[11px] text-[#FF4D4F] space-y-0.5 pt-1">${errors.slice(0, 5).map(er => `<div>${escHtml(typeof er === 'string' ? er : JSON.stringify(er))}</div>`).join('')}</div>` : ''}
+        `;
+        box.classList.remove('hidden');
+        clearSelectedWhitelistFile();
+        await loadOpsAdmissions();
+        showToast(`导入成功：写入 ${imported} 条，转正 ${promoted} 名待核验学生`);
+      } catch (err) {
+        showToast(err.message || '白名单导入失败');
+      } finally {
+        btn.disabled = false;
+        btn.textContent = '上传并导入白名单';
+      }
     }
 
     function renderMembersTable() {
       const q = (document.getElementById('memberSearch').value || '').trim().toLowerCase();
-      const list = certifiedMembers.filter(m => !q || m.email.toLowerCase().includes(q) || m.name.includes(q));
+      const list = certifiedMembers.filter(m => !q || m.email.toLowerCase().includes(q) || m.name.toLowerCase().includes(q));
       const tbody = document.getElementById('certifiedMembersBody');
       if (!list.length) {
-        tbody.innerHTML = `<tr><td colspan="6" class="py-8 text-center text-[#848CA4]">无匹配成员</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="6" class="py-8 text-center text-[#848CA4]">暂无已认证成员</td></tr>`;
         return;
       }
-      tbody.innerHTML = list.map(m => `
+      tbody.innerHTML = list.map(m => {
+        const stCls = m.riskStatus === 'frozen' ? 'badge-coral' : (m.riskStatus === 'daily_capped' ? 'badge-warn' : 'badge-teal');
+        return `
         <tr>
           <td class="font-medium text-[#1E2238]">${escHtml(m.name)}</td>
           <td class="mono text-[#4E5569]">${escHtml(m.email)}</td>
           <td><span class="adm-badge ${m.deg === '研究生' ? 'badge-violet' : 'badge-neutral'}">${escHtml(m.deg)}</span></td>
           <td class="text-right mono">${escHtml(m.used)}</td>
           <td class="text-right mono">${m.works}</td>
-          <td class="text-right"><span class="adm-badge badge-teal">${escHtml(m.status)}</span></td>
+          <td class="text-right"><span class="adm-badge ${stCls}">${escHtml(m.status)}</span></td>
         </tr>
-      `).join('');
+      `;
+      }).join('');
     }
 
     // ==================== MODULE 2: WORKS MODERATION ====================
@@ -2958,7 +3202,23 @@
     }
 
     // Boot
-    switchMenu('members');
+    (function bootSchoolOps() {
+      const showBar = PortalAPI.initProtoDebugBar('protoSwitcherBar');
+      const shell = document.getElementById('opsConsoleShell');
+      if (shell && showBar) {
+        shell.classList.remove('lg:h-screen');
+        shell.classList.add('lg:h-[calc(100vh-32px)]');
+      }
+      if (opsApi.getToken()) {
+        enterOpsConsole(opsApi.getStaffMeta());
+      } else if (showBar && new URLSearchParams(window.location.search).get('demo') === '1') {
+        document.getElementById('opsAuthGate').classList.add('hidden');
+        document.getElementById('opsConsoleShell').classList.remove('hidden');
+        switchMenu('members');
+      } else {
+        showOpsAuthGate('');
+      }
+    })();
   </script>
 </body>
 </html>
