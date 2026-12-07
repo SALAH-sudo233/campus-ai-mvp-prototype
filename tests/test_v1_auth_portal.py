@@ -477,32 +477,169 @@ class V1AuthAndPortalTests(unittest.TestCase):
             self.assertEqual(code, 200, pol)
             self.assertEqual(pol["policy"]["dailyMemberLimit"], 300_000)
 
-            # eve 未挂载 relay-sync 的 reveal_active_key 时降级 503；挂载后限流 10 次/分
-            code, no_reveal = server.post("/api/v1/key/reveal", {}, eve["token"])
-            self.assertEqual(code, 503, no_reveal)
+            # 实测 /api/v1/key/reveal 真实取钥成功，且连续第 11 次触发 10 次/分限流 (429)
+            code, rev1 = server.post("/api/v1/key/reveal", {}, eve["token"])
+            self.assertEqual(code, 200, rev1)
+            self.assertEqual(rev1["key"], eve["initialPlainKey"])
 
-            # 用进程内 portal_service.key_reveal 验证 reveal 成功 + 10 次/分限流 + 审计不含明文
-            lock = threading.Lock()
-            db_fn = lambda: migrations.connect(server.db_path)
-            principal = {
-                "kind": "user", "user_id": eve_id, "role": "org_member",
-                "org_id": whu_id, "admission_status": "active",
-                "owner_ref": owner_ref_of("email", "eve@whu.edu.cn"),
-            }
-            with mock.patch.object(relay, "reveal_active_key", create=True,
-                                   return_value={"key": "sk-secret-plain-value", "hint": "sk-s…alue"}):
-                for _ in range(10):
-                    rc, rdata = portal_service.key_reveal(db_fn, lock, server.relay_path, principal)
-                    self.assertEqual(rc, 200, rdata)
-                    self.assertEqual(rdata["key"], "sk-secret-plain-value")
-                rc11, rdata11 = portal_service.key_reveal(db_fn, lock, server.relay_path, principal)
-                self.assertEqual(rc11, 429, rdata11)
-            with db_fn() as conn:
+            for _ in range(9):
+                rc, rdata = server.post("/api/v1/key/reveal", {}, eve["token"])
+                self.assertEqual(rc, 200, rdata)
+                self.assertEqual(rdata["key"], eve["initialPlainKey"])
+            rc11, rdata11 = server.post("/api/v1/key/reveal", {}, eve["token"])
+            self.assertEqual(rc11, 429, rdata11)
+            with sqlite3.connect(server.db_path) as conn:
                 meta = conn.execute(
                     "SELECT metadata_json FROM audit_events WHERE actor_user_id = ? AND action = 'key.reveal' LIMIT 1",
                     (eve_id,),
                 ).fetchone()[0]
-                self.assertNotIn("sk-secret-plain-value", meta)
+                self.assertNotIn(eve["initialPlainKey"], meta)
+
+    def test_full_stack_hard_quota_telemetry_rotate_freeze_appeal_e2e(self):
+        import time
+        import relay_telemetry
+        with DemoServer(env_overrides={
+            "OTP_DEV_MODE": "1",
+            "OTP_DEV_CODE": "246810",
+            "NEW_API_HARD_QUOTA": "1",
+            "NEW_API_ALLOWED_MODELS": "deepseek-chat,deepseek-reasoner",
+        }) as server:
+            admin = server.admin_token()
+            email = "zhao@hust.edu.cn"
+            owner_ref = owner_ref_of("email", email)
+
+            # 1) 导入白名单并 OTP 登录：发放 1,000,000 硬限额 DeepSeek Key
+            code, imp = server.post("/api/v1/ops/whitelist/import", {
+                "rows": [{"email": email, "name": "赵同学", "degree": "本科"}],
+            }, admin)
+            self.assertEqual(code, 200, imp)
+            self.assertEqual(imp["importedCount"], 1)
+
+            code, _ = server.post("/api/v1/auth/email/send-code", {
+                "orgSlug": "hust-software",
+                "email": email,
+            })
+            self.assertEqual(code, 200)
+            code, verified = server.post("/api/v1/auth/email/verify", {
+                "orgSlug": "hust-software",
+                "email": email,
+                "code": "246810",
+                "requestId": "zhao-verify-1",
+            })
+            self.assertEqual(code, 200, verified)
+            token = verified["token"]
+            user_id = verified["user"]["userId"]
+            plain1 = verified["initialPlainKey"]
+            self.assertTrue(plain1)
+
+            with sqlite3.connect(server.relay_path) as rconn:
+                rconn.row_factory = sqlite3.Row
+                krow = rconn.execute(
+                    "SELECT token_name, provider_token_id FROM relay_keys WHERE owner_ref = ? AND state = 'active'",
+                    (owner_ref,),
+                ).fetchone()
+            token_name = krow["token_name"]
+            pid1 = int(krow["provider_token_id"])
+            upstream1 = server.new_api.tokens[pid1]
+            self.assertFalse(upstream1["unlimited_quota"])
+            self.assertEqual(upstream1["remain_quota"], 1_000_000)
+            self.assertTrue(upstream1["model_limits_enabled"])
+            self.assertEqual(upstream1["model_limits"], "deepseek-chat,deepseek-reasoner")
+
+            # 2) FakeNewApi 写入真实消耗与调用日志，执行 relay_telemetry.sync_once
+            now_ts = int(time.time())
+            with server.new_api.lock:
+                server.new_api.tokens[pid1]["used_quota"] = 120_000
+                server.new_api.tokens[pid1]["remain_quota"] = 880_000
+            server.new_api.add_log(
+                token_name=token_name, model_name="deepseek-chat",
+                prompt_tokens=60_000, completion_tokens=20_000, quota=80_000,
+                ip="202.114.1.10", use_time=120, created_at=now_ts,
+            )
+            server.new_api.add_log(
+                token_name=token_name, model_name="deepseek-reasoner",
+                prompt_tokens=30_000, completion_tokens=10_000, quota=40_000,
+                ip="202.114.1.11", use_time=240, created_at=now_ts,
+            )
+
+            old_env = {k: os.environ.get(k) for k in ("NEW_API_ENABLED", "NEW_API_BASE_URL", "NEW_API_TOKEN", "NEW_API_USER_ID", "NEW_API_HARD_QUOTA")}
+            try:
+                os.environ.update({
+                    "NEW_API_ENABLED": "1",
+                    "NEW_API_BASE_URL": server.new_api.base_url,
+                    "NEW_API_TOKEN": server.new_api.token,
+                    "NEW_API_USER_ID": "1",
+                    "NEW_API_HARD_QUOTA": "1",
+                })
+                sync_res = relay_telemetry.sync_once(server.relay_path)
+            finally:
+                for k, v in old_env.items():
+                    if v is None:
+                        os.environ.pop(k, None)
+                    else:
+                        os.environ[k] = v
+            self.assertEqual(sync_res["newapi_events"], 2)
+
+            # 3) /api/v1/portal/overview 读出真实扣减、小时柱状图、模型分布及健康条
+            code, ov = server.get("/api/v1/portal/overview", token)
+            self.assertEqual(code, 200, ov)
+            self.assertEqual(ov["quota"]["totalGranted"], 1_000_000)
+            self.assertEqual(ov["quota"]["totalUsed"], 120_000)
+            self.assertEqual(ov["quota"]["remaining"], 880_000)
+            self.assertEqual(ov["quota"]["todayUsed"], 120_000)
+            self.assertEqual(ov["kpi"]["todayRequests"], 2)
+            self.assertEqual(ov["kpi"]["todayTokens"], 120_000)
+            self.assertEqual(len(ov["telemetry"]["hourlyToday"]), 24)
+            self.assertEqual(len(ov["telemetry"]["daily7d"]), 7)
+            self.assertEqual(len(ov["telemetry"]["recentHealth"]), 2)
+            models = {m["model"]: m for m in ov["telemetry"]["modelBreakdown"]}
+            self.assertEqual(models["deepseek-chat"]["tokens"], 80_000)
+            self.assertEqual(models["deepseek-reasoner"]["tokens"], 40_000)
+
+            # 4) /api/v1/key/reveal 返回当前明文 Key
+            code, rev = server.post("/api/v1/key/reveal", {}, token)
+            self.assertEqual(code, 200, rev)
+            self.assertEqual(rev["key"], plain1)
+
+            # 5) /api/v1/key/rotate 归档旧钥 120,000 消耗，新 Key 继承剩余 880,000 额度（防白嫖）
+            code, rot = server.post("/api/v1/key/rotate", {"requestId": "zhao-rot-1"}, token)
+            self.assertEqual(code, 200, rot)
+            plain2 = rot["key"]
+            self.assertNotEqual(plain2, plain1)
+
+            with sqlite3.connect(server.relay_path) as rconn:
+                rconn.row_factory = sqlite3.Row
+                k2 = rconn.execute(
+                    "SELECT provider_token_id FROM relay_keys WHERE owner_ref = ? AND state = 'active'",
+                    (owner_ref,),
+                ).fetchone()
+                acc = rconn.execute(
+                    "SELECT archived_used_quota FROM relay_accounts WHERE owner_ref = ?",
+                    (owner_ref,),
+                ).fetchone()
+            self.assertEqual(acc["archived_used_quota"], 120_000)
+            pid2 = int(k2["provider_token_id"])
+            self.assertEqual(server.new_api.tokens[pid2]["remain_quota"], 880_000)
+            self.assertFalse(server.new_api.tokens[pid2]["unlimited_quota"])
+
+            # 6) 冻结 -> 上游 status=2 & 阻断 reveal/rotate -> 提交申诉 -> 解冻 -> 上游 status=1
+            code, frz = server.post(f"/api/v1/admin/risk/users/{user_id}/freeze", {"reason": "集成联调风控冻结"}, admin)
+            self.assertEqual(code, 200, frz)
+            self.assertEqual(server.new_api.tokens[pid2]["status"], 2)
+
+            code, _ = server.post("/api/v1/key/reveal", {}, token)
+            self.assertEqual(code, 423)
+
+            code, ap = server.post("/api/v1/key/appeal", {"content": "本人在机房和寝室切换网络调试 DeepSeek 工具"}, token)
+            self.assertEqual(code, 200, ap)
+
+            code, unfrz = server.post(f"/api/v1/admin/risk/users/{user_id}/unfreeze", {}, admin)
+            self.assertEqual(code, 200, unfrz)
+            self.assertEqual(server.new_api.tokens[pid2]["status"], 1)
+
+            code, rev2 = server.post("/api/v1/key/reveal", {}, token)
+            self.assertEqual(code, 200, rev2)
+            self.assertEqual(rev2["key"], plain2)
 
 
 if __name__ == "__main__":
