@@ -53,6 +53,14 @@ if [ -d "${SRC_DIR}/demo-media" ]; then
     [ -f "${img}" ] && install -o "${SERVICE_USER}" -g "${SERVICE_USER}" -m 0640 "${img}" "${APP_DIR}/demo-media/$(basename "${img}")"
   done
 fi
+if [ -d "${SRC_DIR}/coursework" ]; then
+  mkdir -p "${APP_DIR}/coursework"
+  chown "${SERVICE_USER}:${SERVICE_USER}" "${APP_DIR}/coursework"
+  chmod 0750 "${APP_DIR}/coursework"
+  for asset in "${SRC_DIR}"/coursework/*; do
+    [ -f "${asset}" ] && install -o "${SERVICE_USER}" -g "${SERVICE_USER}" -m 0640 "${asset}" "${APP_DIR}/coursework/$(basename "${asset}")"
+  done
+fi
 
 echo "==> 3/5 准备配置目录 ${CONF_DIR} 和数据目录 ${DATA_DIR}"
 mkdir -p "${CONF_DIR}" "${DATA_DIR}"
@@ -69,7 +77,8 @@ chmod 0750 "${CONF_DIR}"
 echo "==> 4/5 安装 systemd unit"
 install -m 0644 "${SRC_DIR}/deploy/campus-prototype.service" /etc/systemd/system/campus-prototype.service
 systemctl daemon-reload
-systemctl enable --now campus-prototype.service
+systemctl enable campus-prototype.service
+systemctl restart campus-prototype.service
 sleep 1
 systemctl --no-pager --full status campus-prototype.service || true
 

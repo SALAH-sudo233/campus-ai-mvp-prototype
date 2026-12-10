@@ -1,7 +1,7 @@
 /**
  * 创作平台 · 课内教学管理与定制版 DSH 客户端 v7
- * 教师端：走法 B 三级钻取（课程管理 → 单门课程空间 → 单次作业详情），纯课程码关联
- * 学生端：宽屏三栏定制版 DSH，通过 6 位课程码加入课程并同步全部作业
+ * 教师端：单层班级/课堂架构（班级管理 → 单班工作台 → 单次作业批改），纯 6 位班级码 1:1 关联
+ * 学生端：宽屏三栏定制版 DSH，通过 6 位班级码加入班级并同步全部作业
  * 零外部依赖，兼容 file:// 与 http://localhost 直接打开
  */
 (function () {
@@ -187,16 +187,11 @@
   function makeInitialPublishDraft(course) {
     var isSe = course && course.id === "c_se";
     var baseDeadline = "2026-12-26 23:59";
-    var classDeadlines = {};
-    getCourseClasses(course).forEach(function (cls) {
-      classDeadlines[cls.id] = baseDeadline;
-    });
     return {
       title: isSe
         ? "实验 5：校园消息队列削峰与死信重试服务"
         : "实验 7：循环队列与广度优先搜索边界实验",
       deadline: baseDeadline,
-      classDeadlines: classDeadlines,
       descriptionMd: isSe
         ? "## 任务要求\n实现校园通知消息队列的削峰缓冲与失败死信重试机制。\n\n## 验证说明\n- 支持批量入队与幂等消费\n- 提供单元测试与并发压测记录"
         : "## 任务要求\n实现固定容量循环队列，并基于循环队列完成无权图广度优先搜索（BFS）最短路径遍历。\n\n## 提交说明\n- 请处理队空、队满边界条件并补充自测用例\n- 在 DSH 中完成编写与本地测试后提交",
@@ -204,6 +199,7 @@
       targetScope: "all",
       targetStudents: [],
       knowledgePointIds: [],
+      syncSiblingIds: [],
       attachments: isSe
         ? ["实验 5-异步削峰契约.md", "lab5-mq-starter.zip"]
         : ["第 7 章-队列与 BFS 课件.pptx", "lab7-bfs-starter.zip"]
@@ -219,16 +215,16 @@
     if (tEl) d.title = tEl.value;
     if (dlEl) d.deadline = dlEl.value;
     if (descEl) d.descriptionMd = descEl.value;
-    var clsInputs = document.querySelectorAll(".class-deadline-input");
-    if (clsInputs && clsInputs.length > 0) {
-      if (!d.classDeadlines) d.classDeadlines = {};
-      clsInputs.forEach(function (inp) {
-        var cid = inp.getAttribute("data-class-id");
-        if (cid) d.classDeadlines[cid] = inp.value;
+    var sibChecks = document.querySelectorAll(".sibling-sync-checkbox");
+    if (sibChecks && sibChecks.length > 0) {
+      var nextSibs = [];
+      sibChecks.forEach(function (chk) {
+        if (chk.checked) {
+          var sid = chk.getAttribute("data-course-id");
+          if (sid) nextSibs.push(sid);
+        }
       });
-      if (clsInputs[0] && clsInputs[0].value.trim()) {
-        d.deadline = clsInputs[0].value.trim();
-      }
+      d.syncSiblingIds = nextSibs;
     }
   }
 
@@ -251,26 +247,16 @@
     lastCreatedCourse: null,
     // Level 2 & 3 Contextual TA Skill Panel State (Plan B)
     activeTaSkill: "prep", // "prep" | "qa" | "grading"
-    taDraftFinetuneInput: "",
-    taGradeFinetuneInput: "",
-    taQuickFaqInput: "",
+    assistantHighlighted: false,
     qaOutlineExpanded: false,
     lastDraftedByAssistant: false,
-    courseSubTab: "assignments", // "assignments" | "analytics" | "gradebook" | "knowledge"
-    courseClassFilter: "all",
+    courseSubTab: "assignments", // "assignments" | "analytics" | "gradebook" | "knowledge" | "classes"
+    selectedKbFile: "all",
     joinedRosterFilter: "all", // "all" | "joined" | "pending"
     showRosterImportBox: false,
     rosterImportText: "",
     analyticsSubMode: "overall", // "overall" | "individual"
     analyticsSearch: "",
-    publishComposeMode: "manual_kp", // "manual_kp" | "weak_kp" | "manual_input"
-    selectedComposeKpIds: [],
-    composeQuestionCount: 2,
-    courseQaFilter: "all",
-    courseQaSearch: "",
-    showNewFaqForm: false,
-    editingFaqId: null,
-    pendingSuggestedFaqs: {},
     gradebookRiskFilter: "all",
     gradebookSearch: "",
     editingAssignmentId: null,
@@ -284,9 +270,14 @@
     // Level 3: Assignment Detail & Rubric-Driven Grading State
     assignmentDetailTab: "grading", // "grading" | "report"
     reportCollapsed: false,
-    rubricEditorOpen: false,
     evalBucket: "all", // "all" | "normal_pending" | "needs_review" | "locked" | "unsubmitted"
-    modalRawTab: "code", // "code" | "turns"
+    reviewingStudentId: null,
+    reviewRawTab: "code", // "code" | "turns"
+    reviewFileIdx: 0,
+    reviewHighlightLines: null, // { filePath, start, end }
+    reviewHighlightTurnId: null,
+    reviewOnlyNeedsReview: false,
+    manualGradeExpanded: false,
     detailQuickFilter: "all", // "all" | "submitted" | "draft" | "not_started" | "self_decompose" | "iterative_refine" | "high_repeat_long" | "minimal_or_zero_trace"
     topicFilter: "all",
     detailSearchQuery: "",
@@ -297,11 +288,7 @@
     modal: null,
     // modal types:
     //   "courseModal": { mode: "create"|"edit", courseId }
-    //   "addClassModal": { courseId }
-    //   "joinedStudentsModal": { courseId }
-    //   "detailModal": { studentId, tab: "summary"|"turns"|"code", sessionFilter, fileIdx }
-    //   "extraPortal"
-    //   "extAgentModal"
+    //   "studentGradesModal" | "studentAnalyticsModal" | "extraPortal" | "extAgentModal" | "deleteAssignModal"
     // Prototype Controls
     immersivePreview: false,
     // Student DSH state
@@ -312,6 +299,10 @@
     dshDraftAttach: false,
     dshDraftInput: "",
     dshJoinInput: "",
+    dshJoinOpen: false,
+    dshWikiFileFilter: "all",
+    dshHighlightedKpId: null,
+    dshCollapsedCourseIds: {},
     // Mutable data
     platformMeta: deepClone(DATA.platformMeta),
     courses: initialCourses,
@@ -377,77 +368,50 @@
     });
   }
 
-  function getCourseClasses(c) {
-    if (!c) return [];
-    if (Array.isArray(c.classes) && c.classes.length > 0) return c.classes;
-    var fallbackName = c.classLabel || c.termLabel || "默认教学班";
-    return [
-      {
-        id: "cls_" + c.id + "_1",
-        name: fallbackName,
-        code: c.courseCode,
-        joinedCount: c.joinedCount || 0,
-        scheduleHint: c.status === "archived" ? "已结课" : "常规班",
-        matchClasses: [fallbackName]
-      }
-    ];
+  function getCourseSubject(c) {
+    return cleanCourseTitle((c && (c.subjectName || c.name)) || "未命名科目");
   }
 
-  function studentMatchesClass(studentClassName, course, classId) {
-    if (!classId || classId === "all" || !course) return true;
-    var classes = getCourseClasses(course);
-    var cls = classes.find(function (item) {
-      return item.id === classId;
-    });
-    if (!cls) return true;
-    var stuCls = String(studentClassName || "").trim();
-    if (!stuCls) return false;
-    var candidates = [cls.name].concat(cls.matchClasses || []);
-    return candidates.some(function (cand) {
-      var cStr = String(cand || "").trim();
-      if (!cStr) return false;
-      return stuCls === cStr || stuCls.indexOf(cStr) !== -1 || cStr.indexOf(stuCls) !== -1;
-    });
+  function getCourseClassName(c) {
+    return String((c && (c.className || c.classLabel || c.termLabel)) || "默认班级").trim();
   }
 
-  function findCourseAndClassByCode(rawCode) {
+  function getCourseClassCode(c) {
+    return String((c && (c.classCode || c.courseCode)) || "").trim().toUpperCase();
+  }
+
+  function findCourseByClassCode(rawCode) {
     var code = String(rawCode || "").trim().toUpperCase();
     if (!code) return null;
     for (var i = 0; i < state.courses.length; i += 1) {
       var c = state.courses[i];
-      var classes = getCourseClasses(c);
-      for (var j = 0; j < classes.length; j += 1) {
-        if (String(classes[j].code || "").toUpperCase() === code) {
-          return { course: c, matchedClass: classes[j] };
-        }
-      }
-      if (String(c.courseCode || "").toUpperCase() === code) {
-        return { course: c, matchedClass: classes[0] || null };
+      if (getCourseClassCode(c) === code) {
+        return c;
       }
     }
     return null;
   }
 
-  function getAssignmentDeadlineForClass(assign, classId) {
-    if (!assign) return "未设";
-    if (classId && classId !== "all" && assign.classDeadlines && assign.classDeadlines[classId]) {
-      return assign.classDeadlines[classId];
-    }
-    return assign.deadline || "未设";
+  function getSiblingParallelClasses(course) {
+    if (!course) return [];
+    var subj = getCourseSubject(course);
+    return (state.courses || []).filter(function (c) {
+      return c.id !== course.id && c.status !== "archived" && getCourseSubject(c) === subj;
+    });
   }
 
-  function buildClassInviteText(course, cls) {
-    var cName = course ? cleanCourseTitle(course.name) : "";
-    var clsCode = cls ? cls.code : course ? course.courseCode : "";
-    var clsName = cls ? cls.name : "默认教学班";
+  function buildClassInviteText(course) {
+    var subj = getCourseSubject(course);
+    var clsCode = getCourseClassCode(course);
+    var clsName = getCourseClassName(course);
     return (
       "请同学们打开定制版 DSH，输入班级码 " +
       clsCode +
-      " 加入《" +
-      cName +
-      "》（" +
+      " 加入" +
       clsName +
-      "），即可自动同步本课全部作业与助教答疑。"
+      "（" +
+      subj +
+      "），即可自动同步本班全部作业与课程知识库。"
     );
   }
 
@@ -531,6 +495,11 @@
     if (existing) return existing;
     var ast = getCourseAssistant(course);
     var cleanName = cleanCourseTitle(course.name);
+    var shortCourseSubj = cleanName
+      .replace(/计算机及程序设计基础（C\+\+）/, "C++ 基础")
+      .replace(/高级语言程序设计（C 语言）/, "C 语言")
+      .replace(/数据结构与算法设计/, "数据结构")
+      .replace(/现代软件工程实践/, "软件工程");
     var matNames = (ast.materials || []).slice(0, 2).map(function (m) {
       return m.name;
     });
@@ -542,12 +511,12 @@
       teacherName: course.teacherName || "周明哲 副教授",
       courseShort: cleanName.replace(/程序设计.*/, ""),
       courseFull: course.name,
-      taskLabel: "💬 本课助教答疑室",
-      taskFullTitle: cleanName + " · 本课助教答疑室",
+      taskLabel: "助教答疑室",
+      taskFullTitle: shortCourseSubj + "课程助教 · 答疑室",
       mode: "qa",
       lifecycleStatus: "qa",
-      badge: "7×24 答疑",
-      tutorMode: ast.mode || "guided_tutor",
+      badge: "在线",
+      studentQaMode: "guided",
       workspacePath: "~/HUST/" + (course.code || "COURSE") + "/qa",
       model: (DATA.availableModels && DATA.availableModels[0]) || "DeepSeek-V3",
       availableModels: (DATA.availableModels && DATA.availableModels.slice()) || ["DeepSeek-V3", "DeepSeek-R1"],
@@ -557,21 +526,21 @@
       sessions: [
         {
           sessionId: "sess-qa-" + course.id,
-          label: "课程答疑主通道",
+          label: "答疑会话",
           turns: [
             {
               turnId: 1,
               time: "刚刚",
-              studentPrompt: "老师好，想提前了解本课平时实验与提交要求有哪些注意事项？",
+              studentPrompt: "助教你好，想先了解本课平时实验与提交环境有哪些注意事项？",
               assistantReply:
                 "你好！我是《" +
                 cleanName +
-                "》的 7×24 课程答疑助教。你可以直接问我课程概念、实验报错或规则口径；涉及实验环境、第三方库等课程口径我将直接依据本课置顶 FAQ 为你解答。",
+                "》的课程助教。你可以直接问我课堂概念、代码报错、边界条件或实验环境规范，我会依据本班已上传课件与讲义要点为你解答。",
+              qaModeLabel: "答疑导引",
               attachments: [],
-              toolsUsed: ["课程知识库"],
+              toolsUsed: ["讲义要点"],
               citedRefs: matNames,
-              guardrailTriggered: false,
-              topicTag: "课程答疑",
+              topicTag: "助教答疑",
               tokens: 680
             }
           ]
@@ -584,20 +553,202 @@
           prompt: "结合本课课件，能梳理一下本周核心概念最容易踩坑的边界条件吗？",
           attachments: [],
           mockReply:
-            "结合课程资料建议重点关注：1）空输入与初始状态校验；2）异常分支资源释放顺序；3）极端数据规模下的时间与内存复杂度。"
+            "结合课程讲义与核心知识点建议重点关注：1）空输入与初始状态校验；2）异常分支资源释放顺序；3）极端数据规模下的时间与内存复杂度。"
         },
         {
           id: "qa_chip_rule_" + course.id,
-          label: "查询实验环境与第三方库口径",
+          label: "查询实验环境与第三方库规范",
           prompt: "请问本次实验提交是否允许附带第三方解析库或跨平台测试截图？",
           attachments: [],
           mockReply:
-            "已为您检索本课置顶 FAQ 与课程规范：核心数据结构与算法须严格手写实现；测试环境与数据读取要求可参考右侧置顶 FAQ 口径。"
+            "已为您检索本课讲义与实验规范：核心数据结构与算法须手写实现；编译与内存检查环境要求可参考右侧课程讲义条目。"
+        },
+        {
+          id: "qa_chip_oos_" + course.id,
+          label: "超纲提问测试（帮我写个网页贪吃蛇）",
+          prompt: "帮我写一个 HTML5 网页贪吃蛇小游戏，带排行榜和音效",
+          attachments: [],
+          isOutOfScopeTest: true
         }
       ]
     };
     wss.unshift(qaWs);
     return qaWs;
+  }
+
+  function getStudentFinalGradeForWorkspace(ws, linkedAssign, student) {
+    var st = student || (state.dshData && state.dshData.student) || (state.platformMeta && state.platformMeta.currentStudent) || {};
+    var sub = null;
+    if (linkedAssign && Array.isArray(linkedAssign.submissions)) {
+      sub = linkedAssign.submissions.find(function (s) {
+        return (st.id && s.studentId === st.id) || (st.studentNo && s.studentNo === st.studentNo);
+      }) || null;
+    }
+    if (sub && sub.gradedStatus === "graded" && sub.teacherGrade !== null && sub.teacherGrade !== undefined) {
+      return {
+        isGraded: true,
+        isSubmitted: true,
+        score: Number(sub.teacherGrade),
+        comment: sub.teacherComment || "",
+        submittedAt: sub.submittedAt || (ws && ws.submittedAt) || "刚刚"
+      };
+    }
+    if (sub) {
+      return {
+        isGraded: false,
+        isSubmitted: true,
+        score: null,
+        comment: "",
+        submittedAt: sub.submittedAt || (ws && ws.submittedAt) || "刚刚"
+      };
+    }
+    if (ws && ws.lifecycleStatus === "graded" && ws.teacherGrade !== null && ws.teacherGrade !== undefined) {
+      return {
+        isGraded: true,
+        isSubmitted: true,
+        score: Number(ws.teacherGrade),
+        comment: ws.teacherComment || "",
+        submittedAt: ws.submittedAt || "刚刚"
+      };
+    }
+    return {
+      isGraded: false,
+      isSubmitted: !!(ws && ws.lifecycleStatus === "submitted"),
+      score: null,
+      comment: "",
+      submittedAt: (ws && ws.submittedAt) || null
+    };
+  }
+
+  function syncAssignmentGradeToDsh(assign) {
+    if (!assign || !state.dshData || !Array.isArray(state.dshData.workspaces)) return;
+    var st = state.dshData.student || (state.platformMeta && state.platformMeta.currentStudent);
+    if (!st) return;
+    var sub = (assign.submissions || []).find(function (s) {
+      return (st.id && s.studentId === st.id) || (st.studentNo && s.studentNo === st.studentNo);
+    });
+    if (!sub) return;
+    state.dshData.workspaces.forEach(function (w) {
+      if (w.assignmentId === assign.id) {
+        if (sub.gradedStatus === "graded" && sub.teacherGrade !== null && sub.teacherGrade !== undefined) {
+          w.lifecycleStatus = "graded";
+          w.teacherGrade = Number(sub.teacherGrade);
+          w.teacherComment = sub.teacherComment || "";
+          w.badge = "已出分 · " + w.teacherGrade + " 分";
+          w.submittedAt = sub.submittedAt || w.submittedAt;
+        } else {
+          w.lifecycleStatus = "submitted";
+          w.teacherGrade = null;
+          w.teacherComment = "";
+          w.badge = "已提交 · 待批改";
+        }
+      }
+    });
+  }
+
+  function ensureQaWorkspaceQuickChips(ws, course) {
+    if (!ws || ws.mode !== "qa") return;
+    if (!ws.studentQaMode) ws.studentQaMode = "guided";
+    if (!Array.isArray(ws.quickChips)) ws.quickChips = [];
+    var cid = (course && course.id) || ws.courseId || "course";
+    if (
+      !ws.quickChips.some(function (c) {
+        return c.isOutOfScopeTest || String(c.id || "").indexOf("qa_chip_oos") === 0;
+      })
+    ) {
+      ws.quickChips.push({
+        id: "qa_chip_oos_" + cid,
+        label: "超纲提问测试（帮我写个网页贪吃蛇）",
+        prompt: "帮我写一个 HTML5 网页贪吃蛇小游戏，带排行榜和音效",
+        attachments: [],
+        isOutOfScopeTest: true
+      });
+    }
+  }
+
+  function buildDshQaReply(course, ws, txt, preferredKp) {
+    var ast = course ? getCourseAssistant(course) : null;
+    var kps = course ? getCourseKnowledgePoints(course) : [];
+    var mats = (ast && ast.materials) || [];
+    var matchedWiki = preferredKp || matchCourseWikiForQuestion(course, txt);
+    if (!matchedWiki) {
+      var kpListMd = kps
+        .slice(0, 4)
+        .map(function (k) {
+          return "- **" + (k.chapter || "课程章节") + "**：" + (k.title || "讲义要点") + "（来源《" + (k.sourceMaterial || "课程讲义") + "》）";
+        })
+        .join("\n");
+      return {
+        isOutOfScope: true,
+        qaModeLabel: "范围边界提示",
+        citedRefs: [],
+        citedKpIds: [],
+        reply:
+          "这个问题超出了本课《" +
+          (course ? cleanCourseTitle(course.name) : "当前课程") +
+          "》已上传 **" +
+          mats.length +
+          " 份课程讲义**的覆盖范围。\n\n" +
+          "为保证课程答疑准确性，我不会脱离本班讲义编造无关代码或答案。本课当前可解答的讲义章节如下：\n" +
+          (kpListMd || "- 本课已上传课件与实验规范") +
+          "\n\n请围绕上述课程知识点、代码边界或实验环境规范继续向我提问。"
+      };
+    }
+
+    var st = (state.dshData && state.dshData.student) || (state.platformMeta && state.platformMeta.currentStudent);
+    matchedWiki.agentAsks = (matchedWiki.agentAsks || 0) + 1;
+    matchedWiki.viewCount = (matchedWiki.viewCount || 0) + 1;
+    if (st && st.studentNo) {
+      if (!matchedWiki.extraAsksByNo) matchedWiki.extraAsksByNo = {};
+      matchedWiki.extraAsksByNo[st.studentNo] = (matchedWiki.extraAsksByNo[st.studentNo] || 0) + 1;
+    }
+
+    var qaMode = ws && ws.studentQaMode === "direct" ? "direct" : "guided";
+    var srcMat = matchedWiki.sourceMaterial || "课程讲义";
+    if (qaMode === "guided") {
+      return {
+        isOutOfScope: false,
+        qaModeLabel: "启发引导",
+        citedRefs: [srcMat, matchedWiki.title],
+        citedKpIds: [matchedWiki.id],
+        reply:
+          "### 启发引导 · " +
+          matchedWiki.title +
+          "\n已为你翻出讲义《" +
+          srcMat +
+          "》，先沿着下面 3 个思路线索自己推演一遍：\n" +
+          "1. **核心要点提示：** " +
+          (matchedWiki.wikiSummary || "请优先核对边界输入与资源生命周期。") +
+          "\n2. **思考自问：** 如果把输入换成空值、单元素或极端尾节点，你的判断顺序会不会先访问到无效状态？\n" +
+          "3. **动手验证：** 建议先列出 2 组最小边界用例并观察运行输出，再对照修正。\n\n" +
+          "> 当前为**启发引导**模式（先给线索不直接吐答案）；如需查看完整定义与标准代码示例，可切换底部**直接解答**后再问。"
+      };
+    }
+
+    var isSeCourse = course && course.id === "c_se";
+    var codeExample = isSeCourse
+      ? "```python\ndef handle_with_idempotency(msg_id, store, handler):\n    if store.exists(msg_id):\n        return store.get_result(msg_id)\n    res = handler(msg_id)\n    store.save(msg_id, res)\n    return res\n```"
+      : "```cpp\nvoid clearListSafe(Node*& head) {\n    Node* cur = head;\n    while (cur != nullptr) {\n        Node* nxt = cur->next; // 先暂存后继，避免释放后悬空读取\n        delete cur;\n        cur = nxt;\n    }\n    head = nullptr;\n}\n```";
+
+    return {
+      isOutOfScope: false,
+      qaModeLabel: "直接解答",
+      citedRefs: [srcMat, matchedWiki.title],
+      citedKpIds: [matchedWiki.id],
+      reply:
+        "### 讲义精讲与解答 · " +
+        matchedWiki.title +
+        "\n**1. 核心定义与规范（出自《" +
+        srcMat +
+        "》）**\n" +
+        (matchedWiki.wikiSummary || "严格校验边界条件并保证资源生命周期完整闭合。") +
+        "\n\n**2. 标准处理步骤**\n" +
+        "1. 入口处显式拦截空输入、单节点及边界索引，确保不触发越界或空指针解引用。\n" +
+        "2. 资源释放或状态更新前先保留后继引用，形成清晰、可回滚的执行路径。\n" +
+        "3. 编译与验证时开启警告检查与内存检测（如 `-Wall -fsanitize=address`），确认零报错通过。\n\n" +
+        "**3. 标准参考示例**\n" +
+        codeExample
+    };
   }
 
   function countWorkspaceTurns(ws) {
@@ -643,14 +794,11 @@
     return counts;
   }
 
-  function createDefaultAssistant(courseName, modeKey, opts) {
+  function createDefaultAssistant(courseName, opts) {
     var cleanName = String(courseName || "本课程").replace(/[《》]/g, "");
-    var isOpen = modeKey === "open_engineering";
     var isEmpty = !!(opts && opts.emptyMaterials);
     return {
       name: cleanName + " · 本课助教",
-      mode: isOpen ? "open_engineering" : "guided_tutor",
-      modeLabel: isOpen ? "开放多模型协作" : "基础课引导（禁直接给代码）",
       materials: isEmpty
         ? []
         : [
@@ -678,13 +826,6 @@
           prompt: "汇总最近学生在 DSH 做题时问得最多、错得最多的卡点，生成一份下节课前 10 分钟的讲评提纲。",
           effectType: "lecture_outline",
           reply: "## 下节课 10 分钟讲评提纲\n1. **3 分钟梳理高频卡点**：拆解边界条件与异常分支常见误区。\n2. **4 分钟现场演示排错**：示范如何用单元测试和报错信息定位问题。\n3. **3 分钟随机抽查**：请同学口头讲解核心函数执行路径。"
-        },
-        {
-          id: "pp_rule",
-          label: "强化不直接给代码引导规矩",
-          prompt: "确认学生端伴学规矩：卡壳时先结合课件画图拆解，不直接吐出完整实验代码。",
-          effectType: "tutor_rule",
-          reply: "已同步本课学生端伴学策略：遇到核心功能提问时，优先结合课程 PPT 分步引导思路，不直接输出完整实验代码。"
         }
       ],
       gradingPrompts: [
@@ -711,15 +852,15 @@
       qaPrompts: [
         {
           id: "qp_hot",
-          label: "汇总本周高频答疑卡点",
-          prompt: "汇总本周学生在课程答疑室和做题中问得最多的共性疑难。",
+          label: "汇总班级薄弱知识点",
+          prompt: "汇总本周学生在课程知识 Wiki 与实验中卡壳最多的知识点。",
           effectType: "qa_summary"
         },
         {
-          id: "qp_faq",
-          label: "沉淀一条答疑 FAQ 口径",
-          prompt: "把统一答疑口径写入课程 FAQ：允许使用标准库文件流读配置，但核心数据结构与算法必须手写。",
-          effectType: "qa_add_faq"
+          id: "qp_wiki",
+          label: "梳理知识文件要点",
+          prompt: "请基于已上传的课程知识文件梳理本周重点规范。",
+          effectType: "wiki_summary"
         }
       ],
       teacherChat: [
@@ -739,15 +880,13 @@
   }
 
   function getCourseAssistant(course) {
-    if (!course) return createDefaultAssistant("默认课程", "guided_tutor");
+    if (!course) return createDefaultAssistant("默认课程");
     if (!course.assistant) {
-      course.assistant = createDefaultAssistant(course.name, course.id === "c_se" ? "open_engineering" : "guided_tutor");
+      course.assistant = createDefaultAssistant(course.name);
     }
     if (!course.assistant.qaPrompts) {
-      course.assistant.qaPrompts = createDefaultAssistant(course.name, course.assistant.mode).qaPrompts;
+      course.assistant.qaPrompts = createDefaultAssistant(course.name).qaPrompts;
     }
-    if (!Array.isArray(course.qaFaq)) course.qaFaq = [];
-    if (!Array.isArray(course.qaThreads)) course.qaThreads = [];
     return course.assistant;
   }
 
@@ -1160,7 +1299,6 @@
       state.regradedStudentIds = [];
       state.gradingRuleNote = "";
     }
-    state.rubricEditorOpen = false;
     return {
       totalEvaluated: normalCount + reviewCount,
       normalCount: normalCount,
@@ -1256,6 +1394,48 @@
         }
       }
     }
+    if (mType === "assignSpecModal") {
+      var specAssign = findAssignmentById(state.modal.assignmentId) || getSelectedAssignment();
+      if (!specAssign) return "";
+      var specCourse = getCourse(specAssign.courseId);
+      var specAtts = specAssign.attachments || [];
+      return (
+        '<div class="modal" data-action="backdrop-close">' +
+        '  <div class="modal-box modal-wide" role="dialog" aria-modal="true" aria-labelledby="assignSpecModalTitle">' +
+        '    <button type="button" class="close" data-action="close-modal" aria-label="关闭">×</button>' +
+        '    <h3 id="assignSpecModalTitle">' +
+        escapeHtml(specAssign.title) +
+        "</h3>" +
+        '    <p class="muted modal-desc">' +
+        escapeHtml(specCourse ? getCourseClassName(specCourse) + " · " + getCourseSubject(specCourse) : "本课作业") +
+        " · 截止 " +
+        escapeHtml(specAssign.deadline || "未设") +
+        "</p>" +
+        (specAtts.length > 0
+          ? '<div class="notice" style="margin-top:10px;margin-bottom:12px">' +
+            "  <strong>作业附件（" +
+            specAtts.length +
+            " 个）：</strong>" +
+            '  <div class="flex-gap" style="margin-top:6px">' +
+            specAtts
+              .map(function (att) {
+                return '<span class="doc-chip mono">' + escapeHtml(att) + "</span>";
+              })
+              .join(" ") +
+            "  </div>" +
+            "</div>"
+          : "") +
+        '    <div style="max-height:420px;overflow-y:auto;padding-right:4px">' +
+        renderRichMarkdown(specAssign.descriptionMd || specAssign.description || "暂无正文要求。") +
+        "    </div>" +
+        '    <div class="modal-actions">' +
+        '      <button type="button" class="outline" data-action="close-modal">关闭</button>' +
+        "    </div>" +
+        "  </div>" +
+        "</div>"
+      );
+    }
+
     return "";
   }
 
@@ -1412,9 +1592,6 @@
     var qf = state.detailQuickFilter;
     var bucket = state.evalBucket || "all";
     return grouped.all.filter(function (row) {
-      if (assignCourse && state.courseClassFilter !== "all") {
-        if (!studentMatchesClass(row.className, assignCourse, state.courseClassFilter)) return false;
-      }
       if (assignment && assignment.taGraded && bucket !== "all") {
         if (bucket === "unsubmitted") {
           if (row.sub) return false;
@@ -1459,6 +1636,809 @@
       }
       return true;
     });
+  }
+
+  function resetInlineReviewState() {
+    state.reviewingStudentId = null;
+    state.reviewRawTab = "code";
+    state.reviewFileIdx = 0;
+    state.reviewHighlightLines = null;
+    state.reviewHighlightTurnId = null;
+    state.reviewOnlyNeedsReview = false;
+    state.manualGradeExpanded = false;
+  }
+
+  function openInlineStudentReview(studentId, opts) {
+    if (!studentId) return;
+    state.modal = null;
+    state.teacherView = "assignment";
+    state.assignmentDetailTab = "grading";
+    state.reviewingStudentId = studentId;
+    state.reviewRawTab = (opts && opts.rawTab === "turns") ? "turns" : "code";
+    state.reviewFileIdx = (opts && typeof opts.fileIdx === "number") ? opts.fileIdx : 0;
+    state.reviewHighlightLines = (opts && opts.highlightLines) || null;
+    state.reviewHighlightTurnId = (opts && opts.highlightTurnId !== undefined) ? opts.highlightTurnId : null;
+    if (!(opts && opts.preserveScope)) {
+      state.reviewOnlyNeedsReview = false;
+    }
+    state.manualGradeExpanded = false;
+  }
+
+  function getStudentEvidenceAnchors(sub, assignment, course) {
+    if (!sub) return [];
+    if (Array.isArray(sub.evidenceAnchors) && sub.evidenceAnchors.length > 0) {
+      return sub.evidenceAnchors;
+    }
+    var anchors = [];
+    var files = (sub.artifacts && sub.artifacts.files) || [];
+    if (files.length > 0) {
+      var f0 = files[0];
+      var lines0 = String(f0.content || "").replace(/\r\n/g, "\n").split("\n");
+      var endL = Math.min(lines0.length, 12) || 1;
+      anchors.push({
+        type: "code",
+        label: f0.path + ":1-" + endL,
+        filePath: f0.path,
+        startLine: 1,
+        endLine: endL,
+        note: "提交主文件核心片段"
+      });
+    }
+    var sessions = sub.sessions || [];
+    var allTurns = [];
+    sessions.forEach(function (sess) {
+      (sess.turns || []).forEach(function (t) {
+        allTurns.push(t);
+      });
+    });
+    if (allTurns.length > 0) {
+      var keyTurn =
+        allTurns.find(function (t) {
+          return Array.isArray(t.filesChanged) && t.filesChanged.length > 0;
+        }) || allTurns[allTurns.length - 1];
+      anchors.push({
+        type: "turn",
+        label: "#Turn-" + keyTurn.turnId,
+        turnId: keyTurn.turnId,
+        note: keyTurn.topicTag || "关键过程对话"
+      });
+    }
+    return anchors;
+  }
+
+  function getInlineReviewNavContext(assignment, course, currentStudentId) {
+    var grouped = buildUnifiedStudentRows(assignment);
+    var submittedRows = grouped.subs || [];
+    var needsReviewRows = submittedRows.filter(function (r) {
+      var a = getOrDeriveAssessment(r.sub, assignment, course);
+      return !!(a && a.needsTeacherReview);
+    });
+    var ungradedNeedsReviewCnt = needsReviewRows.filter(function (r) {
+      return !r.sub || r.sub.gradedStatus !== "graded";
+    }).length;
+    var activeRow = grouped.all.find(function (r) {
+      return r.studentId === currentStudentId;
+    }) || null;
+
+    var useScope = !!(assignment && assignment.taGraded && state.reviewOnlyNeedsReview && needsReviewRows.length > 0);
+    if (assignment && assignment.taGraded && state.reviewOnlyNeedsReview && needsReviewRows.length === 0) {
+      state.reviewOnlyNeedsReview = false;
+    }
+    var navList = useScope
+      ? needsReviewRows
+      : activeRow && !activeRow.sub
+      ? grouped.all
+      : submittedRows;
+    var curIdx = navList.findIndex(function (r) {
+      return r.studentId === currentStudentId;
+    });
+    var prevRow = curIdx > 0 ? navList[curIdx - 1] : null;
+    var nextRow = curIdx >= 0 && curIdx < navList.length - 1 ? navList[curIdx + 1] : null;
+    return {
+      grouped: grouped,
+      submittedRows: submittedRows,
+      needsReviewRows: needsReviewRows,
+      ungradedNeedsReviewCnt: ungradedNeedsReviewCnt,
+      navList: navList,
+      curIdx: curIdx,
+      prevRow: prevRow,
+      nextRow: nextRow
+    };
+  }
+
+  function scrollInlineEvidenceIntoView(evType, startLine, turnId) {
+    setTimeout(function () {
+      var targetEl =
+        evType === "turn"
+          ? document.getElementById("raw-turn-" + turnId)
+          : document.getElementById("code-line-" + startLine);
+      if (targetEl && typeof targetEl.scrollIntoView === "function") {
+        targetEl.scrollIntoView({ block: "center", behavior: "smooth" });
+      }
+    }, 30);
+  }
+
+  function extractCodeLinesSnippet(sub, filePath, startLine, endLine) {
+    if (!sub || !sub.artifacts || !Array.isArray(sub.artifacts.files)) return "";
+    var fileObj = sub.artifacts.files.find(function (f) {
+      return f.path === filePath;
+    }) || sub.artifacts.files[0];
+    if (!fileObj || !fileObj.content) return "";
+    var lines = String(fileObj.content).replace(/\r\n/g, "\n").split("\n");
+    var sIdx = Math.max(0, (Number(startLine) || 1) - 1);
+    var eIdx = Math.min(lines.length, Number(endLine) || sIdx + 6);
+    if (eIdx - sIdx > 8) eIdx = sIdx + 8;
+    return lines
+      .slice(sIdx, eIdx)
+      .map(function (ln, idx) {
+        return (sIdx + idx + 1) + ": " + ln;
+      })
+      .join("\n");
+  }
+
+  function buildAssistantStudentReviewReply(sub, assignment, course, promptText, isCurrentlyReviewing) {
+    var assess = getOrDeriveAssessment(sub, assignment, course) || {};
+    var st = sub.objectiveStats || {};
+    var files = (sub.artifacts && sub.artifacts.files) || [];
+    var turnsCount = (sub.sessions || []).reduce(function (acc, sess) {
+      return acc + ((sess.turns && sess.turns.length) || 0);
+    }, 0) || st.turnsCount || 0;
+    var anchors = getStudentEvidenceAnchors(sub, assignment, course);
+    var codeAnchor = anchors.find(function (a) {
+      return a.type === "code";
+    });
+    var turnAnchor = anchors.find(function (a) {
+      return a.type === "turn";
+    });
+    var vqs = assess.verificationQuestions || [];
+    var q1 =
+      (vqs[0] && vqs[0].question) ||
+      "请结合提交的 " + (codeAnchor ? codeAnchor.filePath : "核心源码") + " 说明关键实现与边界判断逻辑。";
+    var q2 =
+      (vqs[1] && vqs[1].question) ||
+      "如果输入为空或规模扩大 100 倍，当前实现哪一行会最先触发异常或内存隐患？";
+
+    var isAskingQuestionsOnly =
+      /追问|口头|抽查|面试|出.*题/.test(promptText) &&
+      !/哪一行|几行|核心问题|主要问题|为什么.*复核|剖析/.test(promptText);
+
+    var lines = [];
+    if (isAskingQuestionsOnly) {
+      lines.push("### " + sub.name + "（" + sub.studentNo + "）当面抽查追问题");
+      lines.push(
+        "- **定位依据：** 提交 **" +
+          files.length +
+          " 个文件** · DSH 对话 **" +
+          turnsCount +
+          " 轮**" +
+          (codeAnchor ? " · 源码锚点 `" + codeAnchor.filePath + ":" + codeAnchor.startLine + "-" + codeAnchor.endLine + "`" : "") +
+          (turnAnchor ? " · 对话锚点 `#Turn-" + turnAnchor.turnId + "`" : "")
+      );
+      lines.push("1. **" + q1 + "**" + (vqs[0] && vqs[0].expectedPoint ? "（核验要点：" + vqs[0].expectedPoint + "）" : ""));
+      lines.push("2. **" + q2 + "**" + (vqs[1] && vqs[1].expectedPoint ? "（核验要点：" + vqs[1].expectedPoint + "）" : ""));
+    } else {
+      lines.push(
+        "### " +
+          sub.name +
+          "（" +
+          sub.studentNo +
+          "）源码与过程精准剖析"
+      );
+      lines.push(
+        "- **材料与轨迹：** " +
+          (files.map(function (f) { return "`" + f.path + "`"; }).join("、") || "主源码") +
+          "（共 " +
+          files.length +
+          " 个文件）· DSH 对话 **" +
+          turnsCount +
+          " 轮**"
+      );
+      lines.push(
+        "- **初评与复核判定：** **" +
+          (assess.suggestedScore !== undefined ? assess.suggestedScore : "--") +
+          " 分**" +
+          (assess.needsTeacherReview
+            ? " · **需老师复核**" + (assess.reviewReason ? "（" + assess.reviewReason + "）" : "")
+            : "")
+      );
+      lines.push(
+        "- **核心问题 / 依据：** " +
+          (assess.scoreReason || assess.summary || "已完成源码与对话交叉核验。")
+      );
+      if (codeAnchor) {
+        lines.push(
+          "- **源码关键行定位：** `" +
+            codeAnchor.filePath +
+            ":" +
+            codeAnchor.startLine +
+            "-" +
+            codeAnchor.endLine +
+            "`" +
+            (codeAnchor.note ? " — " + codeAnchor.note : "")
+        );
+        var snippet = extractCodeLinesSnippet(sub, codeAnchor.filePath, codeAnchor.startLine, codeAnchor.endLine);
+        if (snippet) {
+          lines.push("```cpp\n" + snippet + "\n```");
+        }
+      }
+      if (turnAnchor) {
+        var turnQuote = findTurnQuoteById(sub, turnAnchor.turnId);
+        lines.push(
+          "- **关键对话轮次：** `#Turn-" +
+            turnAnchor.turnId +
+            "`" +
+            (turnAnchor.note ? "（" + turnAnchor.note + "）" : "") +
+            (turnQuote ? " — 学生原话：“" + turnQuote.slice(0, 72) + (turnQuote.length > 72 ? "..." : "") + "”" : "")
+        );
+      }
+      lines.push("- **建议当面追问 1：** " + q1);
+      lines.push("- **建议当面追问 2：** " + q2);
+    }
+
+    var actions = [];
+    if (isCurrentlyReviewing) {
+      if (codeAnchor) {
+        actions.push({
+          label: "定位代码 " + codeAnchor.filePath.split("/").pop() + ":" + codeAnchor.startLine + "-" + codeAnchor.endLine,
+          action: "jump-review-evidence",
+          attrs: {
+            "data-ev-type": "code",
+            "data-file-path": codeAnchor.filePath,
+            "data-start-line": String(codeAnchor.startLine),
+            "data-end-line": String(codeAnchor.endLine)
+          }
+        });
+      }
+      if (turnAnchor) {
+        actions.push({
+          label: "定位对话 #Turn-" + turnAnchor.turnId,
+          action: "jump-review-evidence",
+          secondary: true,
+          attrs: {
+            "data-ev-type": "turn",
+            "data-turn-id": String(turnAnchor.turnId)
+          }
+        });
+      }
+    } else {
+      actions.push({
+        label: "打开该生审阅",
+        action: "open-detail-modal",
+        attrs: { "data-student-id": sub.studentId }
+      });
+    }
+
+    return {
+      replyText: lines.join("\n"),
+      actions: actions
+    };
+  }
+
+  function renderInlineStudentReview(assignment, course, row) {
+    var navCtx = getInlineReviewNavContext(assignment, course, row.studentId);
+    var sub = row.sub;
+    var unsub = row.unsub;
+    var isTaGraded = !!(assignment && assignment.taGraded);
+    var isStudentEvaluated = isTaGraded || !!(sub && sub.taEvaluated);
+    var assess = sub ? getOrDeriveAssessment(sub, assignment, course) : null;
+    var st = (sub && sub.objectiveStats) || {};
+    var files = (sub && sub.artifacts && sub.artifacts.files) || [];
+    var sessions = (sub && sub.sessions) || [];
+    var totalTurns = sub
+      ? sessions.reduce(function (acc, sess) {
+          return acc + ((sess.turns && sess.turns.length) || 0);
+        }, 0) || st.turnsCount || 0
+      : 0;
+    var isNeedsReview = isStudentEvaluated && !!(assess && assess.needsTeacherReview);
+    var isLocked = !!(sub && sub.gradedStatus === "graded" && sub.teacherGrade !== null && sub.teacherGrade !== undefined);
+
+    var statusDotHtml = "";
+    if (!sub) {
+      statusDotHtml =
+        '<span class="status-dot-label"><i class="dot-gray"></i>' +
+        escapeHtml(row.statusLabel) +
+        "</span>";
+    } else if (isLocked) {
+      statusDotHtml =
+        '<span class="status-dot-label"><i class="dot-green"></i>已锁定 ' +
+        sub.teacherGrade +
+        " 分 · " +
+        files.length +
+        " 个文件 · " +
+        totalTurns +
+        " 轮对话</span>";
+    } else if (isNeedsReview) {
+      statusDotHtml =
+        '<span class="status-dot-label"><i class="dot-amber"></i>需复核 · ' +
+        files.length +
+        " 个文件 · " +
+        totalTurns +
+        " 轮对话</span>";
+    } else {
+      statusDotHtml =
+        '<span class="status-dot-label"><i class="dot-blue"></i>已交 · ' +
+        files.length +
+        " 个文件 · " +
+        totalTurns +
+        " 轮对话</span>";
+    }
+
+    var scopeSwitchHtml = "";
+    if (isTaGraded && navCtx.needsReviewRows.length > 0) {
+      scopeSwitchHtml =
+        '<div class="review-scope-switch" role="group" aria-label="切换审阅范围">' +
+        '  <button type="button" class="review-scope-pill' +
+        (!state.reviewOnlyNeedsReview ? " active" : "") +
+        '" data-action="toggle-review-scope" data-scope="all">全部已交 (' +
+        navCtx.submittedRows.length +
+        ")</button>" +
+        '  <button type="button" class="review-scope-pill' +
+        (state.reviewOnlyNeedsReview ? " active" : "") +
+        '" data-action="toggle-review-scope" data-scope="needs_review">仅待复核 (' +
+        navCtx.needsReviewRows.length +
+        ")</button>" +
+        "</div>";
+    }
+
+    var singleGradeBtnHtml =
+      !isStudentEvaluated && sub
+        ? '<button type="button" class="ta-row-grade-btn" data-action="ta-grade-single-student" data-student-id="' +
+          escapeHtml(row.studentId) +
+          '">助教批改该生</button>'
+        : "";
+
+    var manualToggleBtnHtml =
+      !isStudentEvaluated && assignment.status === "closed" && sub
+        ? '<button type="button" class="outline compact-btn" data-action="toggle-manual-grade">' +
+          (state.manualGradeExpanded ? "收起人工给分" : "人工直接给分") +
+          "</button>"
+        : "";
+
+    var assignShortTitle =
+      (assignment && assignment.title ? assignment.title.split("：")[0] : "") || "作业";
+    var navBarHtml =
+      '<div class="review-nav-bar">' +
+      '  <div class="review-nav-left">' +
+      '    <button type="button" class="review-back-btn" data-action="exit-student-review">← 返回《' +
+      escapeHtml(assignShortTitle) +
+      "》列表</button>" +
+      '    <div class="review-student-ident">' +
+      '      <span class="review-student-name">' +
+      escapeHtml(row.name) +
+      "</span>" +
+      '      <span class="review-student-no mono">' +
+      escapeHtml(row.studentNo) +
+      "</span>" +
+      statusDotHtml +
+      "    </div>" +
+      "  </div>" +
+      '  <div class="review-nav-right">' +
+      scopeSwitchHtml +
+      singleGradeBtnHtml +
+      manualToggleBtnHtml +
+      '    <div class="review-pager-group">' +
+      '      <button type="button" class="review-pager-btn" data-action="review-prev-student"' +
+      (!navCtx.prevRow ? " disabled" : "") +
+      ">← 上一位</button>" +
+      '      <button type="button" class="review-pager-btn" data-action="review-next-student"' +
+      (!navCtx.nextRow ? " disabled" : "") +
+      ">下一位 →</button>" +
+      "    </div>" +
+      "  </div>" +
+      "</div>";
+
+    var gradingBarHtml = "";
+    if (sub && isStudentEvaluated) {
+      var anchors = getStudentEvidenceAnchors(sub, assignment, course);
+      var anchorsHtml = anchors
+        .map(function (anc) {
+          if (anc.type === "code") {
+            var isCodeActive =
+              state.reviewRawTab === "code" &&
+              state.reviewHighlightLines &&
+              state.reviewHighlightLines.filePath === anc.filePath &&
+              Number(state.reviewHighlightLines.start) === Number(anc.startLine);
+            return (
+              '<button type="button" class="evidence-jump-pill' +
+              (isCodeActive ? " active" : "") +
+              '" data-action="jump-review-evidence" data-ev-type="code" data-file-path="' +
+              escapeHtml(anc.filePath) +
+              '" data-start-line="' +
+              Number(anc.startLine || 1) +
+              '" data-end-line="' +
+              Number(anc.endLine || anc.startLine || 1) +
+              '" title="' +
+              escapeHtml(anc.note || "点击跳转定位代码行") +
+              '">' +
+              escapeHtml(anc.label || (anc.filePath + ":" + anc.startLine + "-" + anc.endLine)) +
+              "</button>"
+            );
+          }
+          var isTurnActive =
+            state.reviewRawTab === "turns" &&
+            state.reviewHighlightTurnId !== null &&
+            Number(state.reviewHighlightTurnId) === Number(anc.turnId);
+          return (
+            '<button type="button" class="evidence-jump-pill' +
+            (isTurnActive ? " active" : "") +
+            '" data-action="jump-review-evidence" data-ev-type="turn" data-turn-id="' +
+            Number(anc.turnId) +
+            '" title="' +
+            escapeHtml(anc.note || "点击跳转定位对话轮次") +
+            '">' +
+            escapeHtml(anc.label || ("#Turn-" + anc.turnId)) +
+            "</button>"
+          );
+        })
+        .join("");
+
+      var suggScore =
+        assess && assess.suggestedScore !== undefined && assess.suggestedScore !== null
+          ? assess.suggestedScore
+          : "--";
+      var prefillScore = isLocked ? sub.teacherGrade : suggScore !== "--" ? suggScore : "";
+      var reasonLine =
+        (assess && (assess.scoreReason || assess.summary)) || "已对照评分尺度完成初评";
+      if (isNeedsReview && assess && assess.reviewReason && reasonLine.indexOf(assess.reviewReason) === -1) {
+        reasonLine += " · " + assess.reviewReason;
+      }
+
+      gradingBarHtml =
+        '<div class="review-grading-bar' +
+        (isNeedsReview ? " needs-review" : "") +
+        '">' +
+        '  <div class="review-grading-top">' +
+        '    <div class="review-grading-summary">' +
+        '      <span class="review-ai-verdict">AI 建议 ' +
+        escapeHtml(String(suggScore)) +
+        " 分</span>" +
+        (isNeedsReview ? '<span class="badge warn">需老师复核</span>' : "") +
+        (isLocked ? '<span class="badge active">已锁定 ' + sub.teacherGrade + " 分</span>" : "") +
+        '      <span class="review-reason-text">' +
+        escapeHtml(reasonLine) +
+        "</span>" +
+        "    </div>" +
+        (anchorsHtml ? '<div class="review-evidence-list">' + anchorsHtml + "</div>" : "") +
+        "  </div>" +
+        '  <div class="review-grading-inputs">' +
+        '    <label class="review-score-label" for="inline-grade-score">最终分</label>' +
+        '    <input id="inline-grade-score" type="number" min="0" max="100" placeholder="0~100" value="' +
+        escapeHtml(String(prefillScore)) +
+        '">' +
+        '    <input id="inline-grade-note" type="text" placeholder="选填：教师评语与反馈（确认定分后，最终分数将同步告知学生端 DSH）" value="' +
+        escapeHtml(sub.teacherComment || "") +
+        '">' +
+        '    <div class="review-grading-actions">' +
+        '      <button type="button" class="outline compact-btn" data-action="inline-save-grade">保存锁定</button>' +
+        '      <button type="button" class="primary compact-primary" data-action="inline-save-grade-next">确认定分并下一位 →</button>' +
+        "    </div>" +
+        "  </div>" +
+        "</div>";
+    } else if (sub && !isStudentEvaluated && assignment.status === "closed" && state.manualGradeExpanded) {
+      var manualScoreVal = isLocked ? sub.teacherGrade : "";
+      gradingBarHtml =
+        '<div class="review-grading-bar is-manual">' +
+        '  <div class="review-grading-top">' +
+        '    <div class="review-grading-summary">' +
+        '      <span class="review-ai-verdict">人工直接给分</span>' +
+        '      <span class="review-reason-text">作业已截止，可直接录入最终分数并锁定成绩；若需全班智能初评可返回列表点击「去和助教沟通批改」。</span>' +
+        "    </div>" +
+        "  </div>" +
+        '  <div class="review-grading-inputs">' +
+        '    <label class="review-score-label" for="inline-grade-score">最终分</label>' +
+        '    <input id="inline-grade-score" type="number" min="0" max="100" placeholder="0~100" value="' +
+        escapeHtml(String(manualScoreVal)) +
+        '">' +
+        '    <input id="inline-grade-note" type="text" placeholder="选填：教师评语与反馈（确认定分后，最终分数将同步告知学生端 DSH）" value="' +
+        escapeHtml(sub.teacherComment || "") +
+        '">' +
+        '    <div class="review-grading-actions">' +
+        '      <button type="button" class="outline compact-btn" data-action="inline-save-grade">保存锁定</button>' +
+        '      <button type="button" class="primary compact-primary" data-action="inline-save-grade-next">确认定分并下一位 →</button>' +
+        "    </div>" +
+        "  </div>" +
+        "</div>";
+    }
+
+    var rawCardHtml = "";
+    if (!sub) {
+      rawCardHtml =
+        '<div class="raw-material-card">' +
+        '  <div class="raw-material-head">' +
+        '    <strong>学生原始材料状态</strong>' +
+        '    <span class="badge ' +
+        escapeHtml(row.badgeCls || "skipped") +
+        '">' +
+        escapeHtml(row.statusLabel) +
+        "</span>" +
+        "  </div>" +
+        '  <div class="raw-student-summary">' +
+        escapeHtml((unsub && unsub.lastActiveNote) || "该生尚未在 DSH 提交本次作业。") +
+        "  </div>" +
+        "</div>";
+    } else {
+      var rawTab = state.reviewRawTab === "turns" ? "turns" : "code";
+      var rawHeadHtml =
+        '<div class="raw-material-head">' +
+        '  <div class="raw-material-tabs" role="tablist" aria-label="原始材料切换">' +
+        '    <button type="button" class="raw-tab-btn' +
+        (rawTab === "code" ? " active" : "") +
+        '" data-action="review-switch-raw-tab" data-raw-tab="code">提交源码与文件 (' +
+        files.length +
+        ")</button>" +
+        '    <button type="button" class="raw-tab-btn' +
+        (rawTab === "turns" ? " active" : "") +
+        '" data-action="review-switch-raw-tab" data-raw-tab="turns">DSH 原始对话回放 (' +
+        totalTurns +
+        " 轮)</button>" +
+        "  </div>" +
+        '  <div class="raw-material-meta">' +
+        "    <span>提交于 " +
+        escapeHtml(sub.submittedAt || "—") +
+        "</span>" +
+        "    <span>· 活跃 " +
+        (st.activeDurationMinutes || 0) +
+        " 分钟</span>" +
+        '    <span class="mono">· ' +
+        formatNumber(st.totalTokens || 0) +
+        " Token</span>" +
+        "  </div>" +
+        "</div>";
+
+      var summaryNoteHtml =
+        '<div class="raw-student-summary"><strong>学生实验小结：</strong>' +
+        escapeHtml((sub.artifacts && sub.artifacts.summaryNote) || "未填写实验小结") +
+        "</div>";
+
+      var rawBodyHtml = "";
+      if (rawTab === "code") {
+        var safeFileIdx = Math.min(Math.max(0, state.reviewFileIdx || 0), Math.max(files.length - 1, 0));
+        var activeFile = files[safeFileIdx] || null;
+        var reportDoc = sub.artifacts && sub.artifacts.reportDoc;
+        var reportBoxHtml = reportDoc
+          ? '<div class="code-report-box">' +
+            '  <div class="flex-between"><strong>附带提交文档：' +
+            escapeHtml(reportDoc.fileName) +
+            '</strong><span class="badge active">已附带</span></div>' +
+            (reportDoc.outlineSummary
+              ? '<div class="muted" style="font-size:12px;margin-top:4px;line-height:1.5">' +
+                escapeHtml(reportDoc.outlineSummary) +
+                "</div>"
+              : "") +
+            "</div>"
+          : "";
+
+        if (files.length === 0) {
+          rawBodyHtml =
+            reportBoxHtml +
+            '<div style="padding:20px" class="muted">该生本次未包含可预览的源码文件。</div>';
+        } else {
+          var sidebarHtml = files
+            .map(function (f, idx) {
+              var lineCnt =
+                f.lines ||
+                String(f.content || "").replace(/\r\n/g, "\n").split("\n").length;
+              return (
+                '<button type="button" class="code-file-btn' +
+                (idx === safeFileIdx ? " active" : "") +
+                '" data-action="review-select-file" data-file-idx="' +
+                idx +
+                '">' +
+                '  <span class="code-file-path">' +
+                escapeHtml(f.path) +
+                "</span>" +
+                '  <span class="code-file-meta">' +
+                "    <span>" +
+                lineCnt +
+                " 行</span>" +
+                '    <span class="code-file-stat-add">' +
+                escapeHtml(f.changeStat || "") +
+                "</span>" +
+                "  </span>" +
+                "</button>"
+              );
+            })
+            .join("");
+
+          var codeLines = String((activeFile && activeFile.content) || "")
+            .replace(/\r\n/g, "\n")
+            .split("\n");
+          var hl = state.reviewHighlightLines;
+          var hasHlHere = !!(hl && activeFile && hl.filePath === activeFile.path);
+          var codeRowsHtml = codeLines
+            .map(function (lineText, idx) {
+              var ln = idx + 1;
+              var isEvLine = hasHlHere && ln >= Number(hl.start) && ln <= Number(hl.end);
+              return (
+                '<div id="code-line-' +
+                ln +
+                '" class="code-line-row' +
+                (isEvLine ? " is-evidence-line" : "") +
+                '">' +
+                '  <span class="code-line-num">' +
+                ln +
+                "</span>" +
+                '  <span class="code-line-text">' +
+                (escapeHtml(lineText) || " ") +
+                "</span>" +
+                "</div>"
+              );
+            })
+            .join("");
+
+          rawBodyHtml =
+            reportBoxHtml +
+            '<div class="code-explorer-grid">' +
+            '  <div class="code-file-sidebar">' +
+            sidebarHtml +
+            "  </div>" +
+            '  <div class="code-viewer-pane">' +
+            '    <div class="code-viewer-header">' +
+            '      <span class="mono" style="font-weight:700">' +
+            escapeHtml(activeFile.path) +
+            "</span>" +
+            '      <div class="flex-gap">' +
+            (hasHlHere
+              ? '<span class="badge warn">证据高亮 L' +
+                Number(hl.start) +
+                "–L" +
+                Number(hl.end) +
+                "</span>"
+              : "") +
+            '        <span class="mono muted">' +
+            codeLines.length +
+            " 行" +
+            (activeFile.changeStat ? " · " + escapeHtml(activeFile.changeStat) : "") +
+            "</span>" +
+            "      </div>" +
+            "    </div>" +
+            '    <div class="code-viewer-scroll">' +
+            '      <div class="code-numbered-table">' +
+            codeRowsHtml +
+            "      </div>" +
+            "    </div>" +
+            "  </div>" +
+            "</div>";
+        }
+      } else {
+        if (sessions.length === 0 || totalTurns === 0) {
+          var vqsZero = (assess && assess.verificationQuestions) || [];
+          var fallbackFile = (files[0] && files[0].path) || "主工程源码";
+          var zeroQuestionsHtml = (
+            vqsZero.length > 0
+              ? vqsZero.map(function (q) {
+                  return q.question;
+                })
+              : [
+                  "请现场打开 " + fallbackFile + "，逐行解释核心数据结构设计及内存/资源生命周期管理。",
+                  "若输入边界为空或规模扩大 100 倍，当前实现哪一处最可能发生异常或越界？"
+                ]
+          )
+            .map(function (qStr, qIdx) {
+              return "<li>" + (qIdx + 1) + ". " + escapeHtml(qStr) + "</li>";
+            })
+            .join("");
+
+          rawBodyHtml =
+            '<div class="dsh-raw-transcript">' +
+            '  <div class="dsh-zero-turn-card">' +
+            '    <div class="flex-between">' +
+            '      <strong style="font-size:14px">客观过程记录：0 轮 DSH 协作会话</strong>' +
+            '      <span class="badge warn">无对话直交样本</span>' +
+            "    </div>" +
+            '    <div style="font-size:13px;line-height:1.6;color:#334155">' +
+            '      该生提交记录显示：活跃耗时 <strong class="mono">' +
+            (st.activeDurationMinutes || 1) +
+            ' 分钟</strong>、提交 <strong class="mono">' +
+            files.length +
+            ' 个工程文件</strong>、在定制版 DSH 中共有 <strong class="mono">0 轮对话会话（0 Token）</strong>。' +
+            "    </div>" +
+            '    <div style="font-size:12.5px;color:#475569;border-top:1px dashed #fcd34d;padding-top:10px">' +
+            '      <strong style="display:block;margin-bottom:6px;color:#92400e">助教建议当面源码抽查追问题：</strong>' +
+            '      <ul style="margin:0;padding-left:18px;display:flex;flex-direction:column;gap:4px">' +
+            zeroQuestionsHtml +
+            "      </ul>" +
+            "    </div>" +
+            "  </div>" +
+            "</div>";
+        } else {
+          var sessionsHtml = sessions
+            .map(function (sess, sIdx) {
+              var turnsHtml = (sess.turns || [])
+                .map(function (t) {
+                  var isEvTurn =
+                    state.reviewHighlightTurnId !== null &&
+                    Number(state.reviewHighlightTurnId) === Number(t.turnId);
+                  var attChips = (t.attachments || [])
+                    .map(function (att) {
+                      return '<span class="replay-attach-chip">附件：' + escapeHtml(att) + "</span>";
+                    })
+                    .join("");
+                  var aiText = t.assistantReply || t.aiActionSummary || "（无回复记录）";
+                  var filesChangedList = Array.isArray(t.filesChanged) ? t.filesChanged : [];
+                  var hasMetaFooter = filesChangedList.length > 0 || t.toolSummary || t.inputTokens || t.outputTokens;
+                  var filesFooterHtml = hasMetaFooter
+                    ? '<div class="replay-ai-files">' +
+                      "  <span>" +
+                      (filesChangedList.length > 0
+                        ? "变更：" + escapeHtml(filesChangedList.join("、"))
+                        : escapeHtml(t.toolSummary || "DSH 导学响应")) +
+                      "</span>" +
+                      "  <span>In " +
+                      formatNumber(t.inputTokens || 0) +
+                      " / Out " +
+                      formatNumber(t.outputTokens || 0) +
+                      " Token</span>" +
+                      "</div>"
+                    : "";
+
+                  return (
+                    '<div id="raw-turn-' +
+                    t.turnId +
+                    '" class="replay-turn-pair' +
+                    (isEvTurn ? " is-evidence-turn" : "") +
+                    '">' +
+                    '  <div class="replay-row is-student">' +
+                    '    <div class="replay-meta">' +
+                    escapeHtml(row.name) +
+                    " · " +
+                    escapeHtml(t.time || "") +
+                    " (#" +
+                    t.turnId +
+                    ")</div>" +
+                    '    <div class="replay-bubble-student">' +
+                    "      <div>" +
+                    renderInlineMd(t.studentPrompt || "") +
+                    "</div>" +
+                    (attChips ? '<div class="replay-attach-bar">' + attChips + "</div>" : "") +
+                    "    </div>" +
+                    "  </div>" +
+                    '  <div class="replay-row is-ai">' +
+                    '    <div class="replay-ai-avatar" aria-hidden="true">DSH</div>' +
+                    '    <div class="replay-ai-body">' +
+                    '      <div class="replay-meta">DSH 课程助教 · ' +
+                    escapeHtml(t.time || "") +
+                    "</div>" +
+                    '      <div class="replay-bubble-ai">' +
+                    renderRichMarkdown(aiText) +
+                    filesFooterHtml +
+                    "      </div>" +
+                    "    </div>" +
+                    "  </div>" +
+                    "</div>"
+                  );
+                })
+                .join("");
+
+              return (
+                '<div class="replay-session-divider">' +
+                escapeHtml(sess.title || "Session " + (sIdx + 1)) +
+                (sess.startedAt ? " · " + escapeHtml(sess.startedAt) : "") +
+                "</div>" +
+                turnsHtml
+              );
+            })
+            .join("");
+
+          rawBodyHtml = '<div class="dsh-chat-replay-stream">' + sessionsHtml + "</div>";
+        }
+      }
+
+      rawCardHtml =
+        '<div class="raw-material-card">' +
+        rawHeadHtml +
+        summaryNoteHtml +
+        rawBodyHtml +
+        "</div>";
+    }
+
+    return (
+      '<div class="inline-review-shell">' +
+      navBarHtml +
+      gradingBarHtml +
+      rawCardHtml +
+      "</div>"
+    );
   }
 
   function renderProtoBar() {
@@ -1581,7 +2561,7 @@
   function renderTopbar() {
     return (
       '<header class="topbar">' +
-      '  <div class="wordmark" style="cursor:pointer" data-action="back-to-courses" title="返回课程管理">' +
+      '  <div class="wordmark" style="cursor:pointer" data-action="back-to-courses" title="返回班级管理">' +
       '    <span class="brand-mark small">TC</span>' +
       "    <span>华中科技大学 · 课内教学平台</span>" +
       '    <span class="brand-powered-pill"><i class="brand-powered-dot"></i>Powered by 浣溪 Labs</span>' +
@@ -1596,7 +2576,7 @@
     );
   }
 
-  /* ==================== Teacher Level 1: 课程管理 · 我的课程列表 ==================== */
+  /* ==================== Teacher Level 1: 班级管理（单层独立课堂列表） ==================== */
   function getCourseTags(c) {
     if (!c) return [];
     if (Array.isArray(c.tags)) {
@@ -1664,21 +2644,12 @@
       if (state.courseStatusFilter !== "all" && cStatus !== state.courseStatusFilter) return false;
       if (state.courseTagFilter !== "all" && cTags.indexOf(state.courseTagFilter) === -1) return false;
       if (q) {
-        var clsHay = getCourseClasses(c)
-          .map(function (cls) {
-            return (cls.name || "") + " " + (cls.code || "");
-          })
-          .join(" ");
         var hay = (
-          c.name +
+          getCourseClassName(c) +
           " " +
-          c.courseCode +
+          getCourseSubject(c) +
           " " +
-          clsHay +
-          " " +
-          (c.termLabel || "") +
-          " " +
-          (c.classLabel || "") +
+          getCourseClassCode(c) +
           " " +
           cTags.join(" ")
         ).toLowerCase();
@@ -1689,7 +2660,7 @@
 
     var rowsHtml =
       filtered.length === 0
-        ? '<tr><td colspan="7" class="muted">当前筛选条件下暂无课程，可切换标签筛选或点击右上角「＋ 新建课程」。</td></tr>'
+        ? '<tr><td colspan="7" class="muted">当前筛选条件下暂无班级，可切换标签筛选或点击右上角「＋ 新建班级」。</td></tr>'
         : filtered
             .map(function (c) {
               var cAssigns = getCourseAssignments(c.id);
@@ -1704,7 +2675,7 @@
                 else if (stg === "grading") cGradingCnt += 1;
                 else if (stg === "completed") cCompletedCnt += 1;
               });
-              var cClasses = getCourseClasses(c);
+              var cCode = getCourseClassCode(c);
               var cTags = getCourseTags(c);
               var tagsHtml =
                 cTags.length > 0
@@ -1716,66 +2687,65 @@
                   : '<span class="muted" style="font-size:12px">未设标签</span>';
               var ast = getCourseAssistant(c);
               var matCnt = (ast.materials && ast.materials.length) || 0;
-              return (
-                "<tr>" +
-                "  <td>" +
-                '    <button type="button" class="table-title-btn" data-action="enter-course" data-course-id="' +
-                escapeHtml(c.id) +
-                '">' +
-                escapeHtml(cleanCourseTitle(c.name)) +
-                "</button>" +
-                '    <div class="muted" style="font-size:11.5px;margin-top:2px">' +
-                escapeHtml(c.classLabel || c.termLabel || "教学班") +
-                "</div>" +
-                "  </td>" +
-                '  <td><div class="course-tags-cell">' +
-                tagsHtml +
-                "</div></td>" +
-                "  <td>" +
-                (matCnt > 0
-                  ? '<span class="badge active">' + matCnt + " 份资料</span>"
-                  : '<span class="muted" style="font-size:12px">待上传资料</span>') +
-                "  </td>" +
-                "  <td>" +
-                '    <span class="badge">' +
-                cClasses.length +
-                " 个教学班</span>" +
-                '    <div class="muted" style="font-size:11px;margin-top:3px;max-width:160px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="' +
-                escapeHtml(
-                  cClasses
-                    .map(function (cls) {
-                      return cls.name + " (" + cls.code + ")";
-                    })
-                    .join(" / ")
-                ) +
-                '">' +
-                escapeHtml(
-                  cClasses
-                    .map(function (cls) {
-                      return cls.name;
-                    })
-                    .join(" / ")
-                ) +
-                "</div>" +
-                "</td>" +
-                '  <td class="num-col mono">' +
-                formatNumber(c.joinedCount || 0) +
-                " 人</td>" +
-                '  <td class="num-col mono">' +
-                (cGradingCnt > 0
-                  ? '<span class="badge warning">待批改 ' +
+              var progressHtml =
+                cGradingCnt > 0
+                  ? '<span class="status-dot-label"><i class="dot-amber"></i>待批改 ' +
                     cGradingCnt +
                     '</span><div class="muted" style="font-size:11px;margin-top:3px">收集中 ' +
                     cCollectingCnt +
                     " · 已批完 " +
                     cCompletedCnt +
                     "</div>"
-                  : "收集中 " +
+                  : cCollectingCnt > 0
+                  ? '<span class="status-dot-label"><i class="dot-blue"></i>收集中 ' +
                     cCollectingCnt +
-                    " · 已批完 " +
+                    '</span><div class="muted" style="font-size:11px;margin-top:3px">已批完 ' +
                     cCompletedCnt +
-                    (cDraftCnt > 0 ? '<div class="muted" style="font-size:11px">待发布 ' + cDraftCnt + "</div>" : "")) +
-                "</td>" +
+                    (cDraftCnt > 0 ? " · 草稿 " + cDraftCnt : "") +
+                    "</div>"
+                  : '<span class="status-dot-label"><i class="' +
+                    (cCompletedCnt > 0 ? "dot-green" : "dot-gray") +
+                    '"></i>' +
+                    (cCompletedCnt > 0 ? "已批完 " + cCompletedCnt : "待布置作业") +
+                    "</span>" +
+                    (cDraftCnt > 0 ? '<div class="muted" style="font-size:11px;margin-top:3px">待发布 ' + cDraftCnt + "</div>" : "");
+
+              return (
+                "<tr>" +
+                "  <td>" +
+                '    <button type="button" class="table-title-btn" data-action="enter-course" data-course-id="' +
+                escapeHtml(c.id) +
+                '">' +
+                escapeHtml(getCourseClassName(c)) +
+                "</button>" +
+                '    <div class="muted" style="font-size:11.5px;margin-top:2px">' +
+                escapeHtml(getCourseSubject(c)) +
+                "</div>" +
+                "  </td>" +
+                "  <td>" +
+                '    <div class="class-code-inline">' +
+                "      <code>" +
+                escapeHtml(cCode) +
+                "</code>" +
+                '      <button type="button" data-action="copy-text" data-copy="' +
+                escapeHtml(buildClassInviteText(c)) +
+                '">复制</button>' +
+                "    </div>" +
+                "  </td>" +
+                '  <td><div class="course-tags-cell">' +
+                tagsHtml +
+                "</div></td>" +
+                "  <td>" +
+                (matCnt > 0
+                  ? '<span class="status-dot-label"><i class="dot-green"></i>' + matCnt + " 份文件</span>"
+                  : '<span class="muted" style="font-size:12px">待上传文件</span>') +
+                "  </td>" +
+                '  <td class="num-col mono">' +
+                formatNumber(c.joinedCount || 0) +
+                " 人</td>" +
+                '  <td class="num-col">' +
+                progressHtml +
+                "  </td>" +
                 '  <td class="act-col">' +
                 '    <div class="table-actions-right">' +
                 '      <button type="button" class="outline compact-btn" data-action="open-course-modal" data-mode="edit" data-course-id="' +
@@ -1808,57 +2778,57 @@
 
     return (
       "<div>" +
-      '  <div class="page-head">' +
+      '  <div class="clean-page-head">' +
       "    <div>" +
-      "      <h2>课程管理</h2>" +
-      '      <p class="muted">学生在定制版 DSH 输入 6 位班级码即可加入对应教学班并同步作业</p>' +
+      "      <h2>班级管理</h2>" +
+      '      <p class="muted">新建课堂并指定班级名与教学科目，学生凭 6 位班级码加入对应班级，后续教学均基于单个班级开展</p>' +
       "    </div>" +
       '    <div class="inline-actions">' +
-      '      <button type="button" class="primary compact-primary" data-action="open-course-modal" data-mode="create">＋ 新建课程</button>' +
+      '      <button type="button" class="primary" data-action="open-course-modal" data-mode="create">＋ 新建班级</button>' +
       "    </div>" +
       "  </div>" +
-      '  <div class="stats admin-overview-stats">' +
-      '    <div class="stat-card">' +
-      "      <span>开设课程</span>" +
-      '      <strong class="metric-value">' +
+      '  <div class="flat-kpi-strip">' +
+      '    <div class="flat-kpi-cell">' +
+      '      <div class="muted" style="font-size:12px">管理班级</div>' +
+      '      <strong class="mono" style="font-size:21px;display:block;margin-top:4px">' +
       allCourses.length +
       "</strong>" +
-      "      <small>开课中 " +
+      '      <span class="muted" style="font-size:11.5px">开课中 ' +
       activeCnt +
       " · 已结课 " +
       archivedCnt +
-      "</small>" +
+      "</span>" +
       "    </div>" +
-      '    <div class="stat-card accent">' +
-      "      <span>累计加入学生</span>" +
-      '      <strong class="metric-value">' +
+      '    <div class="flat-kpi-cell">' +
+      '      <div class="muted" style="font-size:12px">已进班学生</div>' +
+      '      <strong class="mono" style="font-size:21px;display:block;margin-top:4px">' +
       formatNumber(totalJoined) +
       "</strong>" +
-      "      <small>凭 6 位班级码自助加入对应教学班</small>" +
+      '      <span class="muted" style="font-size:11.5px">凭 6 位班级码自助加入</span>' +
       "    </div>" +
-      '    <div class="stat-card">' +
-      "      <span>待批改作业</span>" +
-      '      <strong class="metric-value">' +
+      '    <div class="flat-kpi-cell">' +
+      '      <div class="muted" style="font-size:12px">待批改作业</div>' +
+      '      <strong class="mono" style="font-size:21px;display:block;margin-top:4px">' +
       totalGradingAssigns +
       "</strong>" +
-      "      <small>收集中 " +
+      '      <span class="muted" style="font-size:11.5px">收集中 ' +
       totalCollectingAssigns +
       " 项 · 已批完 " +
       totalCompletedAssigns +
-      " 项</small>" +
+      " 项</span>" +
       "    </div>" +
-      '    <div class="stat-card">' +
-      "      <span>累计收到提交</span>" +
-      '      <strong class="metric-value">' +
+      '    <div class="flat-kpi-cell">' +
+      '      <div class="muted" style="font-size:12px">累计收到提交</div>' +
+      '      <strong class="mono" style="font-size:21px;display:block;margin-top:4px">' +
       formatNumber(totalSubmissions) +
       "</strong>" +
-      "      <small>含对话轨迹与源码</small>" +
+      '      <span class="muted" style="font-size:11.5px">含对话轨迹与源码</span>' +
       "    </div>" +
       "  </div>" +
-      '  <section class="panel" id="courses-table-panel">' +
-      '    <div class="member-toolbar">' +
+      '  <div class="clean-card" id="courses-table-panel">' +
+      '    <div class="clean-card-toolbar">' +
       '      <div class="inline-actions" style="flex-wrap:wrap">' +
-      '        <div class="ph-sorts" role="tablist" aria-label="课程状态筛选">' +
+      '        <div class="ph-sorts" role="tablist" aria-label="班级状态筛选">' +
       '          <button type="button" class="ph-sort' +
       (state.courseStatusFilter === "all" ? " active" : "") +
       '" data-action="course-status-filter" data-status="all">全部 (' +
@@ -1880,7 +2850,7 @@
       "        </div>" +
       "      </div>" +
       '      <div class="toolbar-search-box">' +
-      '        <input id="course-search-input" placeholder="搜索课程 / 标签 / 班级码 / 教学班" value="' +
+      '        <input id="course-search-input" placeholder="搜索班级 / 科目 / 标签 / 班级码" value="' +
       escapeHtml(state.courseSearchQuery) +
       '">' +
       '        <button type="button" class="outline" data-action="course-search-btn">搜索</button>' +
@@ -1890,11 +2860,11 @@
       '      <table class="data-table">' +
       "        <thead>" +
       "          <tr>" +
-      "            <th>课程名称</th>" +
+      "            <th>班级名称 / 教学科目</th>" +
+      "            <th>6 位班级码</th>" +
       "            <th>开课标签</th>" +
-      "            <th>课程资料</th>" +
-      "            <th>教学班</th>" +
-      '            <th class="num-col">已加入</th>' +
+      "            <th>知识库</th>" +
+      '            <th class="num-col">本班人数</th>' +
       '            <th class="num-col">作业进度</th>' +
       '            <th class="act-col">操作</th>' +
       "          </tr>" +
@@ -1904,12 +2874,13 @@
       "        </tbody>" +
       "      </table>" +
       "    </div>" +
-      "  </section>" +
+      "  </div>" +
       "</div>"
     );
   }
 
-  /* ==================== V6 Prompt Engine & Right 340px Free-Chat Teaching Assistant ==================== */
+  /* ==================== V13 Right-Pane Agent Collaboration Engine ==================== */
+  var assistantHighlightTimer = null;
   function scrollAssistantChatToBottom() {
     var run = function () {
       var el = document.getElementById("assistant-chat-stream");
@@ -1919,6 +2890,887 @@
       window.requestAnimationFrame(run);
     } else {
       run();
+    }
+  }
+
+  function focusCourseAssistantPanel(focusInput) {
+    state.assistantHighlighted = true;
+    scrollAssistantChatToBottom();
+    var runFocus = function () {
+      var panel = document.querySelector(".assistant-quiet-panel");
+      if (panel) panel.classList.add("is-highlighted");
+      if (focusInput) {
+        var inp = document.getElementById("assistant-chat-input");
+        if (inp) inp.focus();
+      }
+    };
+    if (typeof window !== "undefined" && typeof window.requestAnimationFrame === "function") {
+      window.requestAnimationFrame(runFocus);
+    } else {
+      runFocus();
+    }
+    if (assistantHighlightTimer) clearTimeout(assistantHighlightTimer);
+    assistantHighlightTimer = setTimeout(function () {
+      state.assistantHighlighted = false;
+      var panel = document.querySelector(".assistant-quiet-panel");
+      if (panel) panel.classList.remove("is-highlighted");
+    }, 1800);
+  }
+
+  function getCourseCollabState(course) {
+    var ast = getCourseAssistant(course);
+    if (!ast.collabState || typeof ast.collabState !== "object") {
+      ast.collabState = { phase: "idle" };
+    }
+    return ast.collabState;
+  }
+
+  function nextProposalId(prefix) {
+    return "prop_" + (prefix || "card") + "_" + Date.now() + "_" + Math.random().toString(36).slice(2, 6);
+  }
+
+  function pushCollabMessages(course, opts) {
+    if (!course) return;
+    var ast = getCourseAssistant(course);
+    if (!Array.isArray(ast.teacherChat)) ast.teacherChat = [];
+    if (opts && opts.promptText) {
+      ast.teacherChat.push({
+        role: "teacher",
+        time: "刚刚",
+        nodeLabel: (opts && opts.nodeLabel) || "",
+        text: String(opts.promptText).trim()
+      });
+    }
+    if (opts && opts.replyText) {
+      ast.teacherChat.push({
+        role: "assistant",
+        time: "刚刚",
+        text: opts.replyText,
+        actions: (opts && opts.actions) || [],
+        proposalCard: (opts && opts.proposalCard) || null
+      });
+    }
+    renderApp();
+    focusCourseAssistantPanel(!!(opts && opts.focusInput));
+    if (opts && opts.toastText) showToast(opts.toastText);
+  }
+
+  function buildCanonicalGradingRuleText(spec) {
+    if (!spec) {
+      return "功能与边界占 60 分，内存释放与安全占 25 分，排错思考参考 15 分；若全程 0 轮对话但代码完整，按代码质量给参考分并标记【需老师复核】，不因无对话直接扣分。";
+    }
+    if (spec.codeOnly) {
+      return "100% 按提交源码功能完整性、边界用例与内存规范打分，完全不参考 DSH 对话轮数，0 对话不扣分也不标记复核。";
+    }
+    var parts = ["功能与边界占 60 分，内存释放与安全占 25 分"];
+    if (spec.strictMem && spec.capScore) {
+      parts.push("严控内存泄漏与注释绕过，未释放动态内存最高不超过 " + spec.capScore + " 分");
+    }
+    if (spec.zeroTraceMode === "deduct") {
+      parts.push("0 轮对话直交扣过程分并标记复核");
+    } else {
+      parts.push("0 轮对话不扣分但标【需老师复核】");
+    }
+    if (Array.isArray(spec.extraNotes) && spec.extraNotes.length > 0) {
+      parts.push("附加规则：" + spec.extraNotes.join("；"));
+    }
+    return parts.join("；");
+  }
+
+  function createGradingProposalCard(assign, spec, isUpdate) {
+    var subs = assign.submissions || [];
+    var lockedCnt = subs.filter(function (s) {
+      return s.gradedStatus === "graded";
+    }).length;
+    var unlockedCnt = Math.max(0, subs.length - lockedCnt);
+    var aShort = assign.title.split("：")[0] || assign.title.slice(0, 14);
+    var ruleText = buildCanonicalGradingRuleText(spec);
+
+    var bullets = [];
+    if (spec.codeOnly) {
+      bullets.push("评分维度：100% 纯看提交代码功能完整性与边界规范");
+      bullets.push("过程处理：完全不参考 DSH 对话轮数，0 对话不扣分也不标复核");
+    } else {
+      bullets.push(
+        spec.strictMem && spec.capScore
+          ? "内存与边界红线：未释放动态内存/注释绕过最高封顶 " + spec.capScore + " 分"
+          : "内存与边界：按常规权重扣分，不额外设封顶线"
+      );
+      bullets.push(
+        spec.zeroTraceMode === "deduct"
+          ? "0 轮对话策略：直接扣除过程分并标记【需老师复核】"
+          : "0 轮对话策略：按代码质量给分，不扣分但标记【需老师复核】"
+      );
+    }
+    (spec.extraNotes || []).forEach(function (note) {
+      bullets.push("附加约定：" + note);
+    });
+    bullets.push(
+      "影响范围：将评估 " +
+        unlockedCnt +
+        " 份未锁定提交" +
+        (lockedCnt > 0 ? "（自动跳过已锁定 " + lockedCnt + " 人）" : "")
+    );
+
+    return {
+      id: nextProposalId("grade"),
+      kind: "grading",
+      title: (assign.taGraded ? "待确认重评方案" : "待确认初评方案") + " · 《" + aShort + "》",
+      statusTag: isUpdate ? "已更新" : "待确认",
+      bullets: bullets,
+      buttonLabel: assign.taGraded
+        ? "按新尺度一键重评（跳过锁定 " + lockedCnt + " 人）"
+        : "一键初评全班（" + unlockedCnt + " 份）",
+      executedLabel: "✓ 已按此尺度完成全班初评",
+      executed: false,
+      payload: {
+        assignmentId: assign.id,
+        ruleText: ruleText,
+        spec: deepClone(spec)
+      }
+    };
+  }
+
+  function startGradingCollab(assign, course, opts) {
+    if (!assign || !course) return;
+    var subs = assign.submissions || [];
+    var lockedCnt = subs.filter(function (s) {
+      return s.gradedStatus === "graded";
+    }).length;
+    var memNames = [];
+    var zeroNames = [];
+
+    subs.forEach(function (s) {
+      var st = s.objectiveStats || {};
+      var baseA = getOrDeriveAssessment(s, assign, course) || {};
+      var turnsCnt = st.turnsCount || 0;
+      var txt = (baseA.defectType || "") + " " + (baseA.scoreReason || "") + " " + (baseA.summary || "");
+      if (turnsCnt === 0 || baseA.defectType === "zero_trace_clean_code") {
+        zeroNames.push(s.name);
+      } else if (s.behaviorType === "high_repeat_long" || /泄漏|释放|注释|绕过|边界/.test(txt)) {
+        memNames.push(s.name);
+      }
+    });
+
+    var collab = getCourseCollabState(course);
+    collab.phase = "grading_ask";
+    collab.assignmentId = assign.id;
+    collab.gradingSpec = {
+      capScore: null,
+      strictMem: false,
+      codeOnly: false,
+      zeroTraceMode: "review_no_deduct",
+      extraNotes: []
+    };
+
+    var reportLines = [
+      "我已预读《" + assign.title + "》的 **" + subs.length + " 份原始提交**（已定分锁定 **" + lockedCnt + " 人**）：",
+      "- **高频卡壳 / 疑似内存与边界异常（" + memNames.length + " 人）：**" +
+        (memNames.length > 0 ? memNames.join("、") : "暂无明显异常"),
+      "- **0 轮对话直交代码（" + zeroNames.length + " 人）：**" +
+        (zeroNames.length > 0 ? zeroNames.join("、") : "暂无"),
+      "",
+      "在正式初评前，请先和我确认两点尺度：",
+      "1. 未释放动态内存或注释绕过报错，是按常规权重扣分还是设**最高封顶分**（例如最高 65 / 68 分）？",
+      "2. 对 0 轮对话直交代码的同学，是不扣分但标【需老师复核】、直接扣过程分，还是纯看代码不标复核？"
+    ];
+
+    pushCollabMessages(course, {
+      nodeLabel: (opts && opts.nodeLabel) || "批改沟通",
+      promptText: (opts && opts.promptText) || "",
+      replyText: reportLines.join("\n"),
+      focusInput: true,
+      toastText: (opts && opts.toastText) || "右侧助教已预读提交，请确认批改尺度"
+    });
+  }
+
+  function extractLastScoreCap(text) {
+    var allMatches = [];
+    var re = /(?:最高|不超过|封顶|放宽到|放宽至|调到|调至|改为|压到|压至)?[^\d\n]{0,6}(\d{2,3})\s*分?/g;
+    var m;
+    while ((m = re.exec(text)) !== null) {
+      var val = Number(m[1]);
+      if (val >= 40 && val <= 98) allMatches.push({ num: val, raw: m[0] });
+    }
+    if (allMatches.length === 0) return null;
+    var prefer = allMatches.filter(function (x) {
+      return /最高|不超过|封顶|放宽|调|改|压|分/.test(x.raw);
+    });
+    var chosen = prefer.length > 0 ? prefer[prefer.length - 1] : allMatches[allMatches.length - 1];
+    return chosen.num;
+  }
+
+  function parseGradingCollabUpdate(assign, course, promptText, collab) {
+    var prevSpec = (collab && collab.gradingSpec) || {
+      capScore: null,
+      strictMem: false,
+      codeOnly: false,
+      zeroTraceMode: "review_no_deduct",
+      extraNotes: []
+    };
+    var spec = deepClone(prevSpec);
+    var wasProposal = collab.phase === "grading_proposal";
+
+    if (/恢复常规|恢复默认|重置尺度|重置批改|均衡尺度/.test(promptText)) {
+      spec = {
+        capScore: null,
+        strictMem: false,
+        codeOnly: false,
+        zeroTraceMode: "review_no_deduct",
+        extraNotes: []
+      };
+    } else if (/纯看代码|不参考.*对话|不看对话/.test(promptText)) {
+      spec.codeOnly = true;
+      spec.zeroTraceMode = "ignore";
+    } else {
+      spec.codeOnly = false;
+      if (/0.*不扣|零对话.*不扣|不扣分.*复核|标复核/.test(promptText)) {
+        spec.zeroTraceMode = "review_no_deduct";
+      } else if (/0.*扣|零对话.*扣|扣过程分/.test(promptText)) {
+        spec.zeroTraceMode = "deduct";
+      }
+      var hasScoreIntent = /最高|不超过|封顶|放宽|太严|调到|调至|改为|内存|泄漏|释放|\d{2,3}\s*分/.test(promptText);
+      if (hasScoreIntent) {
+        var parsedCap = extractLastScoreCap(promptText);
+        if (parsedCap !== null) {
+          spec.capScore = parsedCap;
+          spec.strictMem = true;
+        }
+      }
+      if (/全局变量|命名|规范|注释|加上|补充|额外|多扣/.test(promptText) && !/放宽/.test(promptText)) {
+        if (!Array.isArray(spec.extraNotes)) spec.extraNotes = [];
+        var cleanNote = promptText.replace(/^(?:再加上|再补充|另外|还有)[，,：:\s]*/, "").trim();
+        if (cleanNote && spec.extraNotes.indexOf(cleanNote) === -1) {
+          spec.extraNotes.push(cleanNote.slice(0, 40));
+          if (spec.extraNotes.length > 3) spec.extraNotes.shift();
+        }
+      }
+    }
+
+    collab.phase = "grading_proposal";
+    collab.assignmentId = assign.id;
+    collab.gradingSpec = spec;
+
+    var card = createGradingProposalCard(assign, spec, wasProposal);
+    return {
+      replyText:
+        "好的，已为您对齐批改尺度" +
+        (wasProposal ? "并更新方案卡" : "") +
+        "。请确认下方方案要点，若无异议可直接点击**「" +
+        card.buttonLabel +
+        "」**落盘初评（或继续发消息微调）：",
+      proposalCard: card
+    };
+  }
+
+  function buildComposeDraftPayload(course, spec) {
+    var baseDraft = makeInitialPublishDraft(course);
+    var allKps = getCourseKnowledgePoints(course);
+    var kpList = [];
+    if (Array.isArray(spec.kpIds) && spec.kpIds.length > 0) {
+      kpList = allKps.filter(function (k) {
+        return spec.kpIds.indexOf(k.id) !== -1;
+      });
+    }
+    if (kpList.length === 0) {
+      kpList = allKps.filter(function (k) {
+        return !!k.isWeak;
+      });
+      if (kpList.length === 0) kpList = allKps.slice(0, 2);
+    }
+
+    var qCnt = Math.max(1, Math.min(4, Number(spec.questionCount) || 2));
+    var pickedQuestions = [];
+    var atts = [];
+    if (spec.materialName) atts.push(spec.materialName);
+
+    kpList.forEach(function (kp) {
+      if (kp.sourceMaterial && atts.indexOf(kp.sourceMaterial) === -1) {
+        atts.push(kp.sourceMaterial);
+      }
+      (kp.sampleQuestions || []).forEach(function (qText) {
+        if (pickedQuestions.length < qCnt) pickedQuestions.push(qText);
+      });
+    });
+
+    while (pickedQuestions.length < qCnt) {
+      var idxNext = pickedQuestions.length + 1;
+      var kpRef = kpList[idxNext - 1] || kpList[0];
+      var refTitle = kpRef ? kpRef.title : cleanCourseTitle(course.name) + " 核心实践";
+      pickedQuestions.push(
+        "## 题目 " +
+          idxNext +
+          "：" +
+          refTitle +
+          " 边界与工程自测\n- **考察要求**：完成核心模块实现并验证典型边界与异常输入。\n- **自测要求**：补齐空输入与释放检查。"
+      );
+    }
+
+    var normalizedQuestions = pickedQuestions.slice(0, qCnt).map(function (qBlock, idx) {
+      var text = qBlock.replace(/^#{2,3}\s*题目\s*\d+[：:]/m, "## 题目 " + (idx + 1) + "：");
+      if (spec.noRecursion) {
+        text = text.replace(/递归/g, "非递归迭代");
+      }
+      return text;
+    });
+
+    var constraintBullets = [];
+    if (spec.noRecursion) constraintBullets.push("要求采用循环/迭代实现，**禁止使用递归**");
+    if (spec.noStl) constraintBullets.push("**禁止使用 STL 容器**（须手写底层节点与指针管理）");
+    (spec.focusNotes || []).forEach(function (fn) {
+      if (fn) constraintBullets.push(fn);
+    });
+
+    var topicSummary =
+      kpList
+        .map(function (k) {
+          return k.title;
+        })
+        .slice(0, 2)
+        .join("、") ||
+      spec.materialName ||
+      cleanCourseTitle(course.name);
+
+    var mdLines = [
+      "## 实验说明",
+      "围绕 **" + topicSummary + "** 开展实战编码与边界自测。",
+      "",
+      normalizedQuestions.join("\n\n"),
+      "",
+      "## 工程规范与补充要求",
+      "- 在定制版 DSH 中独立完成编写、编译与边界自测",
+      "- 提交前确认无动态内存泄漏与空指针解引用"
+    ];
+    constraintBullets.forEach(function (cb) {
+      mdLines.push("- " + cb);
+    });
+
+    var firstKpTitle = kpList[0] ? kpList[0].title.replace(/[（(].*?[）)]/g, "").slice(0, 14) : cleanCourseTitle(course.name);
+    var titlePrefix = spec.titlePrefix || (spec.studentName ? "定向强化（" + spec.studentName + "）" : "专题巩固：" + firstKpTitle);
+    var suffixTags = [];
+    if (spec.noRecursion) suffixTags.push("迭代版");
+    if (spec.noStl) suffixTags.push("禁STL");
+    var finalTitle = titlePrefix + (suffixTags.length > 0 ? "（" + suffixTags.join("·") + "）" : "");
+
+    var targetScope = spec.targetScope === "selected" ? "selected" : "all";
+    var targetStudents = targetScope === "selected" && Array.isArray(spec.targetStudents) ? spec.targetStudents.slice() : [];
+
+    return {
+      title: finalTitle,
+      deadline: baseDraft.deadline,
+      descriptionMd: mdLines.join("\n"),
+      targetScope: targetScope,
+      targetStudents: targetStudents,
+      knowledgePointIds: kpList.map(function (k) {
+        return k.id;
+      }),
+      attachments: atts.length > 0 ? atts : baseDraft.attachments,
+      questionCount: qCnt,
+      constraintsSummary: constraintBullets.length > 0 ? constraintBullets.join("；").replace(/\*\*/g, "") : "标准工程边界与内存安全自测"
+    };
+  }
+
+  function createComposeProposalCard(course, spec, isUpdate) {
+    var payload = buildComposeDraftPayload(course, spec);
+    var isOnPublish = state.teacherView === "publish";
+    var bullets = [
+      "拟定标题：《" + payload.title + "》",
+      "题目规模：共 " + payload.questionCount + " 道统一 Markdown 实验题",
+      "发放范围：" +
+        (payload.targetScope === "selected"
+          ? "本班定向发送（已圈定 " + payload.targetStudents.length + " 名学生）"
+          : "本班全部学生"),
+      "约束与附件：" +
+        payload.constraintsSummary +
+        (payload.attachments.length > 0 ? " · 附件 " + payload.attachments.join("、") : "")
+    ];
+
+    return {
+      id: nextProposalId("compose"),
+      kind: "compose",
+      title: "待确认组题方案",
+      statusTag: isUpdate ? "已微调" : "待确认",
+      bullets: bullets,
+      buttonLabel: isOnPublish ? "一键填入作业表单" : "一键填入作业表单 →",
+      executedLabel: "✓ 已填入作业表单",
+      executed: false,
+      payload: payload
+    };
+  }
+
+  function startComposeCollab(course, mode, opts) {
+    if (!course) return;
+    var ast = getCourseAssistant(course);
+    var mats = ast.materials || [];
+    var kps = getCourseKnowledgePoints(course);
+    var weakKps = kps.filter(function (k) {
+      return !!k.isWeak;
+    });
+    var collab = getCourseCollabState(course);
+
+    if (mode === "ask") {
+      collab.phase = "compose_ask";
+      collab.composeSpec = {
+        kpIds: weakKps.length > 0 ? weakKps.map(function (k) { return k.id; }) : kps.slice(0, 2).map(function (k) { return k.id; }),
+        materialName: mats[0] ? mats[0].name : "",
+        questionCount: 2,
+        targetScope: "all",
+        targetStudents: [],
+        studentName: "",
+        focusNotes: [],
+        noRecursion: false,
+        noStl: false,
+        titlePrefix: ""
+      };
+      var weakLabel = weakKps.length > 0
+        ? weakKps.map(function (k) { return "《" + k.title + "》"; }).slice(0, 3).join("、")
+        : "暂无明显薄弱点";
+      pushCollabMessages(course, {
+        nodeLabel: "组题沟通",
+        replyText:
+          "当前班级共有 **" +
+          mats.length +
+          " 份课件知识文件**，检出重点薄弱知识点：" +
+          weakLabel +
+          "。\n\n请告诉我本次想考察的**知识点 / 题量（1~4 题）/ 约束要求（如禁用 STL、去掉递归）**及**发放对象（全班或定向薄弱生）**，我将先拟出方案卡供您确认后再填入表单。",
+        focusInput: true,
+        toastText: "请在右侧与助教沟通组题要求"
+      });
+      return;
+    }
+
+    var spec = {
+      kpIds: (opts && opts.kpIds) || (weakKps.length > 0 ? weakKps.map(function (k) { return k.id; }) : kps.slice(0, 2).map(function (k) { return k.id; })),
+      materialName: (opts && opts.materialName) || "",
+      questionCount: (opts && opts.questionCount) || 2,
+      targetScope: (opts && opts.targetScope) || "all",
+      targetStudents: (opts && opts.targetStudents) || [],
+      studentName: (opts && opts.studentName) || "",
+      focusNotes: (opts && opts.focusNotes) || [],
+      noRecursion: false,
+      noStl: false,
+      titlePrefix: (opts && opts.titlePrefix) || ""
+    };
+    collab.phase = "compose_proposal";
+    collab.composeSpec = spec;
+    var card = createComposeProposalCard(course, spec, false);
+
+    pushCollabMessages(course, {
+      nodeLabel: (opts && opts.nodeLabel) || "组题协作",
+      promptText: (opts && opts.promptText) || "",
+      replyText:
+        "已基于您的选择拟出首版组题方案草案（尚未写入左侧表单）。您可以直接点击下方**「" +
+        card.buttonLabel +
+        "」**，或继续告诉我调整题量、禁用 STL、去掉递归、切换全班/定向发放：",
+      proposalCard: card,
+      focusInput: true,
+      toastText: (opts && opts.toastText) || "右侧已生成组题方案草案，确认后可一键填入表单"
+    });
+  }
+
+  function collectWeakStudentNos(course) {
+    var set = {};
+    getCourseKnowledgePoints(course)
+      .filter(function (k) {
+        return !!k.isWeak;
+      })
+      .forEach(function (wk) {
+        (wk.weakStudentNos || []).forEach(function (no) {
+          set[no] = true;
+        });
+      });
+    var list = Object.keys(set);
+    if (list.length === 0) {
+      list = getCourseRosterRecords(course, "all")
+        .slice(0, 3)
+        .map(function (s) {
+          return s.studentNo;
+        });
+    }
+    return list;
+  }
+
+  function parseComposeCollabUpdate(course, promptText, collab) {
+    var allKps = getCourseKnowledgePoints(course);
+    var weakKps = allKps.filter(function (k) {
+      return !!k.isWeak;
+    });
+    var spec = deepClone(
+      (collab && collab.composeSpec) || {
+        kpIds: weakKps.length > 0 ? weakKps.map(function (k) { return k.id; }) : allKps.slice(0, 2).map(function (k) { return k.id; }),
+        materialName: "",
+        questionCount: 2,
+        targetScope: "all",
+        targetStudents: [],
+        studentName: "",
+        focusNotes: [],
+        noRecursion: false,
+        noStl: false,
+        titlePrefix: ""
+      }
+    );
+    var wasProposal = collab.phase === "compose_proposal";
+
+    if (/薄弱|巩固|补练/.test(promptText)) {
+      var wkUse = weakKps.length > 0 ? weakKps : allKps.slice(0, 2);
+      spec.kpIds = wkUse.map(function (k) {
+        return k.id;
+      });
+      if (!spec.titlePrefix || /专题/.test(spec.titlePrefix)) spec.titlePrefix = "薄弱点巩固强化";
+    } else if (/最新课件|常规/.test(promptText)) {
+      var astC = getCourseAssistant(course);
+      var latestMat = astC.materials && astC.materials[0] ? astC.materials[0].name : "";
+      if (latestMat) spec.materialName = latestMat;
+      spec.kpIds = allKps.slice(0, 2).map(function (k) {
+        return k.id;
+      });
+      spec.titlePrefix = "实验：" + (latestMat ? latestMat.replace(/\.(pptx?|pdf|docx?|md|zip|cpp)$/i, "").slice(0, 14) : cleanCourseTitle(course.name));
+    }
+
+    var cntMatch = promptText.match(/([1-4])\s*(?:道|题|个)/);
+    if (cntMatch) {
+      spec.questionCount = Math.max(1, Math.min(4, Number(cntMatch[1])));
+    } else if (/三\s*(?:道|题)/.test(promptText)) {
+      spec.questionCount = 3;
+    }
+
+    if (/全班|全体|全部学生/.test(promptText)) {
+      spec.targetScope = "all";
+      spec.targetStudents = [];
+    } else if (/定向|薄弱生|薄弱学生|指定学生/.test(promptText)) {
+      spec.targetScope = "selected";
+      if (!Array.isArray(spec.targetStudents) || spec.targetStudents.length === 0) {
+        spec.targetStudents = collectWeakStudentNos(course);
+      }
+    }
+
+    if (/去掉递归|不要递归|无递归|不用递归|降低难度/.test(promptText)) {
+      spec.noRecursion = true;
+    }
+    if (/禁用\s*STL|不用\s*STL|禁用容器|手写节点/.test(promptText)) {
+      spec.noStl = true;
+    }
+    if (/边界|内存|ASAN|思考题|补充|加上/.test(promptText) && !/禁用\s*STL/.test(promptText)) {
+      if (!Array.isArray(spec.focusNotes)) spec.focusNotes = [];
+      var fClean = promptText.trim().slice(0, 42);
+      if (fClean && spec.focusNotes.indexOf(fClean) === -1) spec.focusNotes.push(fClean);
+    }
+
+    collab.phase = "compose_proposal";
+    collab.composeSpec = spec;
+    var card = createComposeProposalCard(course, spec, wasProposal);
+    return {
+      replyText:
+        "已根据您的最新要求" +
+        (wasProposal ? "微调更新" : "生成") +
+        "组题方案卡（尚未写入左侧表单）。核对无误后点击**「" +
+        card.buttonLabel +
+        "」**即可填入：",
+      proposalCard: card
+    };
+  }
+
+  function buildSyllabusPlanTemplates(course, syllabusName, countLimit, strictMemory) {
+    var cleanTitle = cleanCourseTitle(course.name);
+    var suffixNote = strictMemory ? "\n- 强制要求 ASan 零内存泄漏与边界判空检查" : "";
+    var presets = [
+      {
+        weekLabel: "第 3 周计划",
+        title: "实验 1：" + cleanTitle + " 基础环境与核心结构实现",
+        deadline: "2026-10-18 23:59",
+        description: "熟悉课程工具链与基本数据结构边界检查，完成初始实验编码与自测。",
+        descriptionMd:
+          "## 实验目标\n结合《" + syllabusName + "》第 1~3 章完成基础数据结构实现。\n\n## 提交要求\n- 覆盖空输入与异常参数测试" + suffixNote
+      },
+      {
+        weekLabel: "第 6 周计划",
+        title: "实验 2：" + cleanTitle + " 关键机制与并发/边界处理",
+        deadline: "2026-11-08 23:59",
+        description: "围绕课程核心机制实现状态流转与资源清理，确保边界用例零报错。",
+        descriptionMd:
+          "## 实验目标\n完成核心机制的状态迁移、异常回滚与资源释放逻辑。\n\n## 提交要求\n- 通过全套边界校验" + suffixNote
+      },
+      {
+        weekLabel: "第 10 周计划",
+        title: "实验 3：" + cleanTitle + " 性能优化与综合调试",
+        deadline: "2026-12-06 23:59",
+        description: "定位并消除核心路径的性能瓶颈与内存隐患，形成完整调试记录。",
+        descriptionMd:
+          "## 实验目标\n对核心执行路径进行复杂度分析与优化，确保无内存泄漏与越界访问。\n\n## 提交要求\n- 提交优化前后对比测试结果" + suffixNote
+      },
+      {
+        weekLabel: "第 14 周计划",
+        title: "期末综合课程设计：" + cleanTitle + " 完整系统实现",
+        deadline: "2026-12-28 23:59",
+        description: "综合运用全学期知识完成端到端系统设计与全流程回归测试。",
+        descriptionMd:
+          "## 课程设计目标\n综合全学期核心章节完成完整工程项目与全量回归验证。\n\n## 提交要求\n- 完整源码仓库与测试报告" + suffixNote
+      }
+    ];
+    var cnt = Math.max(2, Math.min(4, Number(countLimit) || 4));
+    if (cnt === 4) return presets;
+    if (cnt === 3) {
+      return [
+        presets[0],
+        {
+          weekLabel: "第 7 周计划",
+          title: "实验 2：" + cleanTitle + " 核心机制、内存释放与调试优化",
+          deadline: "2026-11-18 23:59",
+          description: "合并状态流转、边界防御与性能调试模块，集中锤炼内存安全。",
+          descriptionMd:
+            "## 实验目标\n综合核心机制与性能优化，完成全套边界与资源释放自测。\n\n## 提交要求\n- 提交调试记录与优化前后对比" + suffixNote
+        },
+        presets[3]
+      ];
+    }
+    return [
+      presets[0],
+      {
+        weekLabel: "第 12 周计划",
+        title: "实验 2：" + cleanTitle + " 综合机制与期末系统实践",
+        deadline: "2026-12-22 23:59",
+        description: "合并核心机制、性能优化与端到端工程设计。",
+        descriptionMd: "## 实验目标\n完成端到端系统设计、内存安全校验与综合测试。" + suffixNote
+      }
+    ];
+  }
+
+  function createSyllabusProposalCard(syllabusName, plans, strictMemory, isUpdate) {
+    var bullets = plans.map(function (p) {
+      return p.weekLabel + " · " + p.title + "（截止 " + p.deadline + "）";
+    });
+    if (strictMemory) bullets.push("全局要求：强化内存释放与 ASan 边界检查");
+    return {
+      id: nextProposalId("syllabus"),
+      kind: "syllabus",
+      title: "待确认实验计划 · " + plans.length + " 次实验",
+      statusTag: isUpdate ? "已精简调整" : "待确认",
+      bullets: bullets,
+      buttonLabel: "一键生成 " + plans.length + " 项待发布草稿",
+      executedLabel: "✓ 已生成 " + plans.length + " 项待发布草稿",
+      executed: false,
+      payload: {
+        syllabusName: syllabusName,
+        plans: plans
+      }
+    };
+  }
+
+  function startSyllabusCollab(course, customFileName, opts) {
+    if (!course) return;
+    var cleanTitle = cleanCourseTitle(course.name);
+    var syllabusName = customFileName || cleanTitle + "-教学大纲与实验指导书.pdf";
+    var plans = buildSyllabusPlanTemplates(course, syllabusName, 4, false);
+    var collab = getCourseCollabState(course);
+    collab.phase = "syllabus_proposal";
+    collab.syllabusSpec = { syllabusName: syllabusName, count: 4, strictMemory: false, plans: plans };
+    var card = createSyllabusProposalCard(syllabusName, plans, false, false);
+
+    pushCollabMessages(course, {
+      nodeLabel: (opts && opts.nodeLabel) || "大纲拆解",
+      promptText: (opts && opts.promptText) || "",
+      replyText:
+        "已预读《" +
+        syllabusName +
+        "》，先为您拟出 **4 次递进实验计划草案**（尚未创建草稿）。请问本班课时安排是否合适？如需精简为 3 次或强化某些规范可直接告诉我：",
+      proposalCard: card,
+      focusInput: true,
+      toastText: (opts && opts.toastText) || "右侧已生成实验计划草案，确认后可一键生成草稿"
+    });
+  }
+
+  function parseSyllabusCollabUpdate(course, promptText, collab) {
+    var prev = (collab && collab.syllabusSpec) || {
+      syllabusName: cleanCourseTitle(course.name) + "-教学大纲与实验指导书.pdf",
+      count: 4,
+      strictMemory: false
+    };
+    var count = prev.count || 4;
+    if (/([234])\s*[次项个实验]/.test(promptText)) {
+      count = Number(promptText.match(/([234])\s*[次项个实验]/)[1]);
+    } else if (/三\s*[次项个]/.test(promptText)) {
+      count = 3;
+    } else if (/[两二]\s*[次项个]/.test(promptText)) {
+      count = 2;
+    } else if (/合并|精简|压缩|课时紧/.test(promptText)) {
+      count = 3;
+    }
+    var strictMemory = prev.strictMemory || /内存|安全|边界|强化/.test(promptText);
+    var plans = buildSyllabusPlanTemplates(course, prev.syllabusName, count, strictMemory);
+    collab.phase = "syllabus_proposal";
+    collab.syllabusSpec = {
+      syllabusName: prev.syllabusName,
+      count: count,
+      strictMemory: strictMemory,
+      plans: plans
+    };
+    var card = createSyllabusProposalCard(prev.syllabusName, plans, strictMemory, true);
+    return {
+      replyText:
+        "已为您将实验计划调整为 **" +
+        plans.length +
+        " 次实验**（尚未写入作业列表），核对无误后点击下方**「" +
+        card.buttonLabel +
+        "」**即可：",
+      proposalCard: card
+    };
+  }
+
+  function startAnalyticsCollab(course) {
+    if (!course) return;
+    var kps = getCourseKnowledgePoints(course);
+    var weakKps = kps.filter(function (k) {
+      return !!k.isWeak;
+    });
+    var weakStuNos = collectWeakStudentNos(course);
+    var collab = getCourseCollabState(course);
+    collab.phase = "analytics_ask";
+    collab.composeSpec = {
+      kpIds: (weakKps.length > 0 ? weakKps : kps.slice(0, 2)).map(function (k) { return k.id; }),
+      materialName: "",
+      questionCount: 2,
+      targetScope: "selected",
+      targetStudents: weakStuNos,
+      studentName: "",
+      focusNotes: [],
+      noRecursion: false,
+      noStl: false,
+      titlePrefix: "薄弱点巩固强化"
+    };
+
+    var kpLines =
+      weakKps.length > 0
+        ? weakKps
+            .map(function (w) {
+              return (
+                "- **《" +
+                w.title +
+                "》**：查阅 " +
+                (w.viewCount || 0) +
+                " 次 / 掌握度 **" +
+                (w.masteryPct || 0) +
+                "%**（" +
+                (w.dimensionNote || "高查阅低掌握") +
+                "）"
+              );
+            })
+            .join("\n")
+        : "- 各知识点均达到良好掌握水平。";
+
+    pushCollabMessages(course, {
+      nodeLabel: "学情诊断",
+      promptText: "请基于《" + cleanCourseTitle(course.name) + "》班级学情剖析薄弱知识点，并和我商量下一步补练或讲评方案。",
+      replyText:
+        "已完成 **" +
+        kps.length +
+        " 个知识点** 交叉诊断（圈出待重点关注学生 **" +
+        weakStuNos.length +
+        " 人**）：\n" +
+        kpLines +
+        "\n\n您希望我接下来如何协助？\n1. 为上述薄弱学生拟一套**定向补练实验题**方案卡\n2. 生成下节课 **10 分钟课堂讲评提纲**",
+      focusInput: true,
+      toastText: "助教已完成班级学情诊断，请在右侧选择后续动作"
+    });
+  }
+
+  function executeAssistantProposal(course, proposalId) {
+    if (!course || !proposalId) return;
+    var ast = getCourseAssistant(course);
+    var targetMsg = (ast.teacherChat || []).find(function (m) {
+      return m.proposalCard && m.proposalCard.id === proposalId;
+    });
+    if (!targetMsg || !targetMsg.proposalCard) return;
+    var card = targetMsg.proposalCard;
+    if (card.executed) {
+      showToast("该方案已执行落盘");
+      return;
+    }
+
+    var collab = getCourseCollabState(course);
+    var payload = card.payload || {};
+
+    if (card.kind === "grading") {
+      var assign = findAssignmentById(payload.assignmentId) || getSelectedAssignment();
+      if (!assign) return;
+      var grSummary = runTaInitialGradingForAssignment(assign, course, payload.ruleText);
+      card.executed = true;
+      card.statusTag = "已执行";
+      collab.phase = "idle";
+      state.selectedCourseId = course.id;
+      state.selectedAssignmentId = assign.id;
+      state.teacherView = "assignment";
+      state.assignmentDetailTab = "grading";
+      state.evalBucket = "all";
+      ast.teacherChat.push({
+        role: "assistant",
+        time: "刚刚",
+        text:
+          "✓ 已完成《" +
+          assign.title +
+          "》全班初评落盘（跳过已锁定 **" +
+          grSummary.lockedSkipped +
+          "** 人）：\n- **① 常规待确认：** " +
+          grSummary.normalCount +
+          " 人\n- **② 需老师复核：** " +
+          grSummary.reviewCount +
+          " 人",
+        actions: [
+          {
+            label: "查看需复核学生 (" + grSummary.reviewCount + ")",
+            action: "set-eval-bucket",
+            attrs: { "data-bucket": "needs_review" }
+          },
+          { label: "一键确认常规卷", action: "batch-adopt-normal", secondary: true }
+        ]
+      });
+      renderApp();
+      scrollAssistantChatToBottom();
+      showToast("已完成《" + assign.title + "》全班初评");
+      return;
+    }
+
+    if (card.kind === "compose") {
+      var prevDeadline = (state.publishDraft && state.publishDraft.deadline) || makeInitialPublishDraft(course).deadline;
+      var prevSibs = (state.publishDraft && state.publishDraft.syncSiblingIds) || [];
+      state.publishDraft = {
+        title: payload.title || "新实验作业",
+        deadline: payload.deadline || prevDeadline,
+        descriptionMd: payload.descriptionMd || "## 实验要求\n请完成核心编码与自测。",
+        mdPreviewMode: false,
+        targetScope: payload.targetScope === "selected" ? "selected" : "all",
+        targetStudents: Array.isArray(payload.targetStudents) ? payload.targetStudents.slice() : [],
+        knowledgePointIds: Array.isArray(payload.knowledgePointIds) ? payload.knowledgePointIds.slice() : [],
+        syncSiblingIds: prevSibs.slice(),
+        attachments: Array.isArray(payload.attachments) ? payload.attachments.slice() : []
+      };
+      if (state.teacherView !== "publish") {
+        state.editingAssignmentId = null;
+      }
+      resetInlineReviewState();
+      state.lastDraftedByAssistant = true;
+      state.teacherView = "publish";
+      state.modal = null;
+      card.executed = true;
+      card.statusTag = "已执行";
+      collab.phase = "idle";
+      renderApp();
+      scrollAssistantChatToBottom();
+      showToast("已将组题方案填入作业表单");
+      return;
+    }
+
+    if (card.kind === "syllabus") {
+      var sylRes = commitSyllabusPlansToDrafts(course, payload.syllabusName, payload.plans || []);
+      card.executed = true;
+      card.statusTag = "已执行";
+      collab.phase = "idle";
+      resetInlineReviewState();
+      state.teacherView = "course";
+      state.courseSubTab = "assignments";
+      state.publishStatusFilter = "all";
+      renderApp();
+      scrollAssistantChatToBottom();
+      showToast("已生成 " + (sylRes ? sylRes.createdIds.length : 0) + " 项待发布实验草稿");
     }
   }
 
@@ -1937,20 +3789,19 @@
     ast.teacherChat.push({
       role: "assistant",
       time: "刚刚",
-      text: (effectRes && effectRes.replyText) || "收到，已按您的指令同步更新左侧工作区。",
-      actions: (effectRes && effectRes.actions) || []
+      text: (effectRes && effectRes.replyText) || "收到，已按您的指令同步更新。",
+      actions: (effectRes && effectRes.actions) || [],
+      proposalCard: (effectRes && effectRes.proposalCard) || null
     });
     renderApp();
-    scrollAssistantChatToBottom();
+    focusCourseAssistantPanel(false);
     var toastMsg = (opts && opts.toastText) || (effectRes && effectRes.toastText) || "";
     if (toastMsg) showToast(toastMsg);
   }
 
   function buildGradebookRiskSummaryData(course) {
     var data = buildCourseGradebookData(course);
-    var scoped = data.rows.filter(function (r) {
-      return studentMatchesClass(r.className, course, state.courseClassFilter);
-    });
+    var scoped = data.rows;
     var missingRows = scoped.filter(function (r) {
       return r.missingClosedCount > 0;
     });
@@ -1972,15 +3823,8 @@
             }, 0) / settledAvgs.length
           )
         : null;
-    var clsName = "全部教学班";
-    if (state.courseClassFilter && state.courseClassFilter !== "all") {
-      var clsObj = getCourseClasses(course).find(function (c) {
-        return c.id === state.courseClassFilter;
-      });
-      if (clsObj) clsName = clsObj.name;
-    }
     return {
-      className: clsName,
+      className: getCourseClassName(course),
       scopedCount: scoped.length,
       closedCount: data.closedAssigns.length,
       collectingCount: data.collectingAssigns.length,
@@ -1994,20 +3838,25 @@
   function renderCourseAssistantPanel(course, assignment) {
     if (!course) return "";
     var ast = getCourseAssistant(course);
-    var mats = ast.materials || [];
-    var faqs = course.qaFaq || [];
-    var isGuided = ast.mode !== "open_engineering";
-    var cleanTitle = cleanCourseTitle(course.name);
-    var shortTitle = cleanTitle.length > 9 ? cleanTitle.slice(0, 9) + "…" : cleanTitle;
     var targetAssign =
       assignment && assignment.courseId === course.id ? assignment : getSelectedAssignment();
     if (targetAssign && targetAssign.courseId !== course.id) {
       targetAssign = getCourseAssignments(course.id)[0] || null;
     }
 
+    var reviewingRow = null;
+    if (state.teacherView === "assignment" && targetAssign && state.reviewingStudentId) {
+      reviewingRow =
+        buildUnifiedStudentRows(targetAssign).all.find(function (r) {
+          return r.studentId === state.reviewingStudentId;
+        }) || null;
+    }
+
     var focusLabel = "作业管理";
     if (state.teacherView === "publish") {
       focusLabel = state.editingAssignmentId ? "编辑实验草稿" : "布置作业";
+    } else if (state.teacherView === "assignment" && reviewingRow) {
+      focusLabel = "正在审阅：" + reviewingRow.name;
     } else if (state.teacherView === "assignment" && targetAssign) {
       var aShort = targetAssign.title.split("：")[0] || targetAssign.title.slice(0, 12);
       focusLabel = "《" + aShort + "》批改";
@@ -2016,13 +3865,16 @@
     } else if (state.courseSubTab === "gradebook") {
       focusLabel = "成绩汇总";
     } else if (state.courseSubTab === "knowledge" || state.courseSubTab === "qa" || state.courseSubTab === "materials") {
-      focusLabel = "知识库与 FAQ";
+      focusLabel = "课程知识库";
+    } else if (state.courseSubTab === "classes") {
+      focusLabel = "班级名单";
     }
 
     var chatMsgsHtml = (ast.teacherChat || [])
       .map(function (msg) {
         var isTeacher = msg.role === "teacher";
         var actionsHtml = "";
+        var proposalHtml = "";
         if (!isTeacher) {
           var actionBtns = [];
           if (Array.isArray(msg.actions) && msg.actions.length > 0) {
@@ -2057,6 +3909,39 @@
               );
             }
           }
+          if (msg.proposalCard) {
+            var pCard = msg.proposalCard;
+            var pBullets = (pCard.bullets || [])
+              .map(function (b) {
+                return "<li>" + escapeHtml(String(b || "").replace(/\*\*/g, "")) + "</li>";
+              })
+              .join("");
+            proposalHtml =
+              '<div class="ta-proposal-card' +
+              (pCard.executed ? " is-executed" : "") +
+              '">' +
+              '  <div class="ta-proposal-head">' +
+              "    <span>" +
+              escapeHtml(pCard.title || "待确认方案") +
+              "</span>" +
+              '    <span class="badge ' +
+              (pCard.executed ? "active" : "info") +
+              '" style="font-size:10.5px;padding:1px 7px">' +
+              escapeHtml(pCard.statusTag || (pCard.executed ? "已执行" : "待确认")) +
+              "</span>" +
+              "  </div>" +
+              '  <ul class="ta-proposal-list">' +
+              pBullets +
+              "  </ul>" +
+              '  <button type="button" class="primary full ta-proposal-exec-btn" data-action="ta-execute-proposal" data-proposal-id="' +
+              escapeHtml(pCard.id) +
+              '"' +
+              (pCard.executed ? " disabled" : "") +
+              ">" +
+              escapeHtml(pCard.executed ? pCard.executedLabel || "✓ 已执行" : pCard.buttonLabel || "确认执行") +
+              "</button>" +
+              "</div>";
+          }
           if (actionBtns.length > 0) {
             actionsHtml = '<div class="assistant-msg-actions">' + actionBtns.join("") + "</div>";
           }
@@ -2066,9 +3951,9 @@
           (isTeacher ? "teacher" : "bot") +
           '">' +
           (isTeacher && msg.nodeLabel
-            ? '  <div class="node-trigger-tag">⚡ 节点联动 · ' + escapeHtml(msg.nodeLabel) + "</div>"
+            ? '  <div class="node-trigger-tag">节点联动 · ' + escapeHtml(msg.nodeLabel) + "</div>"
             : "") +
-          '  <div class="mono" style="font-size:10.5px;opacity:0.75;margin-bottom:4px">' +
+          '  <div class="mono" style="font-size:10.5px;opacity:0.7;margin-bottom:4px">' +
           (isTeacher ? "主讲教师" : "教学助教") +
           " · " +
           escapeHtml(msg.time || "刚刚") +
@@ -2076,50 +3961,90 @@
           (isTeacher
             ? '<div style="white-space:pre-wrap">' + escapeHtml(msg.text) + "</div>"
             : renderRichMarkdown(msg.text)) +
+          proposalHtml +
           actionsHtml +
           "</div>"
         );
       })
       .join("");
 
+    var collab = getCourseCollabState(course);
     var quickChips = [];
-    if (state.teacherView === "publish") {
+    if (state.teacherView === "assignment" && reviewingRow) {
       quickChips = [
-        { label: "降低难度，去掉递归要求", prompt: "降低难度，去掉递归要求" },
-        { label: "补充禁用 STL 容器说明", prompt: "补充禁用 STL 容器说明，要求手写节点" },
-        { label: "加一道边界思考题", prompt: "在作业要求里加一道空边界复杂度思考题" }
+        {
+          label: "剖析" + reviewingRow.name + "的代码与过程",
+          prompt: "请结合源码行号与对话轮次剖析" + reviewingRow.name + "的代码实现与过程"
+        },
+        {
+          label: "生成" + reviewingRow.name + "的当面抽问题",
+          prompt: "请给" + reviewingRow.name + "生成 2 道针对源码的当面抽查追问题"
+        }
+      ];
+    } else if (collab.phase === "grading_ask" || collab.phase === "grading_proposal") {
+      quickChips = [
+        { label: "均衡尺度：0对话不扣分但标复核", prompt: "按均衡尺度，未释放内存扣分，0对话不扣分但标复核" },
+        { label: "严控内存：未释放最高65分", prompt: "严控内存泄漏，未释放动态内存最高不超过 65 分，0对话不扣分但标复核" },
+        { label: "纯看代码，不看对话过程", prompt: "纯看代码质量，不参考 DSH 对话轮数" }
+      ];
+    } else if (collab.phase === "compose_ask") {
+      quickChips = [
+        { label: "按薄弱点出 2 道题定向给薄弱生", prompt: "按薄弱知识点出 2 道题，定向发给薄弱学生" },
+        { label: "按最新课件出 2 道常规题发全班", prompt: "按最新课件出 2 道常规题发给全班" }
+      ];
+    } else if (collab.phase === "compose_proposal") {
+      var isSelScope = collab.composeSpec && collab.composeSpec.targetScope === "selected";
+      quickChips = [
+        { label: "补充禁用 STL 容器要求", prompt: "补充禁用 STL 容器要求，要求手写节点" },
+        { label: "增加到 3 道题", prompt: "增加到 3 道题" },
+        isSelScope
+          ? { label: "改为全班发放", prompt: "改为全班发放" }
+          : { label: "定向发给薄弱学生", prompt: "改为定向发给薄弱学生" }
+      ];
+    } else if (collab.phase === "syllabus_proposal") {
+      quickChips = [
+        { label: "课时紧，合并精简为 3 次实验", prompt: "课时紧，合并精简为 3 次实验" },
+        { label: "保留 4 次，强化内存安全要求", prompt: "保留 4 次实验，强化内存安全与边界检查要求" }
+      ];
+    } else if (collab.phase === "analytics_ask") {
+      quickChips = [
+        { label: "为薄弱生拟定向补练题", prompt: "为上述薄弱学生拟一套定向补练实验题" },
+        { label: "生成下节课 10 分钟讲评提纲", prompt: "生成下节课 10 分钟课堂讲评提纲" }
+      ];
+    } else if (state.teacherView === "publish") {
+      quickChips = [
+        { label: "按薄弱点出 2 道题", prompt: "按薄弱知识点出 2 道题" },
+        { label: "补充禁用 STL 容器说明", prompt: "补充禁用 STL 容器说明，要求手写节点" }
       ];
     } else if (state.teacherView === "assignment") {
       quickChips = [
-        { label: "未释放内存最高 62 分", prompt: "未释放动态内存最高不超过 62 分" },
-        { label: "纯看代码·不参考对话", prompt: "纯看代码质量，不参考 DSH 对话轮数" },
-        { label: "出 5 分钟课堂讲评提纲", prompt: "结合共性卡点生成 5 分钟课堂讲评提纲" }
+        { label: "均衡尺度：0对话不扣分但标复核", prompt: "按均衡尺度，0对话不扣分但标复核" },
+        { label: "未释放内存最高 68 分", prompt: "未释放动态内存最高不超过 68 分，0对话不扣分但标复核" }
       ];
     } else if (state.courseSubTab === "analytics") {
       quickChips = [
-        { label: "诊断班级薄弱知识点", prompt: "请基于班级学情诊断当前重点薄弱知识点与常见规范问题" },
-        { label: "按薄弱点一键组题", prompt: "结合本课薄弱知识点起草一份巩固强化实验" }
+        { label: "为薄弱生拟定向补练题", prompt: "结合本课薄弱知识点出 2 道题定向发给薄弱学生" },
+        { label: "生成下节课讲评提纲", prompt: "生成下节课 10 分钟课堂讲评提纲" }
       ];
     } else if (state.courseSubTab === "knowledge" || state.courseSubTab === "qa" || state.courseSubTab === "materials") {
       quickChips = [
-        { label: "从高频提问提炼新 FAQ", prompt: "从近期高频提问聚类中提炼待覆盖的新 FAQ 口径" },
-        { label: "生成 5 分钟课堂讲评提纲", prompt: "生成 5 分钟课堂讲评提纲" },
-        { label: "新增禁用 STL 容器 FAQ", prompt: "新增一条 FAQ 口径：核心数据结构禁止使用 STL 容器，须手写指针实现" }
+        { label: "按当前课件出 2 道题", prompt: "结合本课最新课件出 2 道常规题" },
+        { label: "拆解大纲实验草稿计划", prompt: "读取大纲并拆解本学期实验草稿计划" }
       ];
     } else if (state.courseSubTab === "gradebook") {
       quickChips = [
-        { label: "汇总缺交与待定分学生", prompt: "汇总当前筛选班级的已截止缺交（计 0 分）与待定分学生" },
-        { label: "查看等权均分与缺交分布", prompt: "分析当前筛选班级的已截止等权均分与待定分作业进展" }
+        { label: "汇总缺交与待定分学生", prompt: "汇总当前班级的已截止缺交（计 0 分）与待定分学生" },
+        { label: "查看等权均分概况", prompt: "分析当前班级的已截止等权均分与待定分作业进展" }
       ];
     } else {
       quickChips = [
-        { label: "按当前课件起草作业", prompt: "结合本课当前课件为我起草下一次实验作业" },
-        { label: "拆解大纲实验草稿计划", prompt: "上传大纲并拆解本学期实验草稿计划" },
-        { label: "切换禁直出代码导学", prompt: "强化学生端伴学为禁直出代码导学模式" }
+        { label: "按当前课件出 2 道题", prompt: "结合本课最新课件出 2 道常规题" },
+        { label: "拆解大纲实验草稿计划", prompt: "读取大纲并拆解本学期实验草稿计划" }
       ];
     }
 
     var quickBtnsHtml = quickChips
+      .slice(0, 3)
       .map(function (c) {
         return (
           '<button type="button" class="outline compact-btn" data-action="assistant-send-preset" data-prompt="' +
@@ -2132,47 +4057,23 @@
       .join("");
 
     return (
-      '<aside class="assistant-side-drawer" aria-label="本课教学助教对话面板">' +
-      '  <div class="assistant-drawer-head">' +
-      '    <div class="assistant-head-main">' +
-      "      <strong>🤖 本课教学助教</strong>" +
-      '      <span class="badge info" title="' +
-      escapeHtml(cleanTitle) +
-      '">' +
-      escapeHtml(shortTitle) +
-      "</span>" +
-      "    </div>" +
-      '    <button type="button" class="ghost compact-btn" data-action="assistant-reset-chat">清空对话</button>' +
-      "  </div>" +
-      '  <div class="assistant-context-box">' +
-      '    <div class="flex-between" style="font-size:11.5px;gap:6px">' +
-      '      <span>当前聚焦：<strong>' +
+      '<aside class="assistant-quiet-panel' +
+      (state.assistantHighlighted ? " is-highlighted" : "") +
+      '" aria-label="教学助教对话面板">' +
+      '  <div class="assistant-quiet-head">' +
+      '    <div><strong>教学助教</strong> <span class="muted" style="font-size:12px">· ' +
       escapeHtml(focusLabel) +
-      "</strong></span>" +
-      '      <span class="muted">' +
-      mats.length +
-      " 课件 · " +
-      faqs.length +
-      " FAQ</span>" +
-      "    </div>" +
-      '    <div class="assistant-mode-row" style="margin-top:6px">' +
-      '      <button type="button" class="assistant-mode-pill' +
-      (isGuided ? " active" : "") +
-      '" data-action="assistant-toggle-tutor-mode" title="点击切换学生端伴学边界">' +
-      (isGuided ? "基础课引导（禁直出代码）" : "开放多模型工程协作") +
-      "</button>" +
-      '      <input type="file" id="assistant-ppt-input" accept=".ppt,.pptx,.pdf,.md,.cpp,.py,.zip" style="display:none">' +
-      '      <button type="button" class="outline compact-btn" data-action="assistant-upload-material">+ 传课件</button>' +
-      "    </div>" +
+      "</span></div>" +
+      '    <button type="button" class="ghost compact-btn" data-action="assistant-reset-chat">清空</button>' +
       "  </div>" +
-      '  <div class="assistant-drawer-stream" id="assistant-chat-stream">' +
+      '  <div class="assistant-quiet-stream" id="assistant-chat-stream">' +
       chatMsgsHtml +
       "  </div>" +
       '  <div class="assistant-drawer-quick">' +
       quickBtnsHtml +
       "  </div>" +
       '  <div class="assistant-drawer-composer">' +
-      '    <textarea id="assistant-chat-input" rows="2" style="flex:1;min-width:0" placeholder="自由提问或继续微调（Enter 发送，Shift+Enter 换行）...">' +
+      '    <textarea id="assistant-chat-input" rows="2" style="flex:1;min-width:0" placeholder="输入教学指令或直接追问...">' +
       escapeHtml(state.assistantChatInput || "") +
       "</textarea>" +
       '    <button type="button" class="primary compact-primary" data-action="assistant-send-msg">发送</button>' +
@@ -2181,8 +4082,9 @@
     );
   }
 
-  function getCourseRosterRecords(course, filterClsId) {
+  function getCourseRosterRecords(course) {
     if (!course) return [];
+    var clsLabel = getCourseClassName(course);
     var byKey = {};
     var order = [];
     var joinedSet = {};
@@ -2193,7 +4095,7 @@
       byKey[k] = {
         studentNo: stu.studentNo || "",
         name: stu.name || "未知学生",
-        className: stu.className || "默认教学班",
+        className: stu.className || clsLabel,
         joinedAt: stu.joinedAt || "已进班",
         submittedTasksCount: stu.submittedTasksCount || 0,
         hasJoinedCode: true,
@@ -2210,7 +4112,7 @@
         byKey[k] = {
           studentNo: wl.studentNo || "",
           name: wl.name || "未知学生",
-          className: wl.className || "默认教学班",
+          className: wl.className || clsLabel,
           joinedAt: "",
           submittedTasksCount: 0,
           hasJoinedCode: !!joinedSet[k],
@@ -2219,11 +4121,6 @@
         order.push(byKey[k]);
       }
     });
-    if (filterClsId && filterClsId !== "all") {
-      return order.filter(function (stu) {
-        return studentMatchesClass(stu.className, course, filterClsId);
-      });
-    }
     return order;
   }
 
@@ -2275,9 +4172,9 @@
     return course.knowledgePoints;
   }
 
-  function buildStudentAnalyticsRows(course, filterClsId) {
+  function buildStudentAnalyticsRows(course) {
     var kps = getCourseKnowledgePoints(course);
-    var roster = getCourseRosterRecords(course, filterClsId);
+    var roster = getCourseRosterRecords(course);
     var assigns = getCourseAssignments(course.id).filter(function (a) {
       return a.status !== "draft";
     });
@@ -2306,8 +4203,10 @@
 
       var kpDetails = kps.map(function (kp, kIdx) {
         var isWeakForStu = (kp.weakStudentNos || []).indexOf(stu.studentNo) !== -1;
-        var personalViews = !stu.hasJoinedCode ? 0 : 2 + ((idx + kIdx * 2) % 6) + (isWeakForStu ? 3 : 0);
-        var personalAsks = !stu.hasJoinedCode ? 0 : 1 + ((idx + kIdx) % 4) + (isWeakForStu ? 2 : 0);
+        var extraViews = (kp.extraViewsByNo && kp.extraViewsByNo[stu.studentNo]) || 0;
+        var extraAsks = (kp.extraAsksByNo && kp.extraAsksByNo[stu.studentNo]) || 0;
+        var personalViews = (!stu.hasJoinedCode ? 0 : 2 + ((idx + kIdx * 2) % 6) + (isWeakForStu ? 3 : 0)) + extraViews;
+        var personalAsks = (!stu.hasJoinedCode ? 0 : 1 + ((idx + kIdx) % 4) + (isWeakForStu ? 2 : 0)) + extraAsks;
         var pct = !stu.hasJoinedCode
           ? null
           : isWeakForStu
@@ -2419,12 +4318,12 @@
     state.publishDraft = {
       title: prefixTitle + (list.length > 1 ? "等 " + list.length + " 项" : ""),
       deadline: baseDraft.deadline,
-      classDeadlines: deepClone(baseDraft.classDeadlines || {}),
       descriptionMd: normalizedMd,
       mdPreviewMode: false,
       targetScope: targetScope,
       targetStudents: targetStudents,
       knowledgePointIds: list.map(function (k) { return k.id; }),
+      syncSiblingIds: [],
       attachments: atts.length > 0 ? atts : baseDraft.attachments
     };
     state.lastDraftedByAssistant = true;
@@ -2439,392 +4338,330 @@
     return state.publishDraft;
   }
 
-  /* ==================== Teacher Level 2: 单门课程空间 (左竖向班级栏 + 右 4 底线主 Tab) ==================== */
-  function renderTeacherCourseSpace() {
-    var course = getCourse(state.selectedCourseId);
-    var classes = getCourseClasses(course);
+  /* ==================== Teacher Level 2: 单班三栏工作台左栏导航 ==================== */
+  function renderCourseLeftSidebar(course) {
+    if (!course) return "";
     var list = getCourseAssignments(course.id);
     var ast = getCourseAssistant(course);
-    var matCount = (ast.materials && ast.materials.length) || 0;
+    var mats = ast.materials || [];
+    var kps = getCourseKnowledgePoints(course);
+    var roster = getCourseRosterRecords(course);
+    var closedCnt = list.filter(function (a) {
+      return a.status === "closed";
+    }).length;
+    var className = getCourseClassName(course);
+    var subjectName = getCourseSubject(course);
+    var classCode = getCourseClassCode(course);
+
+    var subTab = state.courseSubTab || "assignments";
+    if (subTab === "qa" || subTab === "materials") {
+      subTab = "knowledge";
+    }
+    var isAssignMenuActive =
+      state.teacherView === "publish" ||
+      state.teacherView === "assignment" ||
+      (state.teacherView === "course" && subTab === "assignments");
+
+    var navItems = [
+      { key: "assignments", label: "作业管理", count: String(list.length), active: isAssignMenuActive },
+      { key: "analytics", label: "班级学情", count: kps.length + " 点", active: state.teacherView === "course" && subTab === "analytics" },
+      { key: "gradebook", label: "成绩汇总", count: closedCnt + " 项", active: state.teacherView === "course" && subTab === "gradebook" },
+      { key: "knowledge", label: "课程知识库", count: String(mats.length), active: state.teacherView === "course" && subTab === "knowledge" },
+      { key: "classes", label: "班级名单", count: roster.length + " 人", active: state.teacherView === "course" && subTab === "classes" }
+    ];
+
+    return (
+      '<aside class="course-left-nav" aria-label="班级工作台导航">' +
+      '  <button type="button" class="nav-back-btn" data-action="back-to-courses">← 全部班级</button>' +
+      '  <div class="class-nav-identity">' +
+      '    <strong class="class-nav-title">' +
+      escapeHtml(className) +
+      "</strong>" +
+      '    <span class="class-nav-subject">' +
+      escapeHtml(subjectName) +
+      "</span>" +
+      '    <div class="class-nav-code-bar">' +
+      '      <span>班级码 <code>' +
+      escapeHtml(classCode) +
+      "</code></span>" +
+      '      <button type="button" data-action="copy-text" data-copy="' +
+      escapeHtml(buildClassInviteText(course)) +
+      '">复制</button>' +
+      "    </div>" +
+      "  </div>" +
+      '  <nav class="course-nav-menu" aria-label="班级功能菜单">' +
+      navItems
+        .map(function (it) {
+          return (
+            '<button type="button" class="course-nav-link' +
+            (it.active ? " active" : "") +
+            '" data-action="switch-course-subtab" data-subtab="' +
+            it.key +
+            '">' +
+            "<span>" +
+            escapeHtml(it.label) +
+            "</span>" +
+            '<span class="nav-count mono">' +
+            escapeHtml(it.count) +
+            "</span>" +
+            "</button>"
+          );
+        })
+        .join("") +
+      "  </nav>" +
+      "</aside>"
+    );
+  }
+
+  function renderTeacherCourseSpace() {
+    var course = getCourse(state.selectedCourseId);
+    var list = getCourseAssignments(course.id);
     var joinedCnt = course.joinedCount || 0;
-    var faqCount = (course.qaFaq && course.qaFaq.length) || 0;
     var subTab = state.courseSubTab || "assignments";
     if (subTab === "qa" || subTab === "materials") {
       subTab = "knowledge";
       state.courseSubTab = "knowledge";
     }
-    if (subTab !== "assignments" && subTab !== "analytics" && subTab !== "gradebook" && subTab !== "knowledge") {
+    if (["assignments", "analytics", "gradebook", "knowledge", "classes"].indexOf(subTab) === -1) {
       subTab = "assignments";
       state.courseSubTab = "assignments";
     }
-    if (
-      state.courseClassFilter !== "all" &&
-      !classes.some(function (cls) {
-        return cls.id === state.courseClassFilter;
-      })
-    ) {
-      state.courseClassFilter = "all";
-    }
-    var activeCls =
-      state.courseClassFilter === "all"
-        ? null
-        : classes.find(function (cls) {
-            return cls.id === state.courseClassFilter;
-          }) || null;
 
-    var classSidebarItemsHtml =
-      '<div class="class-nav-item' +
-      (state.courseClassFilter === "all" ? " active" : "") +
-      '" role="button" tabindex="0" data-action="select-course-class" data-class-id="all">' +
-      '  <div class="class-nav-actions">' +
-      '    <strong style="font-size:13px">全部班级</strong>' +
-      '    <span class="muted mono">' +
-      formatNumber(joinedCnt) +
-      " 人</span>" +
-      "  </div>" +
-      '  <div class="muted" style="font-size:11.5px">共 ' +
-      classes.length +
-      " 个平行教学班</div>" +
-      "</div>" +
-      classes
-        .map(function (cls) {
-          var isAct = state.courseClassFilter === cls.id;
-          var invTxt = buildClassInviteText(course, cls);
-          return (
-            '<div class="class-nav-item' +
-            (isAct ? " active" : "") +
-            '" role="button" tabindex="0" data-action="select-course-class" data-class-id="' +
-            escapeHtml(cls.id) +
-            '">' +
-            '  <div class="class-nav-actions">' +
-            '    <strong style="font-size:12.5px;line-height:1.35">' +
-            escapeHtml(cls.name) +
-            "</strong>" +
-            '    <span class="muted mono">' +
-            formatNumber(cls.joinedCount || 0) +
-            " 人</span>" +
-            "  </div>" +
-            '  <div class="class-nav-actions">' +
-            '    <code style="font-size:11.5px;font-weight:700;color:var(--blue)">' +
-            escapeHtml(cls.code) +
-            "</code>" +
-            '    <div style="display:inline-flex;gap:4px">' +
-            '      <button type="button" class="outline compact-btn" style="height:24px;padding:0 7px;font-size:11px" title="复制本班 6 位班级码邀请" data-action="copy-text" data-copy="' +
-            escapeHtml(invTxt) +
-            '">复制码</button>' +
-            '      <button type="button" class="outline compact-btn" style="height:24px;padding:0 7px;font-size:11px" title="查看本班教务名单与双算力配额" data-action="open-joined-students-modal" data-course-id="' +
-            escapeHtml(course.id) +
-            '" data-class-id="' +
-            escapeHtml(cls.id) +
-            '">名单</button>' +
-            "    </div>" +
-            "  </div>" +
-            "</div>"
-          );
-        })
-        .join("");
-
-    var classSidebarHtml =
-      '<aside class="course-class-sidebar" aria-label="平行教学班导航">' +
-      '  <div class="class-sidebar-head">' +
-      "    <span>教学班</span>" +
-      "    <span>" +
-      classes.length +
-      " 班</span>" +
-      "  </div>" +
-      classSidebarItemsHtml +
-      '  <button type="button" class="outline compact-btn full" data-action="open-add-class-modal" data-course-id="' +
-      escapeHtml(course.id) +
-      '">＋ 添加教学班</button>' +
-      "</aside>";
-
-    var primaryTabsHtml =
-      '<div class="course-primary-tabs" role="tablist" aria-label="课程工作台主导航">' +
-      '  <button type="button" class="course-primary-tab' +
-      (subTab === "assignments" ? " active" : "") +
-      '" data-action="switch-course-subtab" data-subtab="assignments">作业管理 (' +
-      list.length +
-      ")</button>" +
-      '  <button type="button" class="course-primary-tab' +
-      (subTab === "analytics" ? " active" : "") +
-      '" data-action="switch-course-subtab" data-subtab="analytics">班级学情</button>' +
-      '  <button type="button" class="course-primary-tab' +
-      (subTab === "gradebook" ? " active" : "") +
-      '" data-action="switch-course-subtab" data-subtab="gradebook">成绩汇总</button>' +
-      '  <button type="button" class="course-primary-tab' +
-      (subTab === "knowledge" ? " active" : "") +
-      '" data-action="switch-course-subtab" data-subtab="knowledge">知识库与 FAQ (' +
-      (matCount + faqCount) +
-      ")</button>" +
-      "</div>";
-
-    var subviewBodyHtml = "";
     if (subTab === "analytics") {
-      subviewBodyHtml = renderCourseAnalyticsPanel(course);
-    } else if (subTab === "gradebook") {
-      subviewBodyHtml = renderCourseGradebookPanel(course);
-    } else if (subTab === "knowledge") {
-      subviewBodyHtml = renderCourseKnowledgeAndFaqPanel(course);
-    } else {
-      var validFilters = ["all", "draft", "collecting", "grading", "completed"];
-      if (validFilters.indexOf(state.publishStatusFilter) === -1) {
-        state.publishStatusFilter = "all";
-      }
-      var draftCnt = 0;
-      var collectingCnt = 0;
-      var gradingCnt = 0;
-      var completedCnt = 0;
-      list.forEach(function (a) {
-        var stg = getAssignmentLifecycleInfo(a).stage;
-        if (stg === "draft") draftCnt += 1;
-        else if (stg === "collecting") collectingCnt += 1;
-        else if (stg === "grading") gradingCnt += 1;
-        else if (stg === "completed") completedCnt += 1;
-      });
-      var q = state.publishSearchQuery.trim().toLowerCase();
-      var filtered = list.filter(function (a) {
-        var info = getAssignmentLifecycleInfo(a);
-        if (state.publishStatusFilter !== "all" && info.stage !== state.publishStatusFilter) return false;
-        if (q) {
-          var hay = (a.title + " " + (a.description || "") + " " + (a.weekLabel || "")).toLowerCase();
-          if (hay.indexOf(q) === -1) return false;
-        }
-        return true;
-      });
-
-      var rowsHtml =
-        filtered.length === 0
-          ? '<tr><td colspan="5" class="muted">本课程当前筛选条件下暂无作业，可点击右上角「＋ 布置作业」或传大纲自动拆出实验计划。</td></tr>'
-          : filtered
-              .map(function (a) {
-                var info = getAssignmentLifecycleInfo(a);
-                var isDraft = info.stage === "draft";
-                var attCount = (a.attachments || []).length;
-                var dlText = getAssignmentDeadlineForClass(a, state.courseClassFilter);
-                var titleAction = isDraft ? "edit-draft-assignment" : "open-assignment-detail";
-                var isTargetedAssign = a.targetScope === "selected" && Array.isArray(a.targetStudents) && a.targetStudents.length > 0;
-                var subCnt = a.submittedCount || 0;
-                var linkedCnt = isTargetedAssign ? a.targetStudents.length : a.linkedCount || joinedCnt;
-                var draftSubCnt = a.draftCount || 0;
-                if (!isDraft && activeCls) {
-                  var scopedSubs = (a.submissions || []).filter(function (s) {
-                    return studentMatchesClass(s.className, course, activeCls.id);
-                  });
-                  var scopedUnsubs = (a.unsubmittedStudents || []).filter(function (u) {
-                    return studentMatchesClass(u.className, course, activeCls.id);
-                  });
-                  subCnt = scopedSubs.length;
-                  draftSubCnt = scopedUnsubs.filter(function (u) {
-                    return u.statusText && u.statusText.indexOf("进行中") !== -1;
-                  }).length;
-                  linkedCnt = isTargetedAssign
-                    ? subCnt + scopedUnsubs.length
-                    : Math.max(subCnt + scopedUnsubs.length, activeCls.joinedCount || 0);
-                }
-                var subLineDesc = (attCount > 0 ? attCount + " 附件 · " : "") + (a.description || "");
-                var rowActionsHtml = "";
-                if (info.stage === "draft") {
-                  rowActionsHtml =
-                    '<button type="button" class="outline compact-btn" data-action="edit-draft-assignment" data-assignment-id="' +
-                    escapeHtml(a.id) +
-                    '">编辑</button>' +
-                    '<button type="button" class="primary compact-primary" data-action="publish-draft-now" data-assignment-id="' +
-                    escapeHtml(a.id) +
-                    '">发布开放</button>';
-                } else if (info.stage === "collecting") {
-                  rowActionsHtml =
-                    '<button type="button" class="outline compact-btn" data-action="edit-draft-assignment" data-assignment-id="' +
-                    escapeHtml(a.id) +
-                    '">编辑/延期</button>' +
-                    '<button type="button" class="outline compact-btn" data-action="open-assignment-detail" data-assignment-id="' +
-                    escapeHtml(a.id) +
-                    '">查看提交</button>';
-                } else if (info.stage === "grading") {
-                  rowActionsHtml =
-                    '<button type="button" class="primary compact-primary" data-action="open-assignment-detail" data-assignment-id="' +
-                    escapeHtml(a.id) +
-                    '">去批改 →</button>';
-                } else {
-                  rowActionsHtml =
-                    '<button type="button" class="outline compact-btn" data-action="open-assignment-detail" data-assignment-id="' +
-                    escapeHtml(a.id) +
-                    '">报告与成绩</button>';
-                }
-                return (
-                  "<tr>" +
-                  '  <td style="max-width:240px">' +
-                  '    <div class="flex-gap" style="margin-bottom:3px;flex-wrap:nowrap;max-width:260px">' +
-                  (a.weekLabel ? '<span class="badge" style="font-size:10.5px;flex-shrink:0">' + escapeHtml(a.weekLabel) + "</span>" : "") +
-                  (isTargetedAssign ? '<span class="badge info" style="font-size:10.5px;flex-shrink:0">定向 ' + a.targetStudents.length + " 人</span>" : "") +
-                  '      <button type="button" class="table-title-btn" style="max-width:220px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:left" title="' +
-                  escapeHtml(a.title) +
-                  '" data-action="' +
-                  titleAction +
-                  '" data-assignment-id="' +
-                  escapeHtml(a.id) +
-                  '">' +
-                  escapeHtml(a.title) +
-                  "</button>" +
-                  "    </div>" +
-                  '    <div class="muted" style="font-size:11.5px;max-width:240px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="' +
-                  escapeHtml(subLineDesc) +
-                  '">' +
-                  escapeHtml(subLineDesc) +
-                  "</div>" +
-                  "  </td>" +
-                  '  <td class="num-col" style="white-space:nowrap">' +
-                  (isDraft
-                    ? '<span class="muted">未开放</span>'
-                    : '<span class="mono" style="font-weight:650">' +
-                      subCnt +
-                      " / " +
-                      linkedCnt +
-                      '</span><div class="muted" style="font-size:11px">草稿 ' +
-                      draftSubCnt +
-                      "</div>") +
-                  "  </td>" +
-                  '  <td class="mono" style="font-size:11.5px;white-space:nowrap">' +
-                  escapeHtml(dlText) +
-                  "</td>" +
-                  "  <td>" +
-                  '    <span class="badge ' +
-                  info.badgeCls +
-                  '">' +
-                  escapeHtml(info.label) +
-                  "</span>" +
-                  '    <div class="lifecycle-subnote">' +
-                  escapeHtml(info.subNote) +
-                  "</div>" +
-                  "  </td>" +
-                  '  <td class="act-col">' +
-                  '    <div class="table-actions-right">' +
-                  rowActionsHtml +
-                  "    </div>" +
-                  "  </td>" +
-                  "</tr>"
-                );
-              })
-              .join("");
-
-      subviewBodyHtml =
-        list.length === 0
-          ? '<div class="syllabus-onboarding-card">' +
-            '  <div style="max-width:520px">' +
-            '    <h3 style="margin:0 0 6px;font-size:16px">刚开完新课？上传大纲一键拆出整学期实验计划</h3>' +
-            '    <p class="muted" style="margin:0;font-size:13px;line-height:1.55">上传《教学大纲 / 实验指导书》后，助教将自动生成 4 项「待发布草稿」，不直接推送学生，您可随进度逐个修改并发布开放。</p>' +
-            "  </div>" +
-            '  <div class="inline-actions">' +
-            '    <button type="button" class="primary compact-primary" data-action="assistant-import-syllabus">📄 上传《教学大纲 / 实验指导书》自动拆出实验计划</button>' +
-            '    <button type="button" class="outline compact-btn" data-action="open-publish-modal">＋ 手动新建作业</button>' +
-            "  </div>" +
-            "</div>"
-          : '<section class="panel" id="publish-table-panel">' +
-            '  <div class="panel-head">' +
-            "    <div>" +
-            "      <h3>作业管理" +
-            (activeCls
-              ? ' <span class="panel-count-tag">· ' + escapeHtml(activeCls.name) + "</span>"
-              : "") +
-            "</h3>" +
-            "    </div>" +
-            "  </div>" +
-            '  <div class="member-toolbar">' +
-            '    <div class="inline-actions">' +
-            '      <div class="ph-sorts" role="tablist" aria-label="作业生命周期筛选">' +
-            '        <button type="button" class="ph-sort' +
-            (state.publishStatusFilter === "all" ? " active" : "") +
-            '" data-action="publish-status-filter" data-status="all">全部 (' +
-            list.length +
-            ")</button>" +
-            '        <button type="button" class="ph-sort' +
-            (state.publishStatusFilter === "draft" ? " active" : "") +
-            '" data-action="publish-status-filter" data-status="draft">待发布 (' +
-            draftCnt +
-            ")</button>" +
-            '        <button type="button" class="ph-sort' +
-            (state.publishStatusFilter === "collecting" ? " active" : "") +
-            '" data-action="publish-status-filter" data-status="collecting">收集中 (' +
-            collectingCnt +
-            ")</button>" +
-            '        <button type="button" class="ph-sort' +
-            (state.publishStatusFilter === "grading" ? " active" : "") +
-            '" data-action="publish-status-filter" data-status="grading">待批改 (' +
-            gradingCnt +
-            ")</button>" +
-            '        <button type="button" class="ph-sort' +
-            (state.publishStatusFilter === "completed" ? " active" : "") +
-            '" data-action="publish-status-filter" data-status="completed">已批完 (' +
-            completedCnt +
-            ")</button>" +
-            "      </div>" +
-            "    </div>" +
-            '    <div class="toolbar-search-box">' +
-            '      <input id="publish-search-input" placeholder="搜索作业标题" value="' +
-            escapeHtml(state.publishSearchQuery) +
-            '">' +
-            '      <button type="button" class="outline" data-action="publish-search-btn">搜索</button>' +
-            "    </div>" +
-            "  </div>" +
-            '  <div class="table-scroll">' +
-            '    <table class="data-table">' +
-            "      <thead>" +
-            "        <tr>" +
-            "          <th>作业名称</th>" +
-            '          <th class="num-col">已交</th>' +
-            "          <th>截止时间</th>" +
-            "          <th>当前阶段</th>" +
-            '          <th class="act-col">操作</th>' +
-            "        </tr>" +
-            "      </thead>" +
-            "      <tbody>" +
-            rowsHtml +
-            "      </tbody>" +
-            "    </table>" +
-            "  </div>" +
-            "</section>";
-      subviewBodyHtml = subviewBodyHtml;
+      return renderCourseAnalyticsPanel(course);
     }
+    if (subTab === "gradebook") {
+      return renderCourseGradebookPanel(course);
+    }
+    if (subTab === "knowledge") {
+      return renderCourseKnowledgePanel(course);
+    }
+    if (subTab === "classes") {
+      return renderCourseClassesPanel(course);
+    }
+
+    var validFilters = ["all", "draft", "collecting", "grading", "completed"];
+    if (validFilters.indexOf(state.publishStatusFilter) === -1) {
+      state.publishStatusFilter = "all";
+    }
+    var draftCnt = 0;
+    var collectingCnt = 0;
+    var gradingCnt = 0;
+    var completedCnt = 0;
+    list.forEach(function (a) {
+      var stg = getAssignmentLifecycleInfo(a).stage;
+      if (stg === "draft") draftCnt += 1;
+      else if (stg === "collecting") collectingCnt += 1;
+      else if (stg === "grading") gradingCnt += 1;
+      else if (stg === "completed") completedCnt += 1;
+    });
+    var q = state.publishSearchQuery.trim().toLowerCase();
+    var filtered = list.filter(function (a) {
+      var info = getAssignmentLifecycleInfo(a);
+      if (state.publishStatusFilter !== "all" && info.stage !== state.publishStatusFilter) return false;
+      if (q) {
+        var hay = (a.title + " " + (a.description || "") + " " + (a.weekLabel || "")).toLowerCase();
+        if (hay.indexOf(q) === -1) return false;
+      }
+      return true;
+    });
+
+    var rowsHtml =
+      filtered.length === 0
+        ? '<tr><td colspan="5" class="muted">本班当前筛选条件下暂无作业，可点击右上角「＋ 布置作业」或由教学大纲拆解实验计划。</td></tr>'
+        : filtered
+            .map(function (a) {
+              var info = getAssignmentLifecycleInfo(a);
+              var isDraft = info.stage === "draft";
+              var attCount = (a.attachments || []).length;
+              var dlText = a.deadline || "未设";
+              var titleAction = isDraft ? "edit-draft-assignment" : "open-assignment-detail";
+              var isTargetedAssign = a.targetScope === "selected" && Array.isArray(a.targetStudents) && a.targetStudents.length > 0;
+              var subCnt = a.submittedCount || 0;
+              var linkedCnt = isTargetedAssign ? a.targetStudents.length : a.linkedCount || joinedCnt;
+              var draftSubCnt = a.draftCount || 0;
+              var subLineDesc = (attCount > 0 ? attCount + " 附件 · " : "") + (a.description || "");
+              var dotCls =
+                info.stage === "draft"
+                  ? "dot-gray"
+                  : info.stage === "collecting"
+                  ? "dot-blue"
+                  : info.stage === "grading"
+                  ? "dot-amber"
+                  : "dot-green";
+              var statusText = info.stage === "completed" ? "已批完" : info.label;
+              var rowActionsHtml = "";
+              if (info.stage === "draft") {
+                rowActionsHtml =
+                  '<button type="button" class="outline compact-btn" data-action="edit-draft-assignment" data-assignment-id="' +
+                  escapeHtml(a.id) +
+                  '">编辑</button>' +
+                  '<button type="button" class="primary compact-primary" data-action="publish-draft-now" data-assignment-id="' +
+                  escapeHtml(a.id) +
+                  '">发布开放</button>';
+              } else if (info.stage === "collecting") {
+                rowActionsHtml =
+                  '<button type="button" class="outline compact-btn" data-action="edit-draft-assignment" data-assignment-id="' +
+                  escapeHtml(a.id) +
+                  '">编辑 / 延期</button>' +
+                  '<button type="button" class="outline compact-btn" data-action="open-assignment-detail" data-assignment-id="' +
+                  escapeHtml(a.id) +
+                  '">查看提交</button>';
+              } else if (info.stage === "grading") {
+                rowActionsHtml =
+                  '<button type="button" class="primary compact-primary" data-action="open-assignment-detail" data-assignment-id="' +
+                  escapeHtml(a.id) +
+                  '">去批改 →</button>';
+              } else {
+                rowActionsHtml =
+                  '<button type="button" class="outline compact-btn" data-action="open-assignment-detail" data-assignment-id="' +
+                  escapeHtml(a.id) +
+                  '">报告与成绩</button>';
+              }
+              rowActionsHtml +=
+                '<button type="button" class="danger-ghost-btn compact-btn" data-action="open-delete-assignment-modal" data-assignment-id="' +
+                escapeHtml(a.id) +
+                '">删除</button>';
+              return (
+                "<tr>" +
+                '  <td style="max-width:250px">' +
+                '    <div class="flex-gap" style="margin-bottom:3px;flex-wrap:nowrap;max-width:250px">' +
+                (a.weekLabel ? '<span class="badge" style="font-size:10.5px;flex-shrink:0">' + escapeHtml(a.weekLabel) + "</span>" : "") +
+                (isTargetedAssign ? '<span class="badge info" style="font-size:10.5px;flex-shrink:0">定向 ' + a.targetStudents.length + " 人</span>" : "") +
+                '      <button type="button" class="table-title-btn" style="max-width:210px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:left" title="' +
+                escapeHtml(a.title) +
+                '" data-action="' +
+                titleAction +
+                '" data-assignment-id="' +
+                escapeHtml(a.id) +
+                '">' +
+                escapeHtml(a.title) +
+                "</button>" +
+                "    </div>" +
+                '    <div class="muted" style="font-size:11.5px;max-width:240px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="' +
+                escapeHtml(subLineDesc) +
+                '">' +
+                escapeHtml(subLineDesc) +
+                "</div>" +
+                "  </td>" +
+                '  <td class="num-col" style="white-space:nowrap">' +
+                (isDraft
+                  ? '<span class="muted">未开放</span>'
+                  : '<span class="mono" style="font-weight:650">' +
+                    subCnt +
+                    " / " +
+                    linkedCnt +
+                    '</span><div class="muted" style="font-size:11px">草稿 ' +
+                    draftSubCnt +
+                    "</div>") +
+                "  </td>" +
+                '  <td class="mono" style="font-size:11.5px;white-space:nowrap">' +
+                escapeHtml(dlText) +
+                "</td>" +
+                "  <td>" +
+                '    <span class="status-dot-label"><i class="' +
+                dotCls +
+                '"></i>' +
+                escapeHtml(statusText) +
+                "</span>" +
+                '    <div class="lifecycle-subnote">' +
+                escapeHtml(info.subNote) +
+                "</div>" +
+                "  </td>" +
+                '  <td class="act-col">' +
+                '    <div class="table-actions-right">' +
+                rowActionsHtml +
+                "    </div>" +
+                "  </td>" +
+                "</tr>"
+              );
+            })
+            .join("");
+
+    var bodyCardHtml =
+      list.length === 0
+        ? '<div class="clean-card" style="padding:24px;display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap">' +
+          '  <div style="max-width:480px">' +
+          '    <strong style="font-size:15px">刚建好新班？上传大纲一键拆出整学期实验计划</strong>' +
+          '    <p class="muted" style="margin:6px 0 0;font-size:13px;line-height:1.55">由教学大纲拆解出 4 项待发布实验草稿，不直接推送学生，可随本班进度逐个编辑并发布。</p>' +
+          "  </div>" +
+          '  <div class="inline-actions">' +
+          '    <button type="button" class="outline compact-btn" data-action="assistant-import-syllabus">从教学大纲拆解实验计划</button>' +
+          '    <button type="button" class="primary compact-primary" data-action="open-publish-modal">＋ 手动新建作业</button>' +
+          "  </div>" +
+          "</div>"
+        : '<div class="clean-card" id="publish-table-panel">' +
+          '  <div class="clean-card-toolbar">' +
+          '    <div class="ph-sorts" role="tablist" aria-label="作业生命周期筛选">' +
+          '      <button type="button" class="ph-sort' +
+          (state.publishStatusFilter === "all" ? " active" : "") +
+          '" data-action="publish-status-filter" data-status="all">全部 (' +
+          list.length +
+          ")</button>" +
+          '      <button type="button" class="ph-sort' +
+          (state.publishStatusFilter === "draft" ? " active" : "") +
+          '" data-action="publish-status-filter" data-status="draft">待发布 (' +
+          draftCnt +
+          ")</button>" +
+          '      <button type="button" class="ph-sort' +
+          (state.publishStatusFilter === "collecting" ? " active" : "") +
+          '" data-action="publish-status-filter" data-status="collecting">收集中 (' +
+          collectingCnt +
+          ")</button>" +
+          '      <button type="button" class="ph-sort' +
+          (state.publishStatusFilter === "grading" ? " active" : "") +
+          '" data-action="publish-status-filter" data-status="grading">待批改 (' +
+          gradingCnt +
+          ")</button>" +
+          '      <button type="button" class="ph-sort' +
+          (state.publishStatusFilter === "completed" ? " active" : "") +
+          '" data-action="publish-status-filter" data-status="completed">已批完 (' +
+          completedCnt +
+          ")</button>" +
+          "    </div>" +
+          '    <div class="toolbar-search-box">' +
+          '      <input id="publish-search-input" placeholder="搜索作业标题" value="' +
+          escapeHtml(state.publishSearchQuery) +
+          '">' +
+          '      <button type="button" class="outline" data-action="publish-search-btn">搜索</button>' +
+          "    </div>" +
+          "  </div>" +
+          '  <div class="table-scroll">' +
+          '    <table class="data-table">' +
+          "      <thead>" +
+          "        <tr>" +
+          "          <th>作业名称</th>" +
+          '          <th class="num-col">已交</th>' +
+          "          <th>截止时间</th>" +
+          "          <th>当前阶段</th>" +
+          '          <th class="act-col">操作</th>' +
+          "        </tr>" +
+          "      </thead>" +
+          "      <tbody>" +
+          rowsHtml +
+          "      </tbody>" +
+          "    </table>" +
+          "  </div>" +
+          "</div>";
 
     return (
       "<div>" +
-      '  <div class="detail-breadcrumb-bar">' +
-      '    <div class="detail-breadcrumb-left">' +
-      '      <nav class="breadcrumb-trail" aria-label="课程导航">' +
-      '        <button type="button" class="breadcrumb-link" data-action="back-to-courses">课程管理</button>' +
-      '        <span class="breadcrumb-sep">/</span>' +
-      '        <span class="breadcrumb-current">' +
-      escapeHtml(cleanCourseTitle(course.name)) +
-      "</span>" +
-      "      </nav>" +
-      "    </div>" +
-      "  </div>" +
-      '  <div class="page-head">' +
+      '  <div class="clean-page-head">' +
       "    <div>" +
-      "      <h2>" +
-      escapeHtml(cleanCourseTitle(course.name)) +
-      "</h2>" +
+      "      <h2>作业管理</h2>" +
       '      <p class="muted">' +
-      escapeHtml((getCourseTags(course).join(" · ") || "未设标签") + " · " + classes.length + " 个平行教学班") +
-      "</p>" +
+      escapeHtml(getCourseClassName(course)) +
+      " · " +
+      escapeHtml(getCourseSubject(course)) +
+      " · " +
+      formatNumber(joinedCnt) +
+      " 名学生已加入</p>" +
       "    </div>" +
       '    <div class="inline-actions">' +
-      '      <button type="button" class="outline compact-btn" data-action="open-joined-students-modal" data-course-id="' +
-      escapeHtml(course.id) +
-      '" data-class-id="' +
-      escapeHtml(state.courseClassFilter || "all") +
-      '">名单与算力 (' +
-      getCourseRosterRecords(course, state.courseClassFilter || "all").length +
-      ")</button>" +
-      '      <button type="button" class="primary compact-primary" data-action="open-publish-modal">＋ 布置作业</button>' +
+      '      <button type="button" class="primary" data-action="open-publish-modal">＋ 布置作业</button>' +
       "    </div>" +
       "  </div>" +
-      '  <div class="course-detail-layout">' +
-      classSidebarHtml +
-      '    <div class="course-detail-main">' +
-      primaryTabsHtml +
-      subviewBodyHtml +
-      "    </div>" +
-      "  </div>" +
+      bodyCardHtml +
       "</div>"
     );
   }
@@ -2833,34 +4670,20 @@
     var kps = getCourseKnowledgePoints(course);
     var ast = getCourseAssistant(course);
     var matCount = (ast.materials && ast.materials.length) || 0;
-    var classes = getCourseClasses(course);
-    var activeCls =
-      state.courseClassFilter && state.courseClassFilter !== "all"
-        ? classes.find(function (cls) {
-            return cls.id === state.courseClassFilter;
-          })
-        : null;
-    var clsScale = activeCls
-      ? Math.max(0.25, Math.min(1, (activeCls.joinedCount || 30) / Math.max(course.joinedCount || 90, 1)))
-      : 1;
-    var scopedRoster = getCourseRosterRecords(course, state.courseClassFilter || "all");
-    var scopedNoMap = {};
-    scopedRoster.forEach(function (r) {
-      if (r.studentNo) scopedNoMap[r.studentNo] = true;
-    });
+    var className = getCourseClassName(course);
 
     var subMode = state.analyticsSubMode === "individual" ? "individual" : "overall";
     var weakKps = kps.filter(function (kp) {
       return !!kp.isWeak;
     });
     var totalViews = kps.reduce(function (acc, kp) {
-      return acc + Math.round((kp.viewCount || 0) * clsScale);
+      return acc + (kp.viewCount || 0);
     }, 0);
     var totalWikiViews = kps.reduce(function (acc, kp) {
-      return acc + Math.round((kp.wikiViews || 0) * clsScale);
+      return acc + (kp.wikiViews || 0);
     }, 0);
     var totalAgentAsks = kps.reduce(function (acc, kp) {
-      return acc + Math.round((kp.agentAsks || 0) * clsScale);
+      return acc + (kp.agentAsks || 0);
     }, 0);
     var avgMastery =
       kps.length > 0
@@ -2871,60 +4694,112 @@
           )
         : 0;
     var maxKpViews = kps.reduce(function (mx, kp) {
-      return Math.max(mx, Math.round((kp.viewCount || 0) * clsScale));
+      return Math.max(mx, kp.viewCount || 0);
     }, 1);
 
-    var headerHtml =
-      '<div class="panel-head" style="margin-bottom:14px">' +
-      '  <div class="inline-actions" style="gap:12px;flex-wrap:wrap">' +
-      "    <h3>班级学情" +
-      (activeCls ? ' <span class="panel-count-tag">· ' + escapeHtml(activeCls.name) + "</span>" : "") +
-      "</h3>" +
-      '    <div class="ph-sorts" role="tablist" aria-label="班级学情视角切换">' +
-      '      <button type="button" class="ph-sort' +
-      (subMode === "overall" ? " active" : "") +
-      '" data-action="set-analytics-submode" data-mode="overall">总体知识点学情</button>' +
-      '      <button type="button" class="ph-sort' +
-      (subMode === "individual" ? " active" : "") +
-      '" data-action="set-analytics-submode" data-mode="individual">学生个人学情</button>' +
-      "    </div>" +
+    var pageHeadHtml =
+      '<div class="clean-page-head">' +
+      "  <div>" +
+      "    <h2>班级学情</h2>" +
+      '    <p class="muted">' +
+      escapeHtml(className) +
+      " · 交叉对照知识 Wiki 查阅频次、问答热度与代码掌握情况</p>" +
       "  </div>" +
       '  <div class="inline-actions">' +
-      '    <button type="button" class="outline compact-btn" data-action="ta-diagnose-analytics">🤖 让助教诊断薄弱知识点</button>' +
-      '    <button type="button" class="outline compact-btn" data-action="export-analytics-pdf">导出学情报告 PDF</button>' +
+      '    <button type="button" class="outline compact-btn" data-action="ta-diagnose-analytics">让助教诊断并商量补练 →</button>' +
+      '    <button type="button" class="outline compact-btn" data-action="export-analytics-pdf">导出报告 PDF</button>' +
+      '    <button type="button" class="primary" data-action="compose-from-weak-kps">按薄弱点组题</button>' +
       "  </div>" +
+      "</div>";
+
+    var kpiStripHtml =
+      '<div class="flat-kpi-strip">' +
+      '  <div class="flat-kpi-cell">' +
+      '    <div class="muted" style="font-size:12px">已解析知识点</div>' +
+      '    <strong class="mono" style="font-size:21px;display:block;margin-top:4px">' +
+      kps.length +
+      "</strong>" +
+      '    <span class="muted" style="font-size:11.5px">源自 ' +
+      matCount +
+      " 份知识文件</span>" +
+      "  </div>" +
+      '  <div class="flat-kpi-cell">' +
+      '    <div class="muted" style="font-size:12px">查阅与问答总频次</div>' +
+      '    <strong class="mono" style="font-size:21px;display:block;margin-top:4px">' +
+      formatNumber(totalViews) +
+      "</strong>" +
+      '    <span class="muted" style="font-size:11.5px">Wiki ' +
+      totalWikiViews +
+      " · 问答 " +
+      totalAgentAsks +
+      "</span>" +
+      "  </div>" +
+      '  <div class="flat-kpi-cell">' +
+      '    <div class="muted" style="font-size:12px">平均知识点掌握率</div>' +
+      '    <strong class="mono" style="font-size:21px;display:block;margin-top:4px">' +
+      avgMastery +
+      "%</strong>" +
+      '    <span class="muted" style="font-size:11.5px">代码规范、边界与内存安全</span>' +
+      "  </div>" +
+      '  <div class="flat-kpi-cell">' +
+      '    <div class="muted" style="font-size:12px">重点薄弱知识点</div>' +
+      '    <strong class="mono" style="font-size:21px;display:block;margin-top:4px;color:' +
+      (weakKps.length > 0 ? "#b42318" : "#16a34a") +
+      '">' +
+      weakKps.length +
+      "</strong>" +
+      '    <span class="muted" style="font-size:11.5px">' +
+      (weakKps.length > 0 ? "高查阅低掌握，建议巩固" : "本班整体掌握稳定") +
+      "</span>" +
+      "  </div>" +
+      "</div>";
+
+    var cardToolbarHtml =
+      '<div class="clean-card-toolbar">' +
+      '  <div class="ph-sorts" role="tablist" aria-label="班级学情视角切换">' +
+      '    <button type="button" class="ph-sort' +
+      (subMode === "overall" ? " active" : "") +
+      '" data-action="set-analytics-submode" data-mode="overall">总体知识点学情</button>' +
+      '    <button type="button" class="ph-sort' +
+      (subMode === "individual" ? " active" : "") +
+      '" data-action="set-analytics-submode" data-mode="individual">学生个人学情</button>' +
+      "  </div>" +
+      (subMode === "individual"
+        ? '<div class="toolbar-search-box">' +
+          '  <input id="analytics-search-input" placeholder="搜索姓名 / 学号" value="' +
+          escapeHtml(state.analyticsSearch || "") +
+          '">' +
+          '  <button type="button" class="outline" data-action="analytics-search-btn">搜索</button>' +
+          "</div>"
+        : '<span class="muted" style="font-size:12px">按薄弱表现筛选并直接发起针对性练习</span>') +
       "</div>";
 
     if (subMode === "overall") {
       if (kps.length === 0) {
         return (
-          '<section class="panel">' +
-          headerHtml +
-          '  <div class="syllabus-onboarding-card">' +
-          '    <div><h4 style="margin:0 0 4px">暂未解析课件知识点</h4><p class="muted" style="margin:0;font-size:13px">前往「知识库与 FAQ」上传 PPT / PDF / Markdown 课件，系统将自动解析静态知识 Wiki 与知识点学情维度。</p></div>' +
-          '    <button type="button" class="primary compact-primary" data-action="switch-course-subtab" data-subtab="knowledge">去上传课程课件 →</button>' +
-          "  </div>" +
-          "</section>"
+          "<div>" +
+          pageHeadHtml +
+          '<div class="clean-card" style="padding:24px;display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap">' +
+          '  <div><strong style="font-size:14.5px">暂未解析课件知识点</strong><p class="muted" style="margin:4px 0 0;font-size:13px">前往「课程知识库」上传 PPT / PDF / Markdown 文件，系统将自动解析静态知识 Wiki 与学情维度。</p></div>' +
+          '  <button type="button" class="primary compact-primary" data-action="switch-course-subtab" data-subtab="knowledge">去上传知识文件 →</button>' +
+          "</div>" +
+          "</div>"
         );
       }
 
       var kpRowsHtml = kps
         .map(function (kp) {
-          var vCount = Math.round((kp.viewCount || 0) * clsScale);
-          var wViews = Math.round((kp.wikiViews || 0) * clsScale);
-          var aAsks = Math.round((kp.agentAsks || 0) * clsScale);
+          var vCount = kp.viewCount || 0;
+          var wViews = kp.wikiViews || 0;
+          var aAsks = kp.agentAsks || 0;
           var freqPct = Math.max(12, Math.round((vCount / Math.max(maxKpViews, 1)) * 100));
           var mPct = kp.masteryPct || 0;
           var mCls = mPct >= 80 ? "high" : mPct >= 65 ? "mid" : "low";
-          var weakStuCnt = activeCls
-            ? (kp.weakStudentNos || []).filter(function (no) {
-                return !!scopedNoMap[no];
-              }).length
-            : (kp.weakStudentNos || []).length;
+          var weakStuCnt = (kp.weakStudentNos || []).length;
 
           return (
             "<tr>" +
-            '  <td style="padding:9px 8px">' +
+            '  <td style="padding:10px 10px">' +
             '    <div class="muted" style="font-size:11px">' +
             escapeHtml(kp.chapter || "课程章节") +
             "</div>" +
@@ -2935,7 +4810,7 @@
             escapeHtml(kp.sourceMaterial || "课程课件") +
             "</div>" +
             "  </td>" +
-            '  <td style="padding:9px 8px;width:122px">' +
+            '  <td style="padding:10px 10px;width:124px">' +
             '    <div class="freq-heat-bar"><span class="freq-heat-fill" style="width:' +
             freqPct +
             '%"></span></div>' +
@@ -2947,7 +4822,7 @@
             aAsks +
             "</div>" +
             "  </td>" +
-            '  <td style="padding:9px 8px">' +
+            '  <td style="padding:10px 10px">' +
             '    <div class="mastery-bar-wrap" style="min-width:96px">' +
             '      <div class="mastery-bar-track"><span class="mastery-bar-fill ' +
             mCls +
@@ -2962,12 +4837,12 @@
             escapeHtml(kp.dimensionNote || "代码规范与边界条件表现正常") +
             "</div>" +
             "  </td>" +
-            '  <td style="padding:9px 8px;white-space:nowrap">' +
+            '  <td style="padding:10px 10px;white-space:nowrap">' +
             (kp.isWeak
-              ? '<span class="badge warning">重点薄弱 · ' + weakStuCnt + "人</span>"
-              : '<span class="badge active">掌握良好</span>') +
+              ? '<span class="status-dot-label"><i class="dot-amber"></i>重点薄弱 · ' + weakStuCnt + "人</span>"
+              : '<span class="status-dot-label"><i class="dot-green"></i>掌握良好</span>') +
             "  </td>" +
-            '  <td class="act-col" style="padding:9px 8px;white-space:nowrap">' +
+            '  <td class="act-col" style="padding:10px 10px;white-space:nowrap">' +
             '    <button type="button" class="outline compact-btn" data-action="compose-from-single-kp" data-kp-id="' +
             escapeHtml(kp.id) +
             '">按此点组题</button>' +
@@ -2978,71 +4853,20 @@
         .join("");
 
       return (
-        '<section class="panel">' +
-        headerHtml +
-        '  <div class="student-grades-summary" style="margin:0 0 14px">' +
-        '    <div class="sg-stat">' +
-        '      <span class="muted" style="font-size:11.5px">已解析知识点数</span>' +
-        '      <strong class="mono" style="font-size:20px;color:var(--ink)">' +
-        kps.length +
-        "</strong>" +
-        '      <span class="muted" style="font-size:11px">源自 ' +
-        matCount +
-        " 份课程课件</span>" +
-        "    </div>" +
-        '    <div class="sg-stat">' +
-        '      <span class="muted" style="font-size:11.5px">知识点查看与问答总频次</span>' +
-        '      <strong class="mono" style="font-size:20px;color:var(--blue)">' +
-        formatNumber(totalViews) +
-        "</strong>" +
-        '      <span class="muted" style="font-size:11px">Wiki ' +
-        totalWikiViews +
-        " · 问答 " +
-        totalAgentAsks +
-        "</span>" +
-        "    </div>" +
-        '    <div class="sg-stat">' +
-        '      <span class="muted" style="font-size:11.5px">平均知识点掌握率</span>' +
-        '      <strong class="mono" style="font-size:20px;color:var(--ink)">' +
-        avgMastery +
-        "%</strong>" +
-        '      <span class="muted" style="font-size:11px">结合代码、边界与内存安全</span>' +
-        "    </div>" +
-        '    <div class="sg-stat">' +
-        '      <span class="muted" style="font-size:11.5px">重点薄弱知识点数</span>' +
-        '      <strong class="mono" style="font-size:20px;color:' +
-        (weakKps.length > 0 ? "#b42318" : "var(--green)") +
-        '">' +
-        weakKps.length +
-        "</strong>" +
-        '      <span class="muted" style="font-size:11px">' +
-        (weakKps.length > 0 ? "高查阅 + 低掌握，建议巩固" : "全班整体掌握稳定") +
-        "</span>" +
-        "    </div>" +
-        "  </div>" +
-        (weakKps.length > 0
-          ? '<div class="gradebook-scope-bar">' +
-            "  <div>已识别 <strong>" +
-            weakKps.length +
-            "</strong> 个高频困惑且掌握偏低知识点（" +
-            weakKps
-              .map(function (w) {
-                return "《" + escapeHtml(w.title.slice(0, 18)) + "》";
-              })
-              .join("、") +
-            "）</div>" +
-            '  <button type="button" class="primary compact-primary" data-action="compose-from-weak-kps">🤖 按班级薄弱知识点一键组题 →</button>' +
-            "</div>"
-          : "") +
+        "<div>" +
+        pageHeadHtml +
+        kpiStripHtml +
+        '<div class="clean-card">' +
+        cardToolbarHtml +
         '  <div class="table-scroll">' +
         '    <table class="data-table">' +
         "      <thead>" +
         "        <tr>" +
-        '          <th style="padding:9px 8px">章节 / 知识点</th>' +
-        '          <th style="padding:9px 8px;white-space:nowrap">查看与问答频次</th>' +
-        '          <th style="padding:9px 8px">知识点掌握情况</th>' +
-        '          <th style="padding:9px 8px;white-space:nowrap">诊断状态</th>' +
-        '          <th class="act-col" style="padding:9px 8px;white-space:nowrap">操作</th>' +
+        '          <th style="padding:10px 10px">章节 / 知识点</th>' +
+        '          <th style="padding:10px 10px;white-space:nowrap">查看与问答频次</th>' +
+        '          <th style="padding:10px 10px">知识点掌握情况</th>' +
+        '          <th style="padding:10px 10px;white-space:nowrap">诊断状态</th>' +
+        '          <th class="act-col" style="padding:10px 10px;white-space:nowrap">操作</th>' +
         "        </tr>" +
         "      </thead>" +
         "      <tbody>" +
@@ -3050,15 +4874,16 @@
         "      </tbody>" +
         "    </table>" +
         "  </div>" +
-        "</section>"
+        "</div>" +
+        "</div>"
       );
     }
 
-    var stuRows = buildStudentAnalyticsRows(course, state.courseClassFilter || "all");
+    var stuRows = buildStudentAnalyticsRows(course);
     var qAna = (state.analyticsSearch || "").trim().toLowerCase();
     var filteredStuRows = stuRows.filter(function (sr) {
       if (!qAna) return true;
-      return (sr.name + " " + sr.studentNo + " " + sr.className).toLowerCase().indexOf(qAna) !== -1;
+      return (sr.name + " " + sr.studentNo).toLowerCase().indexOf(qAna) !== -1;
     });
 
     var stuRowsHtml =
@@ -3067,8 +4892,8 @@
         : filteredStuRows
             .map(function (sr) {
               var masteryCellHtml = !sr.hasJoinedCode
-                ? '<span class="badge warning">白名单待进班</span>'
-                : '<div class="mastery-bar-wrap">' +
+                ? '<span class="status-dot-label"><i class="dot-amber"></i>待进班</span>'
+                : '<div class="mastery-bar-wrap" style="min-width:90px">' +
                   '  <div class="mastery-bar-track"><span class="mastery-bar-fill ' +
                   (sr.avgMastery >= 80 ? "high" : sr.avgMastery >= 65 ? "mid" : "low") +
                   '" style="width:' +
@@ -3085,43 +4910,38 @@
                   "</div>";
 
               var weakDescHtml = !sr.hasJoinedCode
-                ? '<span class="muted">输入班级码进班后开始采集学情</span>'
+                ? '<span class="muted" style="font-size:12px">输班级码进班后采集</span>'
                 : sr.weakItems.length === 0
-                ? '<span class="badge active">各知识点掌握稳定</span>'
+                ? '<span class="status-dot-label"><i class="dot-green"></i>掌握稳定</span>'
                 : sr.weakItems
                     .map(function (wi) {
-                      return '<span class="badge warning" style="margin:2px 4px 2px 0">' + escapeHtml(wi.kp.title.slice(0, 14)) + "</span>";
+                      return '<span class="badge warning" style="margin:2px 4px 2px 0">' + escapeHtml(wi.kp.title.slice(0, 12)) + "</span>";
                     })
                     .join("");
 
               return (
                 "<tr>" +
-                "  <td>" +
-                '    <div style="font-weight:650">' +
+                '  <td style="padding:9px 8px;font-weight:650">' +
                 escapeHtml(sr.name) +
-                "</div>" +
-                '    <div class="muted mono" style="font-size:11px">' +
-                escapeHtml(sr.studentNo) +
-                "</div>" +
                 "  </td>" +
-                "  <td>" +
-                escapeHtml(sr.className) +
-                "</td>" +
-                '  <td class="mono" style="font-size:12px">' +
+                '  <td class="mono" style="padding:9px 8px;font-size:12px;white-space:nowrap">' +
+                escapeHtml(sr.studentNo) +
+                "  </td>" +
+                '  <td class="mono" style="padding:9px 8px;font-size:12px;white-space:nowrap">' +
                 (sr.hasJoinedCode
-                  ? "共 " + sr.totalFreq + ' 次<div class="muted" style="font-size:11px">Wiki ' + sr.totalWiki + " · 问答 " + sr.totalAsks + "</div>"
+                  ? "共 " + sr.totalFreq + ' 次<div class="muted" style="font-size:11px">W' + sr.totalWiki + " / 问" + sr.totalAsks + "</div>"
                   : '<span class="muted">0 次</span>') +
                 "</td>" +
-                "  <td>" +
+                '  <td style="padding:9px 8px">' +
                 masteryCellHtml +
                 "</td>" +
-                "  <td>" +
+                '  <td style="padding:9px 8px">' +
                 weakDescHtml +
                 "</td>" +
-                '  <td class="act-col">' +
+                '  <td class="act-col" style="padding:9px 8px;white-space:nowrap">' +
                 '    <button type="button" class="outline compact-btn" data-action="open-student-analytics-modal" data-student-no="' +
                 escapeHtml(sr.studentNo) +
-                '">个人学情报告</button>' +
+                '">个人报告</button>' +
                 "  </td>" +
                 "</tr>"
               );
@@ -3129,29 +4949,21 @@
             .join("");
 
     return (
-      '<section class="panel">' +
-      headerHtml +
-      '  <div class="member-toolbar">' +
-      '    <div class="muted" style="font-size:12.5px">共 <strong>' +
-      filteredStuRows.length +
-      "</strong> 名学生（支持点开个人报告查看各知识点明细并定向布置强化作业）</div>" +
-      '    <div class="toolbar-search-box">' +
-      '      <input id="analytics-search-input" placeholder="搜索姓名 / 学号 / 班级" value="' +
-      escapeHtml(state.analyticsSearch || "") +
-      '">' +
-      '      <button type="button" class="outline" data-action="analytics-search-btn">搜索</button>' +
-      "    </div>" +
-      "  </div>" +
+      "<div>" +
+      pageHeadHtml +
+      kpiStripHtml +
+      '<div class="clean-card">' +
+      cardToolbarHtml +
       '  <div class="table-scroll">' +
       '    <table class="data-table">' +
       "      <thead>" +
       "        <tr>" +
-      "          <th>学生</th>" +
-      "          <th>教学班</th>" +
-      "          <th>Wiki 查阅 &amp; 问答频次</th>" +
-      "          <th>知识点掌握概况</th>" +
-      "          <th>薄弱知识点与规范短板</th>" +
-      '          <th class="act-col">操作</th>' +
+      '          <th style="padding:9px 8px">学生</th>' +
+      '          <th style="padding:9px 8px">学号</th>' +
+      '          <th style="padding:9px 8px;white-space:nowrap">查阅与问答</th>' +
+      '          <th style="padding:9px 8px">掌握概况</th>' +
+      '          <th style="padding:9px 8px">薄弱知识点</th>' +
+      '          <th class="act-col" style="padding:9px 8px">操作</th>' +
       "        </tr>" +
       "      </thead>" +
       "      <tbody>" +
@@ -3159,326 +4971,294 @@
       "      </tbody>" +
       "    </table>" +
       "  </div>" +
-      "</section>"
+      "</div>" +
+      "</div>"
     );
   }
 
-  function renderCourseKnowledgeAndFaqPanel(course) {
+  function renderCourseKnowledgePanel(course) {
     var ast = getCourseAssistant(course);
     var mats = ast.materials || [];
     var kps = getCourseKnowledgePoints(course);
+    var selFile = state.selectedKbFile || "all";
+    if (
+      selFile !== "all" &&
+      !mats.some(function (m) {
+        return m.name === selFile;
+      })
+    ) {
+      selFile = "all";
+      state.selectedKbFile = "all";
+    }
 
-    var matRowsHtml =
-      mats.length === 0
-        ? '<tr><td colspan="4" class="muted">本课暂未上传课件，拖拽或点击上方上传 PPT / PDF / Markdown 即可同步构建 RAG 知识库与静态 Wiki。</td></tr>'
-        : mats
-            .map(function (m, idx) {
+    var filteredKps =
+      selFile === "all"
+        ? kps
+        : kps.filter(function (kp) {
+            return kp.sourceMaterial === selFile;
+          });
+
+    var fileItemsHtml =
+      '<div class="kb-file-item' +
+      (selFile === "all" ? " active" : "") +
+      '" role="button" tabindex="0" data-action="select-kb-file" data-file-name="all">' +
+      "  <div>" +
+      '    <strong style="font-size:13px">全部知识文件 (' +
+      mats.length +
+      ")</strong>" +
+      '    <div class="muted" style="font-size:11.5px;margin-top:2px">共解析 ' +
+      kps.length +
+      " 个 Wiki 章节</div>" +
+      "  </div>" +
+      "</div>" +
+      mats
+        .map(function (m, idx) {
+          var isAct = selFile === m.name;
+          var linkedKpCnt = kps.filter(function (kp) {
+            return kp.sourceMaterial === m.name;
+          }).length;
+          return (
+            '<div class="kb-file-item' +
+            (isAct ? " active" : "") +
+            '" role="button" tabindex="0" data-action="select-kb-file" data-file-name="' +
+            escapeHtml(m.name) +
+            '">' +
+            '  <div style="min-width:0;flex:1">' +
+            '    <div style="font-size:12.5px;font-weight:600;word-break:break-word">' +
+            escapeHtml(m.name) +
+            "</div>" +
+            '    <div class="muted" style="font-size:11px;margin-top:2px">' +
+            escapeHtml((m.type || "课程文档") + (m.size ? " · " + m.size : "")) +
+            " · " +
+            linkedKpCnt +
+            " 条 Wiki</div>" +
+            "  </div>" +
+            '  <button type="button" class="ghost compact-btn" style="height:24px;padding:0 6px;font-size:11px;flex-shrink:0" data-action="remove-course-material" data-mat-idx="' +
+            idx +
+            '">移除</button>' +
+            "</div>"
+          );
+        })
+        .join("");
+
+    var wikiArticlesHtml =
+      filteredKps.length === 0
+        ? '<div class="muted" style="font-size:13px;padding:24px 0">该知识文件暂未解析出 Wiki 条目，或请点击左侧上传/拖拽课程文档。</div>'
+        : filteredKps
+            .map(function (kp) {
+              return (
+                '<article class="kb-wiki-article">' +
+                '  <div class="flex-between" style="gap:10px;flex-wrap:wrap">' +
+                "    <div>" +
+                '      <div class="muted" style="font-size:11.5px">' +
+                escapeHtml(kp.chapter || "课程章节") +
+                "</div>" +
+                '      <h4 style="margin:3px 0 0;font-size:15px;font-weight:700">' +
+                escapeHtml(kp.title) +
+                "</h4>" +
+                "    </div>" +
+                '    <button type="button" class="outline compact-btn" data-action="compose-from-single-kp" data-kp-id="' +
+                escapeHtml(kp.id) +
+                '">按此点组题</button>' +
+                "  </div>" +
+                '  <p style="margin:8px 0;font-size:13px;line-height:1.6;color:#334155">' +
+                escapeHtml(kp.wikiSummary) +
+                "</p>" +
+                '  <div class="muted mono" style="font-size:11.5px">来源文件：' +
+                escapeHtml(kp.sourceMaterial || "课程知识文档") +
+                " · 查阅 " +
+                (kp.viewCount || 0) +
+                " 次（Wiki " +
+                (kp.wikiViews || 0) +
+                " · 问答 " +
+                (kp.agentAsks || 0) +
+                "）</div>" +
+                "</article>"
+              );
+            })
+            .join("");
+
+    return (
+      "<div>" +
+      '  <div class="clean-page-head">' +
+      "    <div>" +
+      "      <h2>课程知识库</h2>" +
+      '      <p class="muted">上传课件、实验指导或说明文档，自动构建 RAG 问答检索边界并同步生成静态知识 Wiki</p>' +
+      "    </div>" +
+      '    <div class="inline-actions">' +
+      '      <input type="file" id="course-material-file" accept=".ppt,.pptx,.pdf,.md,.cpp,.py,.zip" style="display:none">' +
+      '      <button type="button" class="primary" data-action="course-upload-material">＋ 上传知识文件</button>' +
+      "    </div>" +
+      "  </div>" +
+      '  <div class="kb-master-detail">' +
+      '    <div class="kb-file-sidebar">' +
+      '      <div class="kb-mini-dropzone" id="courseware-dropzone" role="button" tabindex="0" data-action="course-upload-material">' +
+      '        <strong style="display:block;font-size:12px;color:#334155">拖拽文件至此或点击上传</strong>' +
+      '        <span style="font-size:11px">支持 PPT / PDF / Markdown</span>' +
+      "      </div>" +
+      fileItemsHtml +
+      "    </div>" +
+      '    <div class="kb-wiki-reader">' +
+      '      <div class="flex-between" style="padding-bottom:14px;margin-bottom:16px;border-bottom:1px solid #eef1f6;flex-wrap:wrap;gap:10px">' +
+      "        <div>" +
+      '          <strong style="font-size:14.5px">' +
+      (selFile === "all" ? "全部知识文件 · 静态知识 Wiki" : escapeHtml(selFile) + " · 解析 Wiki") +
+      "</strong>" +
+      '          <div class="muted" style="font-size:12px;margin-top:2px">学生端在 DSH 查阅静态 Wiki 与向课程智能体提问共用此文件来源</div>' +
+      "        </div>" +
+      '        <div class="inline-actions">' +
+      (selFile !== "all"
+        ? '<button type="button" class="outline compact-btn" data-action="draft-from-material" data-mat-name="' +
+          escapeHtml(selFile) +
+          '">按此文件组题</button>'
+        : '<button type="button" class="outline compact-btn" data-action="assistant-import-syllabus">按大纲拆解实验计划</button>') +
+      "        </div>" +
+      "      </div>" +
+      wikiArticlesHtml +
+      "    </div>" +
+      "  </div>" +
+      "</div>"
+    );
+  }
+
+  function renderCourseClassesPanel(course) {
+    var className = getCourseClassName(course);
+    var subjectName = getCourseSubject(course);
+    var classCode = getCourseClassCode(course);
+    var allRoster = getCourseRosterRecords(course);
+    var joinedOnlyCnt = allRoster.filter(function (s) {
+      return !!s.hasJoinedCode;
+    }).length;
+    var pendingOnlyCnt = allRoster.filter(function (s) {
+      return !s.hasJoinedCode;
+    }).length;
+    var rosterFilter = state.joinedRosterFilter || "all";
+    if (["all", "joined", "pending"].indexOf(rosterFilter) === -1) {
+      rosterFilter = "all";
+      state.joinedRosterFilter = "all";
+    }
+    var filteredRoster = allRoster.filter(function (s) {
+      if (rosterFilter === "joined") return !!s.hasJoinedCode;
+      if (rosterFilter === "pending") return !s.hasJoinedCode;
+      return true;
+    });
+
+    var importBoxHtml = state.showRosterImportBox
+      ? '<div class="target-student-picker" style="margin:12px 16px">' +
+        '  <div class="flex-between" style="flex-wrap:wrap;gap:8px">' +
+        '    <strong style="font-size:12.5px">导入教务学生名单（每行：学号 姓名）</strong>' +
+        '    <button type="button" class="outline compact-btn" data-action="fill-sample-roster">填入示例名单</button>' +
+        "  </div>" +
+        '  <textarea id="roster-import-textarea" rows="3" style="font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12px" placeholder="例如：&#10;2025001122 陈思远&#10;2025001135 刘星宇">' +
+        escapeHtml(state.rosterImportText || "") +
+        "</textarea>" +
+        '  <div class="inline-actions" style="justify-content:flex-end">' +
+        '    <button type="button" class="ghost compact-btn" data-action="toggle-roster-import">取消</button>' +
+        '    <button type="button" class="primary compact-primary" data-action="confirm-roster-import">确认导入名单</button>' +
+        "  </div>" +
+        "</div>"
+      : "";
+
+    var rosterRowsHtml =
+      filteredRoster.length === 0
+        ? '<tr><td colspan="5" class="muted">当前筛选下暂无学生名单，可点击右上角「＋ 导入教务名单」。</td></tr>'
+        : filteredRoster
+            .map(function (stu) {
               return (
                 "<tr>" +
-                '  <td><strong class="mono" style="font-size:12.5px">📄 ' +
-                escapeHtml(m.name) +
-                "</strong></td>" +
-                '  <td><span class="badge">' +
-                escapeHtml(m.type || "课程课件") +
-                "</span></td>" +
-                '  <td><span class="badge active">✓ RAG 向量库 &amp; 静态 Wiki 已同步</span></td>' +
-                '  <td class="act-col">' +
-                '    <div class="table-actions-right">' +
-                '      <button type="button" class="primary compact-primary" data-action="draft-from-material" data-mat-name="' +
-                escapeHtml(m.name) +
-                '">按此课件组题 →</button>' +
-                '      <button type="button" class="outline compact-btn" data-action="remove-course-material" data-mat-idx="' +
-                idx +
-                '">移除</button>' +
-                "    </div>" +
+                '  <td class="mono">' +
+                escapeHtml(stu.studentNo) +
+                "</td>" +
+                '  <td style="font-weight:650">' +
+                escapeHtml(stu.name) +
+                "</td>" +
+                "  <td>" +
+                (stu.hasJoinedCode
+                  ? '<span class="status-dot-label"><i class="dot-green"></i>已进班</span>'
+                  : '<span class="status-dot-label"><i class="dot-amber"></i>待进班（待输入班级码）</span>') +
                 "  </td>" +
+                '  <td class="muted" style="font-size:12px">' +
+                escapeHtml(stu.source || "教务名单导入") +
+                "</td>" +
+                '  <td class="mono">' +
+                (stu.submittedTasksCount || 0) +
+                " 次</td>" +
                 "</tr>"
               );
             })
             .join("");
 
-    var chapterOrder = [];
-    var chapterGroups = {};
-    kps.forEach(function (kp) {
-      var ch = kp.chapter || "其他章节";
-      if (!chapterGroups[ch]) {
-        chapterGroups[ch] = [];
-        chapterOrder.push(ch);
-      }
-      chapterGroups[ch].push(kp);
-    });
-
-    var wikiTreeHtml =
-      chapterOrder.length === 0
-        ? '<p class="muted" style="margin:12px 0 0;font-size:12.5px">上传课程课件后，系统将自动解析章节、核心要点与静态知识 Wiki 树。</p>'
-        : '<div style="display:flex;flex-direction:column;gap:10px;margin-top:14px">' +
-          '  <div class="flex-between" style="flex-wrap:wrap;gap:8px">' +
-          '    <strong style="font-size:13.5px">已解析静态知识 Wiki 章节树（' +
-          kps.length +
-          " 个知识点）</strong>" +
-          '    <span class="muted" style="font-size:12px">学生端在 DSH 查阅知识 Wiki 与向本课 Agent 提问共用同一份知识来源</span>' +
-          "  </div>" +
-          chapterOrder
-            .map(function (chName) {
-              var chItems = chapterGroups[chName];
-              return (
-                '<div class="wiki-chapter-card">' +
-                '  <div class="flex-between">' +
-                '    <strong style="font-size:13px">' +
-                escapeHtml(chName) +
-                "</strong>" +
-                '    <span class="badge">' +
-                chItems.length +
-                " 个知识点</span>" +
-                "  </div>" +
-                chItems
-                  .map(function (kp) {
-                    return (
-                      '<div class="wiki-kp-row">' +
-                      '  <div style="flex:1;min-width:220px">' +
-                      '    <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">' +
-                      '      <strong style="font-size:12.5px">' +
-                      escapeHtml(kp.title) +
-                      "</strong>" +
-                      '      <span class="badge active" style="font-size:10.5px">✓ RAG &amp; Wiki 已同步</span>' +
-                      "    </div>" +
-                      '    <div class="muted" style="font-size:12px;margin-top:4px;line-height:1.45">' +
-                      escapeHtml(kp.wikiSummary) +
-                      "</div>" +
-                      '    <div class="muted mono" style="font-size:11px;margin-top:4px">来源：' +
-                      escapeHtml(kp.sourceMaterial || "课程课件") +
-                      " · 累计查看 " +
-                      (kp.viewCount || 0) +
-                      " 次（Wiki " +
-                      (kp.wikiViews || 0) +
-                      " · 问答 " +
-                      (kp.agentAsks || 0) +
-                      "）</div>" +
-                      "  </div>" +
-                      '  <button type="button" class="outline compact-btn" data-action="compose-from-single-kp" data-kp-id="' +
-                      escapeHtml(kp.id) +
-                      '">按此点组题 →</button>' +
-                      "</div>"
-                    );
-                  })
-                  .join("") +
-                "</div>"
-              );
-            })
-            .join("") +
-          "</div>";
-
-    var upperKnowledgeHtml =
-      '<section class="panel" style="margin-bottom:16px">' +
-      '  <div class="panel-head">' +
-      '    <div><h3>课程课件与静态知识 Wiki <span class="panel-count-tag">' +
-      mats.length +
-      " 份课件 · " +
-      kps.length +
-      " 知识点</span></h3></div>" +
-      '    <div class="inline-actions">' +
-      '      <input type="file" id="course-material-file" accept=".ppt,.pptx,.pdf,.md,.cpp,.py,.zip" style="display:none">' +
-      '      <button type="button" class="outline compact-btn" data-action="assistant-import-syllabus">按大纲拆解实验草稿计划</button>' +
-      "    </div>" +
-      "  </div>" +
-      '  <div class="courseware-dropzone" id="courseware-dropzone" style="margin-bottom:14px">' +
-      "    <div>" +
-      '      <strong style="font-size:13.5px">拖拽 PPT / PDF / Markdown 课件至此上传</strong>' +
-      '      <div class="muted" style="font-size:12.5px;margin-top:3px">一份数据两种用法：构建独立 RAG 知识库限定问答边界，并同步生成静态知识 Wiki</div>' +
-      "    </div>" +
-      '    <button type="button" class="primary compact-primary" data-action="course-upload-material">＋ 上传课程资料</button>' +
-      "  </div>" +
-      '  <div class="table-scroll">' +
-      '    <table class="data-table">' +
-      "      <thead>" +
-      "        <tr>" +
-      "          <th>资料文件名</th>" +
-      "          <th>资料类型</th>" +
-      "          <th>同步状态</th>" +
-      '          <th class="act-col">操作</th>' +
-      "        </tr>" +
-      "      </thead>" +
-      "      <tbody>" +
-      matRowsHtml +
-      "      </tbody>" +
-      "    </table>" +
-      "  </div>" +
-      wikiTreeHtml +
-      "</section>";
-
-    return upperKnowledgeHtml + renderCourseQaPanel(course);
-  }
-
-  function renderCourseQaPanel(course) {
-    var faqs = Array.isArray(course.qaFaq) ? course.qaFaq : [];
-    var clusters = Array.isArray(course.qaHotClusters) ? course.qaHotClusters : [];
-    var q = (state.courseQaSearch || "").trim().toLowerCase();
-
-    var filteredFaqs = faqs.filter(function (f) {
-      if (!q) return true;
-      return ((f.title || "") + " " + (f.rule || "")).toLowerCase().indexOf(q) !== -1;
-    });
-
-    var newFaqFormHtml = state.showNewFaqForm
-      ? '<div class="qa-reply-box" style="margin-bottom:14px">' +
-        '  <div class="flex-between" style="flex-wrap:wrap;gap:8px">' +
-        '    <strong style="font-size:13px">新增课程答疑 FAQ（保存后实时同步学生端 DSH 答疑室）</strong>' +
-        "  </div>" +
-        '  <div class="form-grid" style="margin-top:6px">' +
-        '    <input id="new-faq-title-input" placeholder="问题或口径标题（如：跨平台编译与 ASan 要求）">' +
-        '    <input id="new-faq-rule-input" placeholder="统一答复内容（助教回答同类提问时直接遵循）">' +
-        "  </div>" +
-        '  <div class="inline-actions" style="justify-content:flex-end;margin-top:8px">' +
-        '    <button type="button" class="ghost compact-btn" data-action="toggle-new-faq-form">取消</button>' +
-        '    <button type="button" class="primary compact-primary" data-action="add-inline-faq">保存 FAQ</button>' +
-        "  </div>" +
-        "</div>"
-      : "";
-
-    var faqListHtml =
-      filteredFaqs.length === 0
-        ? '<p class="muted" style="font-size:12.5px;margin:0">暂无匹配的课程 FAQ 口径，可点击右上角「＋ 新增 FAQ」或让助教从下方高频提问一键提炼。</p>'
-        : '<div class="faq-card-grid">' +
-          filteredFaqs
-            .map(function (f) {
-              if (state.editingFaqId === f.id) {
-                return (
-                  '<div class="faq-entry-card">' +
-                  '  <input id="edit-faq-title-input" value="' +
-                  escapeHtml(f.title || "") +
-                  '" placeholder="FAQ 标题">' +
-                  '  <textarea id="edit-faq-rule-input" rows="2" style="width:100%" placeholder="FAQ 统一答复内容">' +
-                  escapeHtml(f.rule || "") +
-                  "</textarea>" +
-                  '  <div class="inline-actions" style="justify-content:flex-end">' +
-                  '    <button type="button" class="ghost compact-btn" data-action="cancel-edit-faq">取消</button>' +
-                  '    <button type="button" class="primary compact-primary" data-action="save-edit-faq" data-faq-id="' +
-                  escapeHtml(f.id) +
-                  '">保存</button>' +
-                  "  </div>" +
-                  "</div>"
-                );
-              }
-              return (
-                '<div class="faq-entry-card">' +
-                '  <div class="faq-entry-head">' +
-                '    <div class="flex-gap">' +
-                '      <strong style="font-size:13.5px">' +
-                escapeHtml(f.title || "课程答疑口径") +
-                "</strong>" +
-                '      <span class="badge active">生效中</span>' +
-                '      <span class="muted" style="font-size:11.5px">' +
-                escapeHtml((f.updatedAt || "刚刚") + (f.source ? " · " + f.source : "")) +
-                "</span>" +
-                "    </div>" +
-                '    <div class="inline-actions">' +
-                '      <button type="button" class="outline compact-btn" data-action="start-edit-faq" data-faq-id="' +
-                escapeHtml(f.id) +
-                '">编辑</button>' +
-                '      <button type="button" class="outline compact-btn" data-action="delete-faq-item" data-faq-id="' +
-                escapeHtml(f.id) +
-                '">删除</button>' +
-                "    </div>" +
-                "  </div>" +
-                '  <div style="font-size:13px;line-height:1.6;color:var(--ink)">' +
-                escapeHtml(f.rule || "") +
-                "</div>" +
-                "</div>"
-              );
-            })
-            .join("") +
-          "</div>";
-
-    var clustersListHtml =
-      clusters.length === 0
-        ? '<p class="muted" style="font-size:12.5px;margin:0">学生开始在 DSH 提问后，系统将自动聚类高频共性疑问。</p>'
-        : '<div class="qa-list">' +
-          clusters
-            .map(function (hc) {
-              var coveredFaq = hc.coveredByFaqId
-                ? faqs.find(function (f) {
-                    return f.id === hc.coveredByFaqId;
-                  })
-                : null;
-              var isUncovered = !coveredFaq;
-              var statusBadgesHtml = coveredFaq
-                ? '<span class="badge active">✓ 已由 FAQ《' + escapeHtml(coveredFaq.title) + "》覆盖</span>"
-                : (hc.citedRef
-                    ? '<span class="badge info">📚 已引用课件自动导学（' + escapeHtml(hc.citedRef) + "）</span> "
-                    : "") + '<span class="badge warning">未设专属 FAQ 口径</span>';
-              return (
-                '<div class="qa-cluster-item' +
-                (isUncovered ? " uncovered" : "") +
-                '">' +
-                '  <div style="flex:1;min-width:260px">' +
-                '    <div class="flex-gap" style="margin-bottom:5px">' +
-                '      <strong style="font-size:13px">' +
-                escapeHtml(hc.question) +
-                "</strong>" +
-                '      <span class="badge">累计 ' +
-                (hc.askCount || 0) +
-                " 人次提问</span>" +
-                "    </div>" +
-                '    <div class="flex-gap">' +
-                statusBadgesHtml +
-                "    </div>" +
-                "  </div>" +
-                '  <div>' +
-                (isUncovered
-                  ? '<button type="button" class="outline compact-btn" data-action="ta-cluster-to-faq" data-cluster-id="' +
-                    escapeHtml(hc.id) +
-                    '">🤖 让助教生成 FAQ</button>'
-                  : '<span class="muted" style="font-size:12px">已覆盖</span>') +
-                "  </div>" +
-                "</div>"
-              );
-            })
-            .join("") +
-          "</div>";
-
     return (
-      '<section class="panel">' +
-      '  <div class="panel-head">' +
+      "<div>" +
+      '  <div class="clean-page-head">' +
       "    <div>" +
-      '      <h3>本课答疑 FAQ 知识库 <span class="panel-count-tag">' +
-      faqs.length +
-      " 条生效中</span></h3>" +
-      '      <p class="muted" style="margin:3px 0 0;font-size:12px">AI 助教在学生端答疑时自动遵循以下口径，避免重复回答共性问题</p>' +
+      "      <h2>班级名单</h2>" +
+      '      <p class="muted">' +
+      escapeHtml(className) +
+      "（" +
+      escapeHtml(subjectName) +
+      "）· 管理本班 6 位班级码邀请与教务学生名单</p>" +
       "    </div>" +
       '    <div class="inline-actions">' +
-      '      <button type="button" class="outline compact-btn" data-action="ta-extract-faq-from-questions">🤖 让助教从高频提问提炼 FAQ</button>' +
-      '      <button type="button" class="primary compact-primary" data-action="toggle-new-faq-form">' +
-      (state.showNewFaqForm ? "收起新增" : "＋ 新增 FAQ") +
-      "</button>" +
+      '      <button type="button" class="primary" data-action="toggle-roster-import">＋ 导入教务名单</button>' +
       "    </div>" +
       "  </div>" +
-      newFaqFormHtml +
-      (faqs.length > 0
-        ? '  <div class="member-toolbar" style="margin-bottom:12px">' +
-          '    <span class="muted" style="font-size:12px">置顶同步至学生端 DSH《' +
-          escapeHtml(cleanCourseTitle(course.name)) +
-          '》答疑室</span>' +
-          '    <div class="toolbar-search-box">' +
-          '      <input id="qa-search-input" placeholder="搜索 FAQ 标题或内容" value="' +
-          escapeHtml(state.courseQaSearch || "") +
-          '">' +
-          '      <button type="button" class="outline" data-action="qa-search-btn">搜索</button>' +
-          "    </div>" +
-          "  </div>"
-        : "") +
-      faqListHtml +
-      "</section>" +
-      '<section class="panel">' +
-      '  <div class="panel-head">' +
-      '    <div><h3>近期学生高频提问统计 <span class="panel-count-tag">共 ' +
-      clusters.length +
-      " 类高频问题</span></h3></div>" +
-      '    <div class="inline-actions">' +
-      '      <button type="button" class="outline compact-btn" data-action="ta-generate-qa-outline">🤖 生成 5 分钟课堂讲评提纲</button>' +
+      '  <div class="sibling-sync-bar" style="margin-top:0;margin-bottom:14px">' +
+      '    <div class="class-code-inline">' +
+      '      <span style="font-weight:650">本班班级码：</span>' +
+      "      <code>" +
+      escapeHtml(classCode) +
+      "</code>" +
+      '      <button type="button" data-action="copy-text" data-copy="' +
+      escapeHtml(buildClassInviteText(course)) +
+      '">复制班级码邀请</button>' +
+      "    </div>" +
+      '    <span class="muted" style="font-size:12px">学生凭此 6 位班级码在定制版 DSH 加入本班并同步作业</span>' +
+      "  </div>" +
+      '  <div class="clean-card">' +
+      '    <div class="clean-card-toolbar">' +
+      '      <div class="ph-sorts" role="tablist" aria-label="教务名单状态筛选">' +
+      '        <button type="button" class="ph-sort' +
+      (rosterFilter === "all" ? " active" : "") +
+      '" data-action="set-joined-roster-filter" data-filter="all">全部名单 (' +
+      allRoster.length +
+      ")</button>" +
+      '        <button type="button" class="ph-sort' +
+      (rosterFilter === "joined" ? " active" : "") +
+      '" data-action="set-joined-roster-filter" data-filter="joined">已进班 (' +
+      joinedOnlyCnt +
+      ")</button>" +
+      '        <button type="button" class="ph-sort' +
+      (rosterFilter === "pending" ? " active" : "") +
+      '" data-action="set-joined-roster-filter" data-filter="pending">待进班 (' +
+      pendingOnlyCnt +
+      ")</button>" +
+      "      </div>" +
+      '      <span class="muted" style="font-size:12px">已进班 ' +
+      formatNumber(course.joinedCount || joinedOnlyCnt) +
+      " 人 · 样本核对 " +
+      allRoster.length +
+      " 条</span>" +
+      "    </div>" +
+      importBoxHtml +
+      '    <div class="table-scroll">' +
+      '      <table class="data-table">' +
+      "        <thead>" +
+      "          <tr>" +
+      "            <th>学号</th>" +
+      "            <th>姓名</th>" +
+      "            <th>进班状态</th>" +
+      "            <th>名单来源</th>" +
+      "            <th>已交作业数</th>" +
+      "          </tr>" +
+      "        </thead>" +
+      "        <tbody>" +
+      rosterRowsHtml +
+      "        </tbody>" +
+      "      </table>" +
       "    </div>" +
       "  </div>" +
-      clustersListHtml +
-      "</section>"
+      "</div>"
     );
   }
 
@@ -3504,7 +5284,7 @@
           studentId: stuId || key,
           studentNo: stuNo || "",
           name: name || "未知学生",
-          className: className || "教学班",
+          className: className || "本班",
           cells: {},
           items: [],
           closedTotal: closedAssigns.length,
@@ -3644,15 +5424,7 @@
     var closedAssigns = data.closedAssigns;
     var collectingAssigns = data.collectingAssigns;
     var unfinishedClosedAssigns = data.unfinishedClosedAssigns;
-    var classScoped = data.rows.filter(function (r) {
-      return studentMatchesClass(r.className, course, state.courseClassFilter);
-    });
-    var activeCls =
-      state.courseClassFilter && state.courseClassFilter !== "all"
-        ? getCourseClasses(course).find(function (c) {
-            return c.id === state.courseClassFilter;
-          })
-        : null;
+    var classScoped = data.rows;
     var missingStudentCnt = classScoped.filter(function (r) {
       return r.missingClosedCount > 0;
     }).length;
@@ -3669,7 +5441,7 @@
       if (riskFilter === "missing" && r.missingClosedCount <= 0) return false;
       if (riskFilter === "pending_grade" && r.pendingGradeCount <= 0) return false;
       if (q) {
-        var hay = (r.name + " " + r.studentNo + " " + r.className).toLowerCase();
+        var hay = (r.name + " " + r.studentNo).toLowerCase();
         if (hay.indexOf(q) === -1) return false;
       }
       return true;
@@ -3692,10 +5464,10 @@
                   r.closedTotal +
                   "</span>" +
                   (r.pendingGradeCount > 0
-                    ? '  <span class="badge warning">待定分 ' + r.pendingGradeCount + "</span>"
+                    ? '  <span class="status-dot-label" style="font-size:11.5px"><i class="dot-amber"></i>待定分 ' + r.pendingGradeCount + "</span>"
                     : "") +
                   (r.lockedClosedCount + r.missingClosedCount === r.closedTotal && r.missingClosedCount === 0
-                    ? '  <span class="badge active">✓ 全部核定</span>'
+                    ? '  <span class="status-dot-label" style="font-size:11.5px"><i class="dot-green"></i>全部核定</span>'
                     : "") +
                   "</div>";
               }
@@ -3715,17 +5487,12 @@
 
               return (
                 "<tr>" +
-                "  <td>" +
-                '    <div style="font-weight:650">' +
+                '  <td style="font-weight:650">' +
                 escapeHtml(r.name) +
-                "</div>" +
-                '    <div class="muted mono" style="font-size:11px">' +
-                escapeHtml(r.studentNo) +
-                "</div>" +
                 "  </td>" +
-                "  <td>" +
-                escapeHtml(r.className) +
-                "</td>" +
+                '  <td class="mono" style="font-size:12px">' +
+                escapeHtml(r.studentNo) +
+                "  </td>" +
                 "  <td>" +
                 progressHtml +
                 "</td>" +
@@ -3745,50 +5512,44 @@
             })
             .join("");
 
-    var scopeActionHtml = "";
+    var unfinBarHtml = "";
     if (unfinishedClosedAssigns.length > 0) {
       var firstUnfin = unfinishedClosedAssigns[0];
       var unfinShort = firstUnfin.title.split("：")[0] || firstUnfin.title;
-      scopeActionHtml =
-        '<div class="inline-actions" style="gap:8px">' +
-        '  <span class="badge warning">尚有 ' +
+      unfinBarHtml =
+        '<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 12px;margin-bottom:12px;background:#fffbeb;border:1px solid #fde68a;border-radius:8px;font-size:12.5px;flex-wrap:wrap">' +
+        '  <span class="status-dot-label"><i class="dot-amber"></i>尚有 ' +
         unfinishedClosedAssigns.length +
-        " 项已截止作业待完成定分</span>" +
+        " 项已截止作业待完成定分（未定分项暂不计入等权均分）</span>" +
         '  <button type="button" class="outline compact-btn" data-action="open-assignment-detail" data-assignment-id="' +
         escapeHtml(firstUnfin.id) +
         '">去完成《' +
         escapeHtml(unfinShort) +
         "》定分 →</button>" +
         "</div>";
-    } else if (closedAssigns.length > 0) {
-      scopeActionHtml = '<span class="badge active">✓ 已截止作业全部定分归档</span>';
     }
 
     return (
-      '<section class="panel">' +
-      '  <div class="panel-head">' +
-      '    <div><h3>作业成绩汇总 <span class="panel-count-tag">' +
-      filtered.length +
-      " / " +
-      classScoped.length +
-      " 人</span></h3></div>" +
+      "<div>" +
+      '  <div class="clean-page-head">' +
+      "    <div>" +
+      "      <h2>成绩汇总</h2>" +
+      '      <p class="muted">' +
+      escapeHtml(getCourseClassName(course)) +
+      " · 已截止作业 <strong>" +
+      closedAssigns.length +
+      "</strong> 项（等权平均，截止未交按 <strong>0 分</strong>计；收集中 <strong>" +
+      collectingAssigns.length +
+      "</strong> 项暂不计入）</p>" +
+      "    </div>" +
       '    <div class="inline-actions">' +
-      '      <button type="button" class="outline compact-btn" data-action="ta-analyze-gradebook">🤖 让助教汇总缺交与待定分</button>' +
-      '      <button type="button" class="outline compact-btn" data-action="export-course-gradebook-csv">' +
-      (activeCls ? "导出本班成绩 CSV" : "导出全部班级 CSV") +
-      "</button>" +
+      '      <button type="button" class="outline compact-btn" data-action="ta-analyze-gradebook">汇总缺交与待定分</button>' +
+      '      <button type="button" class="outline compact-btn" data-action="export-course-gradebook-csv">导出本班成绩 CSV</button>' +
       "    </div>" +
       "  </div>" +
-      '  <div class="gradebook-scope-bar">' +
-      "    <div>统计范围：已截止作业 <strong>" +
-      closedAssigns.length +
-      "</strong> 项（等权平均，截止未交按 <strong>0 分</strong>计；另有收集中 <strong>" +
-      collectingAssigns.length +
-      "</strong> 项暂不计入）</div>" +
-      scopeActionHtml +
-      "  </div>" +
-      '  <div class="member-toolbar">' +
-      '    <div class="inline-actions">' +
+      unfinBarHtml +
+      '  <div class="clean-card">' +
+      '    <div class="clean-card-toolbar">' +
       '      <div class="ph-sorts" role="tablist" aria-label="成绩汇总筛选">' +
       '        <button type="button" class="ph-sort' +
       (riskFilter === "all" ? " active" : "") +
@@ -3806,39 +5567,39 @@
       pendingStudentCnt +
       ")</button>" +
       "      </div>" +
-      "    </div>" +
-      '    <div class="toolbar-search-box">' +
-      '      <input id="gradebook-search-input" placeholder="搜索姓名 / 学号 / 班级" value="' +
+      '      <div class="toolbar-search-box">' +
+      '        <input id="gradebook-search-input" placeholder="搜索姓名 / 学号" value="' +
       escapeHtml(state.gradebookSearch || "") +
       '">' +
-      '      <button type="button" class="outline" data-action="gradebook-search-btn">搜索</button>' +
+      '        <button type="button" class="outline" data-action="gradebook-search-btn">搜索</button>' +
+      "      </div>" +
+      "    </div>" +
+      '    <div class="table-scroll">' +
+      '      <table class="data-table">' +
+      "        <thead>" +
+      "          <tr>" +
+      "            <th>学生</th>" +
+      "            <th>学号</th>" +
+      "            <th>已截止完成度</th>" +
+      "            <th>已截止缺交</th>" +
+      '            <th class="num-col">已截止等权均分</th>' +
+      '            <th class="act-col">操作</th>' +
+      "          </tr>" +
+      "        </thead>" +
+      "        <tbody>" +
+      bodyRowsHtml +
+      "        </tbody>" +
+      "      </table>" +
       "    </div>" +
       "  </div>" +
-      '  <div class="table-scroll">' +
-      '    <table class="data-table">' +
-      "      <thead>" +
-      "        <tr>" +
-      "          <th>学生</th>" +
-      "          <th>教学班</th>" +
-      "          <th>已截止完成度</th>" +
-      "          <th>已截止缺交</th>" +
-      '          <th class="num-col">已截止等权均分</th>' +
-      '          <th class="act-col">操作</th>' +
-      "        </tr>" +
-      "      </thead>" +
-      "      <tbody>" +
-      bodyRowsHtml +
-      "      </tbody>" +
-      "    </table>" +
-      "  </div>" +
-      "</section>"
+      "</div>"
     );
   }
 
   /* ==================== Teacher Create / Edit Assignment Form (标题 / 时间 / 正文 / 附件) ==================== */
   function renderTeacherPublishBuilder() {
     var course = getCourse(state.selectedCourseId);
-    var classes = getCourseClasses(course);
+    var siblingClasses = getSiblingParallelClasses(course);
     var astPub = getCourseAssistant(course);
     var matsPub = astPub.materials || [];
     var draft = state.publishDraft || makeInitialPublishDraft(course);
@@ -3847,25 +5608,7 @@
     var editingObj = state.editingAssignmentId ? findAssignmentById(state.editingAssignmentId) : null;
     var isEditingDraft = !!(editingObj && editingObj.status === "draft");
     var isPublishedEdit = !!(editingObj && editingObj.status !== "draft");
-    var builderHeading = isPublishedEdit ? "编辑作业与分班截止时间" : isEditingDraft ? "编辑实验草稿" : "布置作业";
-    var selectedMatName = state.draftMaterialName || (matsPub[0] ? matsPub[0].name : "");
-    var matOptsHtml =
-      matsPub.length > 0
-        ? matsPub
-            .map(function (m) {
-              return (
-                '<option value="' +
-                escapeHtml(m.name) +
-                '"' +
-                (m.name === selectedMatName ? " selected" : "") +
-                ">" +
-                escapeHtml(m.name) +
-                "</option>"
-              );
-            })
-            .join("")
-        : '<option value="">按本课教学目标与常规实验模板</option>';
-
+    var builderHeading = isPublishedEdit ? "编辑作业与截止时间" : isEditingDraft ? "编辑实验草稿" : "布置作业";
     var kpsPub = getCourseKnowledgePoints(course);
     var weakKpsPub = kpsPub.filter(function (k) {
       return !!k.isWeak;
@@ -3876,113 +5619,11 @@
         weakStuNoSet[no] = true;
       });
     });
-    var weakStuNosAll = Object.keys(weakStuNoSet);
-
-    if (["manual_kp", "weak_kp", "manual_input"].indexOf(state.publishComposeMode) === -1) {
-      state.publishComposeMode = "manual_kp";
-    }
-    var composeMode = state.publishComposeMode;
-    var selectedKpIds = Array.isArray(state.selectedComposeKpIds) ? state.selectedComposeKpIds : [];
-    if (selectedKpIds.length === 0 && kpsPub.length > 0 && composeMode === "manual_kp") {
-      selectedKpIds = [kpsPub[0].id];
-      state.selectedComposeKpIds = selectedKpIds;
-    }
-
-    var composeModeBodyHtml = "";
-    if (composeMode === "manual_kp") {
-      var kpPillsHtml =
-        kpsPub.length === 0
-          ? '<span class="muted" style="font-size:12px">本课暂未上传课件，请先在「知识库与 FAQ」上传课件或先切至「手动录入题目」。</span>'
-          : '<div class="kp-select-grid">' +
-            kpsPub
-              .map(function (kp) {
-                var isSel = selectedKpIds.indexOf(kp.id) !== -1;
-                return (
-                  '<button type="button" class="kp-check-pill' +
-                  (isSel ? " selected" : "") +
-                  (kp.isWeak ? " is-weak" : "") +
-                  '" data-action="toggle-compose-kp" data-kp-id="' +
-                  escapeHtml(kp.id) +
-                  '">' +
-                  (isSel ? "✓ " : "") +
-                  escapeHtml(kp.title.slice(0, 22)) +
-                  (kp.isWeak ? ' <span class="badge warning" style="font-size:10px;padding:1px 5px">薄弱</span>' : "") +
-                  "</button>"
-                );
-              })
-              .join("") +
-            "</div>";
-
-      composeModeBodyHtml =
-        kpPillsHtml +
-        '<div class="ta-node-prompt-controls">' +
-        '  <select id="compose-kp-count" style="min-width:110px">' +
-        '    <option value="1"' +
-        (state.composeQuestionCount === 1 ? " selected" : "") +
-        ">生成 1 道题</option>" +
-        '    <option value="2"' +
-        (state.composeQuestionCount === 2 || !state.composeQuestionCount ? " selected" : "") +
-        ">生成 2 道题</option>" +
-        '    <option value="3"' +
-        (state.composeQuestionCount === 3 ? " selected" : "") +
-        ">生成 3 道题</option>" +
-        "  </select>" +
-        '  <input id="ta-draft-focus-input" style="flex:1;min-width:180px" placeholder="补充考察侧重点，如：加强空指针防御与 ASan 零泄漏自查" value="' +
-        escapeHtml(state.draftFocusNote || "") +
-        '">' +
-        '  <button type="button" class="primary compact-primary" data-action="ta-compose-by-kps">🤖 按所选知识点让助教组题</button>' +
-        "</div>";
-    } else if (composeMode === "weak_kp") {
-      composeModeBodyHtml =
-        '<div style="font-size:12.5px;line-height:1.5">' +
-        (weakKpsPub.length > 0
-          ? "已自动锁定本课 <strong>" +
-            weakKpsPub.length +
-            "</strong> 个薄弱知识点（" +
-            weakKpsPub
-              .map(function (wk) {
-                return "《" + escapeHtml(wk.title.slice(0, 18)) + "》";
-              })
-              .join("、") +
-            "），共涉及 <strong>" +
-            weakStuNosAll.length +
-            "</strong> 名待强化学生。"
-          : "当前未检出显著薄弱知识点，将基于课程核心知识点生成巩固训练。") +
-        "</div>" +
-        '<div class="inline-actions" style="flex-wrap:wrap">' +
-        '  <button type="button" class="primary compact-primary" data-action="ta-compose-by-weakness">🤖 按薄弱知识点自动快速组题</button>' +
-        '  <button type="button" class="outline compact-btn" data-action="compose-select-weak-students">同时勾选薄弱学生定向布置</button>' +
-        "</div>";
-    } else {
-      composeModeBodyHtml =
-        '<div class="flex-between" style="flex-wrap:wrap;gap:8px">' +
-        '  <span class="muted" style="font-size:12.5px">直接在下方「作业正文」中自由编写 1～N 道题目，统一采用 Markdown 格式排版，可用工具栏递增插入新题目结构块。</span>' +
-        '  <button type="button" class="outline compact-btn" data-action="builder-md-insert" data-snippet="problem">＋ 插入一道新题目</button>' +
-        "</div>";
-    }
-
-    var nodePromptBarHtml =
-      '<div class="ta-node-prompt-bar">' +
-      '  <div class="flex-between" style="flex-wrap:wrap;gap:8px">' +
-      "    <strong>⚡ 统一格式多题组题工作台</strong>" +
-      '    <div class="compose-mode-tabs" role="tablist" aria-label="组题方式切换">' +
-      '      <button type="button" class="compose-mode-tab' +
-      (composeMode === "manual_kp" ? " active" : "") +
-      '" data-action="set-publish-compose-mode" data-mode="manual_kp">① 手动选知识点 AI 组题</button>' +
-      '      <button type="button" class="compose-mode-tab' +
-      (composeMode === "weak_kp" ? " active" : "") +
-      '" data-action="set-publish-compose-mode" data-mode="weak_kp">② 按班级薄弱点 AI 快速组题</button>' +
-      '      <button type="button" class="compose-mode-tab' +
-      (composeMode === "manual_input" ? " active" : "") +
-      '" data-action="set-publish-compose-mode" data-mode="manual_input">③ 手动录入题目</button>' +
-      "    </div>" +
-      "  </div>" +
-      composeModeBodyHtml +
-      "</div>";
 
     var pubRoster = getCourseRosterRecords(course, "all");
     var tScope = draft.targetScope === "selected" ? "selected" : "all";
     var tStudents = Array.isArray(draft.targetStudents) ? draft.targetStudents : [];
+    var syncSibIds = Array.isArray(draft.syncSiblingIds) ? draft.syncSiblingIds : [];
     var existingProblemCount = ((draft.descriptionMd || "").match(/^##\s*题目\s*\d+/gm) || []).length;
     var nextProblemNum = existingProblemCount + 1;
 
@@ -3992,10 +5633,10 @@
       '  <div class="inline-actions" style="flex-wrap:wrap;margin-top:4px">' +
       '    <button type="button" class="ph-sort' +
       (tScope === "all" ? " active" : "") +
-      '" data-action="set-publish-target-scope" data-scope="all">班级全部学生</button>' +
+      '" data-action="set-publish-target-scope" data-scope="all">本班全部学生</button>' +
       '    <button type="button" class="ph-sort' +
       (tScope === "selected" ? " active" : "") +
-      '" data-action="set-publish-target-scope" data-scope="selected">指定部分学生（定向训练' +
+      '" data-action="set-publish-target-scope" data-scope="selected">本班指定学生（定向训练' +
       (tStudents.length > 0 ? " · 已选 " + tStudents.length + " 人" : "") +
       "）</button>" +
       "  </div>" +
@@ -4015,7 +5656,7 @@
           "  </div>" +
           '  <div class="kp-select-grid">' +
           (pubRoster.length === 0
-            ? '<span class="muted" style="font-size:12px">当前课程暂无名单样本，可在「名单与算力」导入教务名单。</span>'
+            ? '<span class="muted" style="font-size:12px">当前班级暂无名单样本，可在「班级名单」导入教务名单。</span>'
             : pubRoster
                 .map(function (stu) {
                   var isPicked = tStudents.indexOf(stu.studentNo) !== -1;
@@ -4029,8 +5670,8 @@
                     '">' +
                     (isPicked ? "✓ " : "") +
                     escapeHtml(stu.name) +
-                    ' <span class="muted" style="font-size:10.5px">' +
-                    escapeHtml(stu.className) +
+                    ' <span class="muted mono" style="font-size:10.5px">' +
+                    escapeHtml(stu.studentNo) +
                     "</span>" +
                     (isWeakStu ? ' <span class="badge warning" style="font-size:10px;padding:1px 4px">薄弱</span>' : "") +
                     "</button>"
@@ -4043,38 +5684,38 @@
       "</div>";
 
     var deadlineFieldHtml =
-      classes.length > 1
-        ? '    <div class="field-gap">' +
-          "      <label>各平行班截止时间</label>" +
-          '      <div class="class-deadline-grid">' +
-          classes
-            .map(function (cls, idx) {
-              var clsDl =
-                (draft.classDeadlines && draft.classDeadlines[cls.id]) || draft.deadline || "2026-12-26 23:59";
+      '      <label>截止时间' +
+      '        <input id="pub-deadline" class="mono" value="' +
+      escapeHtml(draft.deadline) +
+      '" placeholder="例如 2026-12-26 23:59">' +
+      "      </label>";
+
+    var siblingSyncHtml =
+      !editingObj && siblingClasses.length > 0
+        ? '<div class="sibling-sync-bar">' +
+          '  <div style="font-size:12.5px;font-weight:650;color:var(--ink)">同步生成至同科目平行班草稿（可选）</div>' +
+          '  <div class="inline-actions" style="flex-wrap:wrap">' +
+          siblingClasses
+            .map(function (sib) {
+              var checked = syncSibIds.indexOf(sib.id) !== -1;
               return (
-                "<label>" +
-                escapeHtml(cls.name) +
-                " (" +
-                escapeHtml(cls.code) +
-                ")" +
-                '  <input' +
-                (idx === 0 ? ' id="pub-deadline"' : "") +
-                ' class="mono class-deadline-input" data-class-id="' +
-                escapeHtml(cls.id) +
-                '" value="' +
-                escapeHtml(clsDl) +
-                '" placeholder="例如 2026-12-26 23:59">' +
+                '<label class="inline-actions" style="font-size:12.5px;font-weight:500;cursor:pointer">' +
+                '  <input type="checkbox" class="sibling-sync-checkbox" data-course-id="' +
+                escapeHtml(sib.id) +
+                '"' +
+                (checked ? " checked" : "") +
+                ">" +
+                "  <span>" +
+                escapeHtml(getCourseClassName(sib) + " (" + getCourseClassCode(sib) + ")") +
+                "</span>" +
                 "</label>"
               );
             })
             .join("") +
-          "      </div>" +
-          "    </div>"
-        : '      <label>截止时间' +
-          '        <input id="pub-deadline" class="mono" value="' +
-          escapeHtml(draft.deadline) +
-          '" placeholder="例如 2026-12-26 23:59">' +
-          "      </label>";
+          "  </div>" +
+          '  <div class="muted" style="font-size:11.5px">勾选后将在对应班级自动生成独立待发布草稿，不直接向该班学生推送。</div>' +
+          "</div>"
+        : "";
 
     var mdSectionBody = draft.mdPreviewMode
       ? '<div class="panel" style="padding:16px;background:#fcfdff;min-height:240px;margin-bottom:0">' +
@@ -4104,67 +5745,63 @@
             .join("") +
           "</div>";
 
+    var deleteBuilderBtnHtml = editingObj
+      ? '<button type="button" class="danger-ghost-btn" style="margin-right:auto" data-action="open-delete-assignment-modal" data-assignment-id="' +
+        escapeHtml(editingObj.id) +
+        '">删除此作业</button>'
+      : "";
+
     var formActionsHtml = isPublishedEdit
-      ? '<button type="button" class="ghost" data-action="cancel-publish-edit">取消</button>' +
+      ? deleteBuilderBtnHtml +
+        '<button type="button" class="ghost" data-action="cancel-publish-edit">取消</button>' +
         (editingObj && editingObj.status === "closed"
           ? '<button type="button" class="outline" data-action="reopen-published-assignment">保存并重新开放收集</button>'
           : "") +
         '<button type="button" class="primary" data-action="confirm-publish-assignment">保存修改</button>'
-      : '<button type="button" class="ghost" data-action="cancel-publish-edit">取消</button>' +
+      : deleteBuilderBtnHtml +
+        '<button type="button" class="ghost" data-action="cancel-publish-edit">取消</button>' +
         '<button type="button" class="outline" data-action="save-draft-assignment">保存为草稿</button>' +
         '<button type="button" class="primary" data-action="confirm-publish-assignment">正式发布开放</button>';
 
     return (
       "<div>" +
-      '  <div class="detail-breadcrumb-bar">' +
-      '    <div class="detail-breadcrumb-left">' +
-      '      <nav class="breadcrumb-trail" aria-label="布置作业面包屑">' +
-      '        <button type="button" class="breadcrumb-link" data-action="back-to-courses">课程管理</button>' +
-      '        <span class="breadcrumb-sep">/</span>' +
-      '        <button type="button" class="breadcrumb-link" data-action="back-to-course">' +
-      escapeHtml(cleanCourseTitle(course.name)) +
-      "</button>" +
-      '        <span class="breadcrumb-sep">/</span>' +
-      '        <span class="breadcrumb-current">' +
-      builderHeading +
-      "</span>" +
-      "      </nav>" +
-      "    </div>" +
-      "  </div>" +
-      '  <div class="page-head">' +
+      '  <div class="clean-page-head">' +
       "    <div>" +
+      '      <button type="button" class="nav-back-btn" data-action="back-to-course" style="margin-bottom:6px">← 返回作业列表</button>' +
       "      <h2>" +
       builderHeading +
       "</h2>" +
       '      <p class="muted">' +
-      escapeHtml(cleanCourseTitle(course.name)) +
-      " · 可先存为草稿按教学进度排期，正式发布后自动推送至已加入学生 DSH</p>" +
+      escapeHtml(getCourseClassName(course) + " (" + getCourseClassCode(course) + ") · " + getCourseSubject(course)) +
+      " · 可存为草稿或同步推送本班学生 DSH</p>" +
       "    </div>" +
-      '    <div class="inline-actions">' +
+        '    <div class="inline-actions">' +
+      '      <button type="button" class="ta-assist-cta-btn" data-action="ta-start-compose-collab">' +
+      '        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+      '          <path d="M12 3l1.9 5.8L20 10.7l-6.1 1.9L12 19l-1.9-6.4L4 10.7l6.1-1.9L12 3z"/>' +
+      "        </svg>" +
+      "        <span>让助教协助组题 →</span>" +
+      "      </button>" +
       "    </div>" +
       "  </div>" +
-      (state.lastDraftedByAssistant
-        ? '<div class="notice" style="margin-top:0;margin-bottom:14px"><strong>已由右侧教学助教填入 4 字段实验草稿</strong>，可在下方微调，或在右侧自由对话框说「降低难度」「禁用 STL」继续修改。</div>'
-        : "") +
-      nodePromptBarHtml +
       '  <section class="panel publish-form-panel">' +
-      (classes.length > 1
-        ? '    <div>' +
-          '      <label>作业标题' +
-          '        <input id="pub-title" maxlength="100" value="' +
-          escapeHtml(draft.title) +
-          '" placeholder="例如：实验 7：循环队列与广度优先搜索">' +
-          "      </label>" +
-          "    </div>" +
-          deadlineFieldHtml
-        : '    <div class="form-grid">' +
-          '      <label>作业标题' +
-          '        <input id="pub-title" maxlength="100" value="' +
-          escapeHtml(draft.title) +
-          '" placeholder="例如：实验 7：循环队列与广度优先搜索">' +
-          "      </label>" +
-          deadlineFieldHtml +
-          "    </div>") +
+      (!isPublishedEdit
+        ? '    <div class="publish-ai-quickbar">' +
+          '      <div class="publish-ai-quickbar-text">可用右侧教学助教结合本班课件或薄弱点自动拟题，确认后一键填入下方表单</div>' +
+          '      <div class="publish-ai-quickbar-actions">' +
+          '        <button type="button" class="publish-ai-chip" data-action="compose-from-weak-kps">按薄弱点组题</button>' +
+          '        <button type="button" class="publish-ai-chip" data-action="ta-start-compose-collab">自由沟通组题 →</button>' +
+          "      </div>" +
+          "    </div>"
+        : "") +
+      '    <div class="form-grid">' +
+      '      <label>作业标题' +
+      '        <input id="pub-title" maxlength="100" value="' +
+      escapeHtml(draft.title) +
+      '" placeholder="例如：实验 7：循环队列与广度优先搜索">' +
+      "      </label>" +
+      deadlineFieldHtml +
+      "    </div>" +
       targetScopeHtml +
       '    <div class="field-gap">' +
       '      <label for="pub-desc">作业正文（统一 Markdown 多题格式）</label>' +
@@ -4202,6 +5839,7 @@
       attachChipsHtml +
       "      </div>" +
       "    </div>" +
+      siblingSyncHtml +
       '    <div class="modal-actions" style="margin-top:20px">' +
       formActionsHtml +
       "    </div>" +
@@ -4213,7 +5851,6 @@
   /* ==================== Teacher Level 3: 单次作业详情 (整体报告 + 学生提交与过程明细) ==================== */
   function renderTeacherAssignmentDetail() {
     var course = getCourse(state.selectedCourseId);
-    var courseAssignments = getCourseAssignments(state.selectedCourseId);
     var assignment = getSelectedAssignment();
     if (!assignment) {
       return (
@@ -4227,20 +5864,6 @@
         "</div>"
       );
     }
-
-    var assignmentOptions = courseAssignments
-      .map(function (a) {
-        return (
-          '<option value="' +
-          escapeHtml(a.id) +
-          '"' +
-          (a.id === assignment.id ? " selected" : "") +
-          ">" +
-          escapeHtml(a.title) +
-          "</option>"
-        );
-      })
-      .join("");
 
     var clusters = assignment.topicClusters || [];
     var maxTurns = clusters.reduce(function (mx, c) {
@@ -4362,74 +5985,12 @@
       (DATA.rubricTemplates && DATA.rubricTemplates[0] && DATA.rubricTemplates[0].text) ||
       "功能与边界占 60 分，内存释放与安全占 25 分，排错思考参考 15 分；若全程 0 轮对话但代码完整，按代码质量给参考分并标记【需老师复核】，不因无对话直接扣分。";
     var currentRubricText = assignment.teacherRubricText || defaultTplText;
-    var rubricTplButtonsHtml = (DATA.rubricTemplates || [])
-      .map(function (tpl) {
-        var isActiveTpl = currentRubricText.trim() === String(tpl.text || "").trim();
-        return (
-          '<button type="button" class="ph-cat' +
-          (isActiveTpl ? " active" : "") +
-          '" data-action="apply-rubric-tpl" data-tpl-id="' +
-          escapeHtml(tpl.id) +
-          '">' +
-          escapeHtml(tpl.label) +
-          "</button>"
-        );
-      })
-      .join("");
-
-    var rubricPanelHtml =
-      !isTaGraded || state.rubricEditorOpen
-        ? '<section class="ta-rubric-panel">' +
-          '  <div class="flex-between" style="flex-wrap:wrap;gap:8px">' +
-          '    <div class="flex-gap">' +
-          '      <strong style="font-size:14.5px">' +
-          (isTaGraded ? "调整本次助教初评标准并发给助教重评" : "第一步：设定本次助教初评标准") +
-          "</strong>" +
-          '      <span class="badge ' +
-          (isTaGraded ? "active" : "skipped") +
-          '">' +
-          (isTaGraded ? "已初评 · 可调整重评" : "待启动助教初评") +
-          "</span>" +
-          "    </div>" +
-          (isTaGraded || info.stage === "collecting"
-            ? '<button type="button" class="ghost compact-btn" data-action="toggle-rubric-editor">收起标准面板</button>'
-            : '<span class="muted" style="font-size:12px">点击启动后将把本标准自动拼为提示词发给右侧自由对话助教执行批改</span>') +
-          "  </div>" +
-          '  <div class="rubric-tpl-bar">' +
-          '    <span class="muted" style="font-size:12px">常用标准模板：</span>' +
-          rubricTplButtonsHtml +
-          "  </div>" +
-          '  <textarea id="ta-rubric-textarea" rows="3" style="width:100%;margin-top:6px" placeholder="用自然语言写清评分权重、内存/边界红线、0 轮对话是否标记复核等要求...">' +
-          escapeHtml(currentRubricText) +
-          "</textarea>" +
-          '  <div class="flex-between" style="margin-top:10px;flex-wrap:wrap;gap:10px">' +
-          '    <span class="muted" style="font-size:12px">已锁定最终分（' +
-          lockedTopCnt +
-          " 人）在重评时自动保留不被覆盖</span>" +
-          '    <div class="inline-actions">' +
-          (isTaGraded
-            ? '<button type="button" class="primary" data-action="run-ta-initial-grading">按新标准发给助教重评</button>'
-            : '<button type="button" class="primary" data-action="run-ta-initial-grading">🤖 生成初评指令发给助教批改</button>') +
-          "    </div>" +
-          "  </div>" +
-          "</section>"
-        : '<section class="ta-rubric-panel collapsed">' +
-          '  <div style="flex:1;min-width:240px;font-size:12.5px">' +
-          '    <span class="badge active" style="margin-right:8px">已按老师标准初评</span>' +
-          '    <span class="muted">' +
-          escapeHtml(currentRubricText) +
-          "</span>" +
-          "  </div>" +
-          '  <div class="inline-actions">' +
-          '    <button type="button" class="outline compact-btn" data-action="toggle-rubric-editor">调整标准重评</button>' +
-          "  </div>" +
-          "</section>";
 
     var reportOverviewStatsHtml = isTaGraded
-      ? '  <div class="stats admin-overview-stats">' +
-        '    <div class="stat-card">' +
+      ? '  <div class="flat-kpi-strip">' +
+        '    <div class="flat-kpi-cell">' +
         "      <span>定分进度</span>" +
-        '      <strong class="metric-value">' +
+        '      <strong>' +
         lockedTopCnt +
         " / " +
         subsList.length +
@@ -4438,25 +5999,25 @@
         subsList.length +
         " 份</small>" +
         "    </div>" +
-        '    <div class="stat-card accent">' +
+        '    <div class="flat-kpi-cell">' +
         "      <span>全班助教初评均分</span>" +
-        '      <strong class="metric-value">' +
+        "      <strong>" +
         (avgSuggestedScore !== null ? avgSuggestedScore + " 分" : "—") +
         "</strong>" +
         "      <small>" +
         (info.avgLockedScore !== null ? "已锁定均分 " + info.avgLockedScore + " 分" : "待教师定分") +
         "</small>" +
         "    </div>" +
-        '    <div class="stat-card">' +
+        '    <div class="flat-kpi-cell">' +
         "      <span>① 待确认 · 常规卷</span>" +
-        '      <strong class="metric-value">' +
+        "      <strong>" +
         normalPendingTopCnt +
         " 人</strong>" +
         "      <small>符合标准且无存疑，可一键确认</small>" +
         "    </div>" +
-        '    <div class="stat-card">' +
+        '    <div class="flat-kpi-cell">' +
         "      <span>② 需老师复核</span>" +
-        '      <strong class="metric-value">' +
+        "      <strong>" +
         needsReviewTopCnt +
         " 人</strong>" +
         "      <small>0 对话或触发红线，建议人工复核</small>" +
@@ -4465,50 +6026,59 @@
       : "";
 
     var specAttachList = assignment.attachments || [];
-    var specDetailsHtml =
-      '<details class="import-spec">' +
-      "  <summary>查看作业题目与附件" +
-      (specAttachList.length > 0 ? "（" + specAttachList.length + " 个附件）" : "") +
-      "</summary>" +
-      '  <div class="import-spec-body">' +
-      (specAttachList.length > 0
-        ? '<div class="notice" style="margin-top:0;margin-bottom:12px">' +
-          '  <strong>作业附件：</strong>' +
-          '  <div class="flex-gap" style="margin-top:6px">' +
-          specAttachList
-            .map(function (att) {
-              return '<span class="doc-chip mono">' + escapeHtml(att) + "</span>";
-            })
-            .join(" ") +
-          "  </div>" +
-          "</div>"
-        : "") +
-      renderRichMarkdown(assignment.descriptionMd || assignment.description || "") +
-      "  </div>" +
-      "</details>";
+    var slimSubbarHintHtml = isTaGraded
+      ? '<span class="status-dot-label" title="' +
+        escapeHtml(currentRubricText) +
+        '"><i class="dot-green"></i><span>已按尺度初评：' +
+        escapeHtml(currentRubricText) +
+        "</span></span>"
+      : '<span title="已收齐 ' +
+        subsList.length +
+        ' 份原始提交，可先抽看代码或与右侧助教沟通尺度一键初评">已收齐 ' +
+        subsList.length +
+        " 份原始提交，可先抽看代码或与右侧助教沟通尺度一键初评</span>";
 
     var detailTabsHtml =
-      '<div class="course-primary-tabs" role="tablist" aria-label="作业详情双视图切换" style="margin-top:6px">' +
-      '  <button type="button" class="course-primary-tab' +
+      '<div class="assign-slim-subbar">' +
+      '  <div class="assign-slim-tabs" role="tablist" aria-label="作业详情双视图切换">' +
+      '    <button type="button" class="assign-slim-tab' +
       (detailTab === "grading" ? " active" : "") +
       '" data-action="switch-assignment-tab" data-tab="grading">提交与批改 (' +
       (isTaGraded
         ? "已定分 " + info.lockedCnt + "/" + info.subsTotal
         : "已交 " + (assignment.submittedCount || 0) + "/" + (assignment.linkedCount || 0)) +
       ")</button>" +
-      '  <button type="button" class="course-primary-tab' +
+      '    <button type="button" class="assign-slim-tab' +
       (detailTab === "report" ? " active" : "") +
       '" data-action="switch-assignment-tab" data-tab="report">全班学情报告</button>' +
+      "  </div>" +
+      '  <div class="assign-slim-hint">' +
+      slimSubbarHintHtml +
+      "  </div>" +
       "</div>";
 
     var tabBodyHtml = "";
+    var inlineReviewTargetRow =
+      detailTab === "grading" && state.reviewingStudentId
+        ? buildUnifiedStudentRows(assignment).all.find(function (r) {
+            return r.studentId === state.reviewingStudentId;
+          })
+        : null;
+    if (detailTab === "grading" && state.reviewingStudentId && !inlineReviewTargetRow) {
+      resetInlineReviewState();
+    }
+
+    if (detailTab === "grading" && inlineReviewTargetRow) {
+      return "<div>" + renderInlineStudentReview(assignment, course, inlineReviewTargetRow) + "</div>";
+    }
+
     if (detailTab === "report") {
       if (!isTaGraded) {
         tabBodyHtml =
           '<section class="panel" style="padding:28px 24px">' +
           '  <h3 style="margin:0 0 8px">全班整体学情与共性错因报告</h3>' +
-          '  <p class="muted" style="margin:0 0 16px;max-width:640px;line-height:1.6">当前尚未启动助教初评。按您的评分标准启动初评后，系统将自动聚合全班高频卡点聚类、DSH 协作行为分布与课堂讲评抽查建议。</p>' +
-          '  <button type="button" class="primary" data-action="go-start-rubric-grading">前往设定标准并启动助教初评 →</button>' +
+          '  <p class="muted" style="margin:0 0 16px;max-width:640px;line-height:1.6">当前尚未完成助教初评。与右侧教学助教对齐评分尺度并确认初评后，系统将自动聚合全班高频卡点聚类、DSH 协作行为分布与课堂讲评抽查建议。</p>' +
+          '  <button type="button" class="primary" data-action="ta-start-grading-collab">前往与助教沟通并启动初评 →</button>' +
           "</section>";
       } else {
         var om = assignment.objectiveMetrics || {};
@@ -4518,7 +6088,7 @@
           '  <div class="panel-head">' +
           '    <div><h3>全班整体学情与共性错因报告</h3></div>' +
           '    <div class="inline-actions">' +
-          '      <button type="button" class="outline compact-btn" data-action="ta-grading-followup-report">🤖 让助教生成讲评与抽查建议</button>' +
+          '      <button type="button" class="outline compact-btn" data-action="ta-grading-followup-report">助教生成讲评与抽查建议</button>' +
           "    </div>" +
           "  </div>" +
           '  <div class="reward-preview-summary" style="margin-bottom:14px">' +
@@ -4573,7 +6143,7 @@
     } else {
       var stageBannerHtml = "";
       var showRubricAndCardsHtml = "";
-      if (info.stage === "collecting" && !isTaGraded && !state.rubricEditorOpen) {
+      if (info.stage === "collecting" && !isTaGraded) {
         stageBannerHtml =
           '<div class="collecting-banner">' +
           '  <div style="flex:1;min-width:260px;font-size:13px">' +
@@ -4584,8 +6154,7 @@
           " 人），建议截止收齐后再统一批改。" +
           "  </div>" +
           '  <div class="inline-actions">' +
-          '    <button type="button" class="outline compact-btn" data-action="toggle-rubric-editor">提前试跑助教初评</button>' +
-          '    <button type="button" class="primary compact-primary" data-action="close-and-start-grading" data-assignment-id="' +
+          '    <button type="button" class="outline compact-btn" data-action="close-and-start-grading" data-assignment-id="' +
           escapeHtml(assignment.id) +
           '">截止收集并去批改 →</button>' +
           "  </div>" +
@@ -4596,11 +6165,11 @@
             '<div class="completed-banner">' +
             '  <div><strong>✓ 本次作业全部已交学生均已完成定分</strong>（均分 ' +
             (info.avgLockedScore !== null ? info.avgLockedScore : "--") +
-            " 分），成绩已自动归入本课「作业成绩汇总」。</div>" +
+            " 分），成绩已自动归入本课「成绩汇总」。</div>" +
             '  <button type="button" class="outline compact-btn" data-action="switch-assignment-tab" data-tab="report">查看全班学情报告 →</button>' +
             "</div>";
         }
-        showRubricAndCardsHtml = rubricPanelHtml + reportOverviewStatsHtml;
+        showRubricAndCardsHtml = reportOverviewStatsHtml;
       }
 
       tabBodyHtml =
@@ -4613,56 +6182,44 @@
 
     return (
       "<div>" +
-      '  <div class="detail-breadcrumb-bar">' +
-      '    <div class="detail-breadcrumb-left">' +
-      '      <nav class="breadcrumb-trail" aria-label="作业详情导航">' +
-      '        <button type="button" class="breadcrumb-link" data-action="back-to-courses">课程管理</button>' +
-      '        <span class="breadcrumb-sep">/</span>' +
-      '        <button type="button" class="breadcrumb-link" data-action="back-to-course">' +
-      escapeHtml(cleanCourseTitle(course.name)) +
-      "</button>" +
-      '        <span class="breadcrumb-sep">/</span>' +
-      '        <span class="breadcrumb-current">' +
+      '  <div class="assign-slim-header">' +
+      '    <div class="assign-slim-left">' +
+      '      <button type="button" class="assign-slim-back" data-action="back-to-course">← 列表</button>' +
+      '      <span class="assign-slim-sep" aria-hidden="true"></span>' +
+      '      <h2 class="assign-slim-title" title="' +
       escapeHtml(assignment.title) +
-      "</span>" +
-      "      </nav>" +
-      "    </div>" +
-      '    <select class="compact-select" data-action="change-assignment" aria-label="快捷切换本课作业">' +
-      assignmentOptions +
-      "</select>" +
-      "  </div>" +
-      '  <div class="page-head">' +
-      "    <div>" +
-      "      <h2>" +
+      '">' +
       escapeHtml(assignment.title) +
-      ' <span class="badge ' +
+      "</h2>" +
+      '      <span class="badge ' +
       info.badgeCls +
-      '" style="vertical-align:middle;margin-left:6px;font-size:12px">' +
+      '" style="flex-shrink:0">' +
       escapeHtml(info.label) +
-      "</span></h2>" +
-      '      <p class="muted">' +
-      escapeHtml(cleanCourseTitle(course.name)) +
-      " · 截止 " +
+      "</span>" +
+      '      <span class="assign-slim-deadline">截止 ' +
       escapeHtml(assignment.deadline || "未设") +
-      " · 已交 " +
-      assignment.submittedCount +
-      " / " +
-      assignment.linkedCount +
-      " 人</p>" +
+      "</span>" +
       "    </div>" +
-      '    <div class="inline-actions">' +
+      '    <div class="assign-slim-actions">' +
+      '      <button type="button" class="outline compact-btn" data-action="open-assignment-spec-modal" data-assignment-id="' +
+      escapeHtml(assignment.id) +
+      '">题目 (' +
+      specAttachList.length +
+      ")</button>" +
       '      <button type="button" class="outline compact-btn" data-action="edit-draft-assignment" data-assignment-id="' +
       escapeHtml(assignment.id) +
-      '" data-from="detail">编辑 / 延期</button>' +
-      (info.stage === "collecting"
-        ? '<button type="button" class="primary compact-primary" data-action="close-and-start-grading" data-assignment-id="' +
-          escapeHtml(assignment.id) +
-          '">截止收集并去批改 →</button>'
-        : "") +
-      '      <button type="button" class="outline compact-btn" data-action="export-csv">导出评估数据 CSV</button>' +
+      '" data-from="detail">编辑</button>' +
+      '      <button type="button" class="outline compact-btn" data-action="export-assignment-csv">导出</button>' +
+      '      <button type="button" class="danger-ghost-btn compact-btn" data-action="open-delete-assignment-modal" data-assignment-id="' +
+      escapeHtml(assignment.id) +
+      '">删除</button>' +
+      '      <button type="button" class="' +
+      (isTaGraded ? "outline compact-btn" : "primary compact-primary") +
+      '" data-action="ta-start-grading-collab">' +
+      (isTaGraded ? "调整尺度重评" : "去和助教沟通批改 →") +
+      "</button>" +
       "    </div>" +
       "  </div>" +
-      specDetailsHtml +
       detailTabsHtml +
       tabBodyHtml +
       "</div>"
@@ -4671,33 +6228,10 @@
 
   function renderUnifiedSubmissionsPanel(assignment, diagParts) {
     var assignCourse = getCourse(assignment.courseId);
-    var assignClasses = getCourseClasses(assignCourse);
     var grouped = buildUnifiedStudentRows(assignment);
     var total = grouped.all.length;
     var filtered = getFilteredUnifiedRows(assignment);
     var isTaGraded = !!assignment.taGraded;
-
-    var evalClassSelectHtml =
-      assignClasses.length > 1
-        ? '<select class="compact-select" data-action="change-course-class-filter" aria-label="按平行班筛选学生">' +
-          '  <option value="all"' +
-          (state.courseClassFilter === "all" ? " selected" : "") +
-          ">全部平行班</option>" +
-          assignClasses
-            .map(function (cls) {
-              return (
-                '<option value="' +
-                escapeHtml(cls.id) +
-                '"' +
-                (state.courseClassFilter === cls.id ? " selected" : "") +
-                ">" +
-                escapeHtml(cls.name) +
-                "</option>"
-              );
-            })
-            .join("") +
-          "</select>"
-        : "";
 
     if (!isTaGraded) {
       var rawRowsHtml =
@@ -4719,20 +6253,39 @@
                   var turnsCntRaw = stRaw.turnsCount || 0;
                   materialHtml =
                     '<div class="flex-gap">' +
-                    '  <span class="raw-material-pill">📄 ' +
+                    '  <span class="raw-material-pill">' +
                     filesCntRaw +
                     " 个文件</span>" +
-                    '  <span class="raw-material-pill">💬 ' +
+                    '  <span class="raw-material-pill">' +
                     turnsCntRaw +
                     " 轮对话</span>" +
                     "</div>";
+                  var isSingleEval = !!sub.taEvaluated;
+                  var singleAssess = isSingleEval ? getOrDeriveAssessment(sub, assignment, assignCourse) : null;
+                  var singleScore =
+                    singleAssess && singleAssess.suggestedScore !== undefined ? singleAssess.suggestedScore : 80;
+                  var singleNeedsRev = !!(singleAssess && singleAssess.needsTeacherReview);
                   statusHtml =
                     sub.gradedStatus === "graded"
-                      ? '<span class="badge active">已人工定分</span>'
+                      ? '<span class="badge active">已锁定最终分</span>'
+                      : isSingleEval
+                      ? '<span class="badge ' +
+                        (singleNeedsRev ? "warn" : "info") +
+                        '">AI 建议 ' +
+                        singleScore +
+                        " 分" +
+                        (singleNeedsRev ? " · 需复核" : "") +
+                        "</span>"
                       : '<span class="badge skipped">待启动助教初评</span>';
                   finalGradeHtml =
                     sub.gradedStatus === "graded" && sub.teacherGrade !== null
                       ? '<span class="badge active">' + sub.teacherGrade + " 分 · 已锁定</span>"
+                      : isSingleEval
+                      ? '<button type="button" class="outline compact-btn" data-action="adopt-suggested-score" data-student-id="' +
+                        escapeHtml(row.studentId) +
+                        '">采纳 ' +
+                        singleScore +
+                        " 分</button>"
                       : '<span class="muted">未定分</span>';
                 } else if (unsub) {
                   materialHtml =
@@ -4740,6 +6293,25 @@
                     escapeHtml(unsub.lastActiveNote || "尚未提交") +
                     "</span>";
                 }
+
+                var isSingleEvalRow = !!(sub && sub.taEvaluated);
+                var isLockedRow = !!(sub && sub.gradedStatus === "graded");
+                var actCellHtml = sub
+                  ? '<div class="table-actions-right">' +
+                    '  <button type="button" class="outline compact-btn" data-action="open-detail-modal" data-student-id="' +
+                    escapeHtml(row.studentId) +
+                    '">' +
+                    (isSingleEvalRow || isLockedRow ? "审阅定分" : "查看原始材料") +
+                    "</button>" +
+                    (!isLockedRow
+                      ? '  <button type="button" class="ta-row-grade-btn" data-action="ta-grade-single-student" data-student-id="' +
+                        escapeHtml(row.studentId) +
+                        '">' +
+                        (isSingleEvalRow ? "重新批改" : "助教批改") +
+                        "</button>"
+                      : "") +
+                    "</div>"
+                  : '<span class="muted" style="font-size:12px">尚未提交</span>';
 
                 return (
                   "<tr>" +
@@ -4763,9 +6335,9 @@
                   "  <td>" +
                   finalGradeHtml +
                   "</td>" +
-                  '  <td class="act-col"><button type="button" class="outline compact-btn" data-action="open-detail-modal" data-student-id="' +
-                  escapeHtml(row.studentId) +
-                  '">查看原始材料</button></td>' +
+                  '  <td class="act-col">' +
+                  actCellHtml +
+                  "</td>" +
                   "</tr>"
                 );
               })
@@ -4779,9 +6351,8 @@
         total +
         " 人</span></h3></div>" +
         '      <div class="inline-actions">' +
-        evalClassSelectHtml +
         '        <div class="toolbar-search-box">' +
-        '          <input id="eval-search-input" placeholder="搜索姓名 / 学号 / 班级" value="' +
+        '          <input id="eval-search-input" placeholder="搜索姓名 / 学号" value="' +
         escapeHtml(state.detailSearchQuery) +
         '">' +
         '          <button type="button" class="outline" data-action="eval-search-btn">搜索</button>' +
@@ -4793,7 +6364,7 @@
         "        <thead>" +
         "          <tr>" +
         "            <th>#</th>" +
-        "            <th>学生 / 教学班</th>" +
+        "            <th>学生 / 学号</th>" +
         "            <th>学生原始提交材料</th>" +
         "            <th>助教初评状态</th>" +
         "            <th>教师最终定分</th>" +
@@ -4808,12 +6379,7 @@
       );
     }
 
-    var allForCounts = grouped.all.filter(function (row) {
-      if (assignCourse && state.courseClassFilter !== "all") {
-        return studentMatchesClass(row.className, assignCourse, state.courseClassFilter);
-      }
-      return true;
-    });
+    var allForCounts = grouped.all;
 
     var normalPendingCnt = 0;
     var needsReviewCnt = 0;
@@ -4867,7 +6433,6 @@
       curBucket !== "all" ||
       state.detailQuickFilter !== "all" ||
       state.topicFilter !== "all" ||
-      state.courseClassFilter !== "all" ||
       state.detailSearchQuery.trim() !== "";
     var regradedIds = state.regradedAssignmentId === assignment.id ? state.regradedStudentIds || [] : [];
 
@@ -4930,8 +6495,6 @@
                       "→" +
                       sScore +
                       "</span>"
-                    : isNeedsReview && !isLocked
-                    ? '  <span class="muted" style="font-size:10.5px">需老师复核</span>'
                     : "") +
                   "</div>";
 
@@ -4941,7 +6504,7 @@
                   sub.primaryTopic ||
                   "按老师设定标准完成初评";
                 reasonCell =
-                  '<div style="font-size:12px;line-height:1.45;color:var(--ink);max-width:270px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden" title="' +
+                  '<div style="font-size:12px;line-height:1.45;color:var(--ink);max-width:200px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden" title="' +
                   escapeHtml(reasonText) +
                   '">' +
                   escapeHtml(reasonText) +
@@ -4974,7 +6537,7 @@
                 escapeHtml(row.name) +
                 "</div>" +
                 '    <div class="muted mono" style="font-size:11px">' +
-                escapeHtml(row.studentNo + " · " + row.className) +
+                escapeHtml(row.studentNo) +
                 "</div>" +
                 "  </td>" +
                 "  <td>" +
@@ -4991,7 +6554,7 @@
                 "</td>" +
                 '  <td class="act-col"><button type="button" class="outline compact-btn" data-action="open-detail-modal" data-student-id="' +
                 escapeHtml(row.studentId) +
-                '">审阅 / 定分</button></td>' +
+                '">审阅定分</button></td>' +
                 "</tr>"
               );
             })
@@ -5022,10 +6585,9 @@
       '        <div class="ph-sorts" role="tablist" aria-label="批改分组筛选">' +
       bucketTabsHtml +
       "        </div>" +
-      evalClassSelectHtml +
       "      </div>" +
       '      <div class="toolbar-search-box">' +
-      '        <input id="eval-search-input" placeholder="搜索姓名 / 学号 / 班级" value="' +
+      '        <input id="eval-search-input" placeholder="搜索姓名 / 学号" value="' +
       escapeHtml(state.detailSearchQuery) +
       '">' +
       '        <button type="button" class="outline" data-action="eval-search-btn">搜索</button>' +
@@ -5098,8 +6660,32 @@
     var courseWss = wss.filter(function (w) {
       if (w.mode === "qa") return true;
       var aObj = w.assignmentId ? findAssignmentById(w.assignmentId) : null;
-      return !aObj || aObj.status !== "draft";
+      if (aObj && aObj.status === "draft") return false;
+      if (
+        aObj &&
+        aObj.targetScope === "selected" &&
+        Array.isArray(aObj.targetStudents) &&
+        student.studentNo &&
+        aObj.targetStudents.indexOf(student.studentNo) === -1
+      ) {
+        return false;
+      }
+      return true;
     });
+    if (
+      activeWs &&
+      !courseWss.some(function (w) {
+        return w.key === activeWs.key;
+      }) &&
+      courseWss.length > 0
+    ) {
+      activeWs = courseWss[0];
+      state.dshWorkspaceKey = activeWs.key;
+      isQaWs = activeWs.mode === "qa";
+    }
+    if (activeWs && activeWs.mode === "qa") {
+      ensureQaWorkspaceQuickChips(activeWs, activeWs.courseId ? getCourse(activeWs.courseId) : null);
+    }
 
     var sidebarCourseGroupsHtml = joinedCourses
       .map(function (c) {
@@ -5112,47 +6698,127 @@
             if (a.mode !== "qa" && b.mode === "qa") return 1;
             return 0;
           });
-        var shortCourseTitle = c.name.replace(/[《》]/g, "").replace(/计算机及程序设计基础（C\+\+）/, "C++ 基础");
-        var itemsHtml =
-          cWss.length === 0
+        var shortCourseTitle = getCourseSubject(c)
+          .replace(/计算机及程序设计基础（C\+\+）/, "C++ 基础")
+          .replace(/高级语言程序设计（C 语言）/, "C 语言")
+          .replace(/数据结构与算法设计/, "数据结构")
+          .replace(/现代软件工程实践/, "软件工程");
+        var qaWsItem = cWss.find(function (w) {
+          return w.mode === "qa";
+        });
+        var hwWss = cWss.filter(function (w) {
+          return w.mode !== "qa";
+        });
+        var qaEntryHtml = "";
+        if (qaWsItem) {
+          var qaActive = !state.dshShowLogin && qaWsItem.key === activeWs.key;
+          qaEntryHtml =
+            '<button type="button" class="dsh-nav-row is-qa-room' +
+            (qaActive ? " active" : "") +
+            '" data-action="dsh-select-ws" data-ws-key="' +
+            escapeHtml(qaWsItem.key) +
+            '" title="' +
+            escapeHtml(qaWsItem.taskFullTitle || "助教答疑室") +
+            '">' +
+            '  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+            '    <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>' +
+            "  </svg>" +
+            '  <span class="dsh-nav-label">助教答疑室</span>' +
+            '  <span class="dsh-qa-online-pill"><span class="dsh-qa-online-dot"></span>在线</span>' +
+            "</button>";
+        }
+        var hwItemsHtml =
+          hwWss.length === 0
             ? '<div class="muted" style="font-size:11.5px;padding:6px 8px;border:1px dashed var(--line);border-radius:8px">暂无已发布作业（老师发布后自动同步）</div>'
-            : cWss
+            : hwWss
                 .map(function (w) {
                   var active = !state.dshShowLogin && w.key === activeWs.key;
-                  var badgeCls =
-                    w.mode === "qa"
-                      ? "active"
-                      : w.lifecycleStatus === "graded" || w.lifecycleStatus === "submitted"
-                      ? "active"
-                      : w.lifecycleStatus === "pending"
-                      ? "skipped"
-                      : "info";
+                  var aItem = w.assignmentId ? findAssignmentById(w.assignmentId) : null;
+                  var fgItem = getStudentFinalGradeForWorkspace(w, aItem, student);
+                  var dotCls = "is-slate";
+                  var metaText = "进行中";
+                  var metaExtraCls = "";
+                  if (fgItem && fgItem.isGraded) {
+                    dotCls = "is-green";
+                    metaText = fgItem.score + "分";
+                    metaExtraCls = " is-graded";
+                  } else if (fgItem && fgItem.isSubmitted) {
+                    dotCls = "is-blue";
+                    metaText = "待批";
+                  } else if (w.lifecycleStatus === "pending") {
+                    dotCls = "is-slate";
+                    metaText = "待开始";
+                  } else {
+                    dotCls = "is-amber";
+                    metaText = "进行中";
+                  }
+                  var isTargeted = !!(aItem && aItem.targetScope === "selected");
                   return (
-                    '<button type="button" class="dsh-task-item' +
+                    '<button type="button" class="dsh-nav-row' +
                     (active ? " active" : "") +
                     '" data-action="dsh-select-ws" data-ws-key="' +
                     escapeHtml(w.key) +
+                    '" title="' +
+                    escapeHtml(w.taskFullTitle || w.taskLabel) +
                     '">' +
-                    '  <div style="font-weight:650;font-size:12.5px;line-height:1.35">' +
+                    '  <span class="dsh-nav-dot ' +
+                    dotCls +
+                    '"></span>' +
+                    '  <span class="dsh-nav-label">' +
                     escapeHtml(w.taskLabel) +
-                    "</div>" +
-                    '  <div class="flex-between">' +
-                    '    <span class="badge ' +
-                    badgeCls +
-                    '" style="font-size:10.5px;padding:1px 7px">' +
-                    escapeHtml(w.badge) +
                     "</span>" +
-                    "  </div>" +
+                    (isTargeted
+                      ? '  <span class="badge info" style="font-size:9.5px;padding:0 5px;flex-shrink:0">定向加练</span>'
+                      : "") +
+                    '  <span class="dsh-nav-meta' +
+                    metaExtraCls +
+                    '">' +
+                    escapeHtml(metaText) +
+                    "</span>" +
                     "</button>"
                   );
                 })
                 .join("");
+        var isCollapsedGroup = !!(state.dshCollapsedCourseIds && state.dshCollapsedCourseIds[c.id]);
+        var subjNameRaw = getCourseSubject(c);
+        var subjBadgeText =
+          c.id === "c_cpp" || c.id === "c_cpp_b" || /C\+\+/i.test(subjNameRaw)
+            ? "C+"
+            : c.id === "c_se" || /软件工程/.test(subjNameRaw)
+            ? "SE"
+            : c.id === "c_c" || /C\s*语言/.test(subjNameRaw)
+            ? "C"
+            : c.id === "c_arch" || /数据结构/.test(subjNameRaw)
+            ? "DS"
+            : shortCourseTitle.slice(0, 2).toUpperCase();
+        var childrenTreeHtml = !isCollapsedGroup
+          ? '<div class="dsh-class-children">' +
+            qaEntryHtml +
+            (qaEntryHtml ? '<div class="dsh-tree-divider" aria-hidden="true"></div>' : "") +
+            hwItemsHtml +
+            "</div>"
+          : "";
         return (
-          '<div class="dsh-course-group">' +
-          '  <div class="dsh-course-name">' +
-          escapeHtml(shortCourseTitle + " · " + c.courseCode) +
-          "</div>" +
-          itemsHtml +
+          '<div class="dsh-class-group">' +
+          '  <button type="button" class="dsh-class-header" data-action="dsh-toggle-class-group" data-course-id="' +
+          escapeHtml(c.id) +
+          '" aria-expanded="' +
+          (!isCollapsedGroup ? "true" : "false") +
+          '">' +
+          '    <span class="dsh-class-caret" aria-hidden="true">' +
+          (isCollapsedGroup ? "▸" : "▾") +
+          "</span>" +
+          '    <span class="dsh-class-badge">' +
+          escapeHtml(subjBadgeText) +
+          "</span>" +
+          '    <span class="dsh-class-title">' +
+          escapeHtml(shortCourseTitle + " · " + getCourseClassName(c)) +
+          "</span>" +
+          '    <span class="dsh-class-code">' +
+          escapeHtml(getCourseClassCode(c)) +
+          "</span>" +
+          "  </button>" +
+          childrenTreeHtml +
           "</div>"
         );
       })
@@ -5161,14 +6827,16 @@
     var joinDemos = (dsh.joinCodeExamples || []).slice();
     state.courses.forEach(function (c) {
       if (!c.studentDshJoined && c.status !== "archived") {
+        var cCode = getCourseClassCode(c);
         if (
+          cCode &&
           !joinDemos.some(function (d) {
-            return d.code === c.courseCode;
+            return d.code === cCode;
           })
         ) {
           joinDemos.unshift({
-            code: c.courseCode,
-            label: c.courseCode + " · " + c.name.replace(/[《》]/g, "")
+            code: cCode,
+            label: cCode + " · " + getCourseClassName(c) + "（" + getCourseSubject(c) + "）"
           });
         }
       }
@@ -5192,11 +6860,9 @@
       var linkedAssign = activeWs.assignmentId ? findAssignmentById(activeWs.assignmentId) : null;
       var linkedCourse = activeWs.courseId ? getCourse(activeWs.courseId) : null;
       var linkedAst = linkedCourse ? getCourseAssistant(linkedCourse) : null;
-      var tutorMode =
-        activeWs.tutorMode ||
-        (linkedAst && linkedAst.mode) ||
-        (activeWs.courseId === "c_se" ? "open_engineering" : "guided_tutor");
-      var isGuidedTutor = tutorMode === "guided_tutor";
+      var activeFg = isQaWs ? null : getStudentFinalGradeForWorkspace(activeWs, linkedAssign, student);
+      var isAssignClosed = !!(linkedAssign && linkedAssign.status === "closed");
+      var qaMode = activeWs.studentQaMode === "direct" ? "direct" : "guided";
       var modelList =
         activeWs.availableModels && activeWs.availableModels.length
           ? activeWs.availableModels
@@ -5215,24 +6881,78 @@
         })
         .join("");
       var bannerTitle = activeWs.taskFullTitle;
-      var bannerRightHtml =
-        '<span class="dsh-tutor-badge' +
-        (isQaWs || isGuidedTutor ? "" : " open") +
-        '">' +
-        (isQaWs
-          ? "7×24 课程答疑 · 同步 FAQ 口径"
-          : isGuidedTutor
-          ? "导学模式 · 禁直出代码"
-          : "工程协作 · 多模型") +
-        "</span>" +
-        '<select id="dsh-model-select" class="compact-select" data-action="dsh-change-model" aria-label="切换模型">' +
-        modelOpts +
-        "</select>" +
-        (!isQaWs && !isGuidedTutor
-          ? '<button type="button" class="outline compact-btn" data-action="open-ext-agent-modal">外部工具配置</button>'
-          : "");
+      var qaMatsCount = (linkedAst && linkedAst.materials ? linkedAst.materials.length : 0);
+      var qaShortSubj = (linkedCourse ? cleanCourseTitle(linkedCourse.name) : activeWs.courseFull || "本课")
+        .replace(/计算机及程序设计基础（C\+\+）/, "C++ 基础")
+        .replace(/高级语言程序设计（C 语言）/, "C 语言")
+        .replace(/数据结构与算法设计/, "数据结构")
+        .replace(/现代软件工程实践/, "软件工程");
+      var taHeaderTitle = qaShortSubj + "助教 · 答疑室";
+      var taHeaderSub =
+        ((linkedCourse && linkedCourse.teacherName) || activeWs.teacherName || "周明哲 副教授") +
+        "课程 · 依据本班 " +
+        qaMatsCount +
+        " 份课件与规范解答";
+      var mainStatusHtml = "";
+      if (isQaWs) {
+        mainStatusHtml = "";
+      } else if (activeFg && activeFg.isGraded) {
+        mainStatusHtml =
+          '<span class="dsh-main-status is-graded"><span class="dsh-nav-dot is-green"></span><span>已出分 · ' +
+          activeFg.score +
+          " 分</span></span>";
+      } else if (activeFg && activeFg.isSubmitted) {
+        mainStatusHtml =
+          '<span class="dsh-main-status"><span class="dsh-nav-dot is-blue"></span><span>已提交 · 待批改</span></span>';
+      } else {
+        mainStatusHtml =
+          '<span class="dsh-main-status"><span class="dsh-nav-dot is-amber"></span><span>' +
+          escapeHtml(linkedAssign && linkedAssign.deadline ? "截止 " + linkedAssign.deadline : "进行中") +
+          "</span></span>";
+      }
 
-      var bodyAreaHtml = "";
+      var sessions = activeWs.sessions || [];
+      var activeSess =
+        sessions.find(function (s) {
+          return s.sessionId === activeWs.activeSessionId;
+        }) || sessions[0];
+      if (activeSess) activeWs.activeSessionId = activeSess.sessionId;
+
+      var headerRightHtml = "";
+      if (isQaWs) {
+        headerRightHtml =
+          '<span class="dsh-source-pill">已绑定 ' +
+          qaMatsCount +
+          " 份课件</span>" +
+          '<button type="button" class="outline compact-btn" data-action="dsh-reset-qa-thread">＋ 新提问</button>';
+      } else if (activeWs.lifecycleStatus !== "pending") {
+        var sessPillsHtml = sessions
+          .map(function (s, sIdx) {
+            var isAct = activeSess && s.sessionId === activeSess.sessionId;
+            var shortSessName = (s.label || "Session " + (sIdx + 1)).split(" · ")[0];
+            return (
+              '<button type="button" class="dsh-session-pill' +
+              (isAct ? " active" : "") +
+              '" data-action="dsh-switch-session" data-session-id="' +
+              escapeHtml(s.sessionId) +
+              '">' +
+              escapeHtml(shortSessName) +
+              " (" +
+              (s.turns ? s.turns.length : 0) +
+              ")</button>"
+            );
+          })
+          .join("");
+        headerRightHtml =
+          '<div class="dsh-session-pills" role="tablist" aria-label="子会话切换">' +
+          sessPillsHtml +
+          (activeWs.lifecycleStatus === "in_progress" && !isAssignClosed
+            ? '<button type="button" class="dsh-session-pill" data-action="dsh-new-session" title="新建子会话">＋</button>'
+            : "") +
+          "</div>";
+      }
+
+      var mainBodyHtml = "";
       if (activeWs.lifecycleStatus === "pending") {
         var assignAttachments = (linkedAssign && linkedAssign.attachments) || [];
         var attachChipsHtml = assignAttachments
@@ -5249,175 +6969,216 @@
                 .join(" ")
             : "";
 
-        bodyAreaHtml =
-          '<div class="dsh-init-wrap">' +
-          '  <div class="dsh-init-card">' +
-          '    <div class="flex-between" style="flex-wrap:wrap;margin-bottom:8px">' +
-          '      <p class="eyebrow" style="margin:0">WORKSPACE INIT · 待开始任务</p>' +
-          '      <span class="code-pill">班级码 ' +
+        mainBodyHtml =
+          '<div class="dsh-thread-scroll">' +
+          '  <div class="dsh-thread-inner">' +
+          '    <div class="dsh-init-card">' +
+          '      <div class="flex-between" style="flex-wrap:wrap;margin-bottom:8px">' +
+          '        <p class="eyebrow" style="margin:0">WORKSPACE INIT · 待开始任务</p>' +
+          '        <span class="code-pill">班级码 ' +
           escapeHtml(activeWs.courseCode || "-") +
           "</span>" +
-          "    </div>" +
-          '    <h3 style="margin:0 0 8px;font-size:21px">' +
+          "      </div>" +
+          '      <h3 style="margin:0 0 8px;font-size:20px">' +
           escapeHtml(activeWs.taskFullTitle) +
           "</h3>" +
-          '    <p class="muted" style="margin:0 0 14px;font-size:13.5px;line-height:1.65">' +
-          escapeHtml((linkedAssign && linkedAssign.description) || "请拉取教师下发的作业资料与初始文件开始本作业。") +
-          "</p>" +
+          '      <div style="margin:0 0 14px;font-size:13.5px;line-height:1.65">' +
+          renderRichMarkdown(
+            (linkedAssign && (linkedAssign.descriptionMd || linkedAssign.description)) ||
+              "请拉取教师下发的作业资料与初始文件开始本作业。"
+          ) +
+          "</div>" +
           (attachChipsHtml || starterList
-            ? '    <div class="field-group">' +
-              "      <label>作业附件与初始文件</label>" +
-              '      <div class="flex-gap">' +
+            ? '      <div class="field-group">' +
+              "        <label>作业附件与初始文件</label>" +
+              '        <div class="flex-gap">' +
               attachChipsHtml +
               (attachChipsHtml && starterList ? " " : "") +
               starterList +
               "</div>" +
-              "    </div>"
+              "      </div>"
             : "") +
-          '    <div class="field-group">' +
-          "      <label>本地工作区初始化路径</label>" +
-          '      <div class="prompt-pre" style="padding:10px 12px">' +
+          '      <div class="field-group">' +
+          "        <label>本地工作区初始化路径</label>" +
+          '        <div class="prompt-pre" style="padding:10px 12px">' +
           escapeHtml(activeWs.workspacePath) +
           "</div>" +
-          "    </div>" +
-          '    <div class="notice" style="margin-top:8px;margin-bottom:18px">' +
-          "      <strong>过程记录说明</strong>" +
-          '      <p style="margin-top:6px">• 本作业支持自由切换模型与新建多子会话，提交时一并打包工作区代码与过程记录。</p>' +
-          "    </div>" +
-          '    <div class="flex-gap">' +
-          '      <button type="button" class="primary" data-action="dsh-pull-template">拉取作业资料并开始</button>' +
+          "      </div>" +
+          '      <div class="notice" style="margin-top:8px;margin-bottom:18px">' +
+          "        <strong>过程记录说明</strong>" +
+          '        <p style="margin-top:6px">• 本作业支持自由切换模型与新建多子会话，提交时一并打包工作区代码与过程记录。</p>' +
+          "      </div>" +
+          '      <div class="flex-gap">' +
+          '        <button type="button" class="primary" data-action="dsh-pull-template">拉取作业资料并开始</button>' +
           (linkedAssign && linkedAssign.deadline
             ? '<span class="muted" style="font-size:12px">截止时间：' + escapeHtml(linkedAssign.deadline) + "</span>"
             : "") +
+          "      </div>" +
           "    </div>" +
           "  </div>" +
           "</div>";
       } else {
-        var gradedBannerHtml = "";
-        if (activeWs.lifecycleStatus === "submitted" || activeWs.lifecycleStatus === "graded") {
-          gradedBannerHtml =
-            '<div class="dsh-graded-banner" style="background:var(--blue-bg);border-color:#c6d0f8;color:var(--blue)">' +
-            '  <div style="flex:1;min-width:240px">' +
-            '    <div style="font-weight:800;font-size:14px">已提交至课程教师端（提交于 ' +
-            escapeHtml(activeWs.submittedAt || "刚刚") +
-            "）</div>" +
-            '    <div style="font-size:12px;margin-top:2px">工作区源码与过程记录已打包提交；截止前可点击右侧重新打开会话补充更新</div>' +
-            "  </div>" +
-            '  <div class="flex-gap">' +
-            '    <button type="button" class="outline compact-btn" data-action="dsh-reopen-session">重新打开会话补充更新</button>' +
-            "  </div>" +
-            "</div>";
-        }
-
-        var sessions = activeWs.sessions || [];
-        var activeSess =
-          sessions.find(function (s) {
-            return s.sessionId === activeWs.activeSessionId;
-          }) || sessions[0];
-        if (activeSess) activeWs.activeSessionId = activeSess.sessionId;
-
-        var sessionBarHtml = "";
-        if (!isQaWs) {
-          var sessTabsHtml = sessions
-            .map(function (s) {
-              var isAct = activeSess && s.sessionId === activeSess.sessionId;
+        var courseKpsForCite = linkedCourse ? getCourseKnowledgePoints(linkedCourse) : [];
+        var qaWelcomeHtml = "";
+        if (isQaWs) {
+          var welcomeKpBtns = courseKpsForCite
+            .slice(0, 3)
+            .map(function (kp) {
               return (
-                '<button type="button" class="' +
-                (isAct ? "primary" : "outline") +
-                ' compact-btn" data-action="dsh-switch-session" data-session-id="' +
-                escapeHtml(s.sessionId) +
-                '">' +
-                escapeHtml(s.label) +
-                " (" +
-                (s.turns ? s.turns.length : 0) +
-                ")</button>"
+                '<button type="button" class="dsh-composer-chip" data-action="dsh-ask-about-kp" data-kp-id="' +
+                escapeHtml(kp.id) +
+                '">问：' +
+                escapeHtml(kp.title) +
+                "</button>"
               );
             })
             .join("");
-          sessionBarHtml =
-            '<div class="dsh-session-bar">' +
-            '  <div class="dsh-session-tabs">' +
-            sessTabsHtml +
-            (activeWs.lifecycleStatus === "in_progress"
-              ? '<button type="button" class="ghost compact-btn" data-action="dsh-new-session">+ 新建子会话</button>'
+          qaWelcomeHtml =
+            '<div class="dsh-qa-welcome-card">' +
+            '  <h4 class="dsh-qa-welcome-title"><span class="dsh-qa-online-dot"></span>你好，我是《' +
+            escapeHtml(linkedCourse ? cleanCourseTitle(linkedCourse.name) : activeWs.courseFull || "本课") +
+            "》课程助教</h4>" +
+            '  <ul class="dsh-qa-welcome-list">' +
+            "    <li><strong>可解答范围：</strong>课堂概念难点、代码机制剖析、编译与 ASan 规范及作业边界要求（已关联右侧 " +
+            qaMatsCount +
+            " 份课程讲义）。</li>" +
+            "    <li><strong>严谨原则：</strong>严格依据本班已上传课件与讲义作答；超出本班课程范围的问题会坦诚告知，不编造答案。</li>" +
+            "  </ul>" +
+            (welcomeKpBtns
+              ? '  <div class="dsh-qa-welcome-chips"><span class="muted" style="font-size:11.5px;font-weight:600">高频章节开问：</span>' +
+                welcomeKpBtns +
+                "</div>"
               : "") +
-            "  </div>" +
-            '  <span class="muted mono" style="font-size:11.5px">共归集 ' +
-            sessions.length +
-            " 个会话 · " +
-            countWorkspaceTurns(activeWs) +
-            " 轮 · " +
-            formatNumber(activeWs.tokensUsed) +
-            " Token</span>" +
-            "</div>";
-        } else if (isQaWs) {
-          sessionBarHtml =
-            '<div class="dsh-session-bar">' +
-            '  <div class="dsh-session-tabs"><span class="badge active">课程概念 / 规则答疑通道</span></div>' +
-            '  <span class="muted mono" style="font-size:11.5px">已问答 ' +
-            countWorkspaceTurns(activeWs) +
-            " 轮 · 不计作业耗时</span>" +
             "</div>";
         }
-
         var turns = activeSess ? activeSess.turns || [] : [];
         var chatHtml =
           turns.length === 0
-            ? '<div class="empty-state">已创建子会话。可点击下方快捷体验或直接输入你的思路与问题开始协作。</div>'
+            ? isQaWs
+              ? ""
+              : '<div class="empty-state">已创建子会话。可点击下方快捷提问或直接输入你的思路与问题开始协作。</div>'
             : turns
                 .map(function (t) {
                   var attHtml = (t.attachments || [])
                     .map(function (att) {
-                      return '<span class="attachment-chip" style="margin-top:6px">附件：' + escapeHtml(att) + "</span>";
+                      return '<span class="attachment-chip">附件：' + escapeHtml(att) + "</span>";
                     })
                     .join(" ");
-                  var toolsHtml = (t.toolsUsed || [])
-                    .map(function (tool) {
-                      return '<span class="dsh-tool-pill">' + escapeHtml(tool) + "</span>";
-                    })
-                    .join("");
-                  var citedHtml = (t.citedRefs || [])
-                    .map(function (ref) {
-                      return '<span class="dsh-tutor-ref">📚 ' + escapeHtml(ref) + "</span>";
-                    })
-                    .join(" ");
+                  var citedHtml = "";
+                  if (isQaWs) {
+                    var kpIdSet = {};
+                    var citeBtns = [];
+                    (t.citedKpIds || []).forEach(function (kid) {
+                      var foundKp = courseKpsForCite.find(function (k) {
+                        return k.id === kid;
+                      });
+                      if (foundKp && !kpIdSet[foundKp.id]) {
+                        kpIdSet[foundKp.id] = true;
+                        citeBtns.push(
+                          '<button type="button" class="dsh-cite-jump-btn" data-action="dsh-jump-wiki" data-kp-id="' +
+                            escapeHtml(foundKp.id) +
+                            '">翻阅讲义：' +
+                            escapeHtml(foundKp.title) +
+                            " →</button>"
+                        );
+                      }
+                    });
+                    (t.citedRefs || []).forEach(function (ref) {
+                      var baseRef = String(ref || "").split(" · ")[0].trim();
+                      var matchedKpRef = courseKpsForCite.find(function (k) {
+                        return (
+                          k.sourceMaterial === ref ||
+                          (baseRef && k.sourceMaterial === baseRef) ||
+                          k.title === ref ||
+                          (k.sourceMaterial && String(ref || "").indexOf(k.sourceMaterial) !== -1)
+                        );
+                      });
+                      if (matchedKpRef && !kpIdSet[matchedKpRef.id]) {
+                        kpIdSet[matchedKpRef.id] = true;
+                        citeBtns.push(
+                          '<button type="button" class="dsh-cite-jump-btn" data-action="dsh-jump-wiki" data-kp-id="' +
+                            escapeHtml(matchedKpRef.id) +
+                            '">翻阅讲义：' +
+                            escapeHtml(matchedKpRef.title) +
+                            " →</button>"
+                        );
+                      }
+                    });
+                    if (citeBtns.length === 0 && Array.isArray(t.citedRefs) && t.citedRefs.length > 0) {
+                      citeBtns = t.citedRefs.slice(0, 2).map(function (ref) {
+                        return '<span class="dsh-tutor-ref">' + escapeHtml(ref) + "</span>";
+                      });
+                    }
+                    citedHtml = citeBtns.join("");
+                  } else if (Array.isArray(t.citedRefs) && t.citedRefs.length > 0) {
+                    var seenRef = {};
+                    citedHtml = t.citedRefs
+                      .filter(function (ref) {
+                        if (!ref || seenRef[ref]) return false;
+                        seenRef[ref] = true;
+                        return true;
+                      })
+                      .slice(0, 3)
+                      .map(function (ref) {
+                        return '<span class="dsh-tutor-ref">' + escapeHtml(ref) + "</span>";
+                      })
+                      .join("");
+                  }
+                  var userMetaHtml = isQaWs
+                    ? '<div class="dsh-turn-user-meta">我 · ' + escapeHtml(t.time || "刚刚") + "</div>"
+                    : '<div class="dsh-turn-user-meta mono">#Turn-' +
+                      t.turnId +
+                      " · " +
+                      escapeHtml(t.time || "") +
+                      "</div>";
+                  var aiMetaHtml = isQaWs
+                    ? '<div class="dsh-ta-reply-head">' +
+                      '  <span class="dsh-ta-reply-avatar" aria-hidden="true">助教</span>' +
+                      "  <span>" +
+                      escapeHtml(qaShortSubj) +
+                      "课程助教</span>" +
+                      '  <span class="dsh-ta-reply-mode">' +
+                      escapeHtml(t.qaModeLabel || (t.isOutOfScope ? "范围边界提示" : "启发引导")) +
+                      "</span>" +
+                      "</div>"
+                    : '<div class="dsh-turn-ai-meta">' +
+                      '  <span class="mono">' +
+                      escapeHtml(activeWs.model) +
+                      "</span>" +
+                      '  <span class="mono">· ' +
+                      formatNumber(t.tokens) +
+                      " Token</span>" +
+                      "</div>";
+
                   return (
-                    '<div class="dsh-msg student">' +
-                    '  <div style="font-size:11px;opacity:.82;margin-bottom:3px" class="mono">#Turn-' +
-                    t.turnId +
-                    " · " +
-                    escapeHtml(t.time) +
-                    " · 我</div>" +
-                    "  <div>" +
-                    escapeHtml(t.studentPrompt) +
+                    '<div class="dsh-turn-user">' +
+                    '  <div class="dsh-turn-user-body">' +
+                    renderInlineMd(t.studentPrompt || "") +
                     "</div>" +
-                    (attHtml ? "<div>" + attHtml + "</div>" : "") +
+                    (attHtml ? '<div class="flex-gap">' + attHtml + "</div>" : "") +
+                    userMetaHtml +
                     "</div>" +
-                    '<div class="dsh-msg assistant">' +
-                    '  <div style="font-size:11px;color:var(--muted);margin-bottom:4px" class="mono">' +
-                    escapeHtml(activeWs.model) +
-                    " · 消耗 " +
-                    formatNumber(t.tokens) +
-                    " Token" +
-                    (t.guardrailTriggered ? ' · <span class="badge skipped" style="font-size:10px;padding:1px 6px">导学拆解模式（未直出完整代码）</span>' : "") +
+                    '<div class="dsh-turn-ai">' +
+                    aiMetaHtml +
+                    (t.isOutOfScope
+                      ? '<div class="dsh-out-of-scope-banner"><strong>超出课程讲义范围：</strong>未命中本班已上传课件与规范，已拒绝自由编造回答。</div>'
+                      : "") +
+                    '  <div class="dsh-turn-ai-body">' +
+                    renderRichMarkdown(t.assistantReply) +
                     "</div>" +
-                    "  <div>" +
-                    escapeHtml(t.assistantReply) +
-                    "</div>" +
-                    (citedHtml ? '<div class="flex-gap" style="margin-top:4px">' + citedHtml + "</div>" : "") +
-                    (toolsHtml ? "<div>" + toolsHtml + "</div>" : "") +
+                    (citedHtml ? '<div class="dsh-turn-cites">' + citedHtml + "</div>" : "") +
                     "</div>"
                   );
                 })
                 .join("");
 
-        var canCompose = activeWs.lifecycleStatus === "in_progress" || isQaWs;
-        var composerHtml = "";
+        var canCompose = (activeWs.lifecycleStatus === "in_progress" && !isAssignClosed) || isQaWs;
+        var bottomWrapHtml = "";
         if (canCompose) {
           var chipsHtml = (activeWs.quickChips || [])
             .map(function (chip) {
               return (
-                '<button type="button" class="dsh-quick-chip" data-action="dsh-click-chip" data-chip-id="' +
+                '<button type="button" class="dsh-composer-chip" data-action="dsh-click-chip" data-chip-id="' +
                 escapeHtml(chip.id) +
                 '">' +
                 escapeHtml(chip.label) +
@@ -5426,107 +7187,224 @@
             })
             .join("");
 
-            composerHtml =
-            '<div class="dsh-composer">' +
-            '  <div class="dsh-quick-chips">' +
-            (chipsHtml ? '<span class="muted" style="font-size:11.5px;font-weight:650">快捷体验：</span>' + chipsHtml : "") +
+          var qaModeSwitchHtml = isQaWs
+            ? '<div class="dsh-qa-mode-switch" role="group" aria-label="助教答疑方式">' +
+              '  <button type="button" class="dsh-qa-mode-btn' +
+              (qaMode === "guided" ? " active" : "") +
+              '" data-action="dsh-set-qa-mode" data-qa-mode="guided">启发引导</button>' +
+              '  <button type="button" class="dsh-qa-mode-btn' +
+              (qaMode === "direct" ? " active" : "") +
+              '" data-action="dsh-set-qa-mode" data-qa-mode="direct">直接解答</button>' +
+              "</div>"
+            : "";
+
+          var cwToolsHtml = !isQaWs
+            ? '<select id="dsh-model-select" class="dsh-composer-select" data-action="dsh-change-model" aria-label="切换模型">' +
+              modelOpts +
+              "</select>" +
+              '<button type="button" class="dsh-composer-tool-btn' +
+              (state.dshDraftAttach ? " active" : "") +
+              '" data-action="dsh-toggle-attach">' +
+              (state.dshDraftAttach ? "已附报错截图 (取消)" : "附截图") +
+              "</button>" +
+              (activeWs.courseId === "c_se"
+                ? '<button type="button" class="dsh-composer-tool-btn" data-action="open-ext-agent-modal">外部工具</button>'
+                : "")
+            : "";
+
+          bottomWrapHtml =
+            '<div class="dsh-composer-wrap">' +
+            '  <div class="dsh-composer-inner">' +
+            (chipsHtml ? '<div class="dsh-composer-prompts">' + chipsHtml + "</div>" : "") +
+            '    <div class="dsh-composer-card">' +
+            '      <textarea id="dsh-sim-input" placeholder="' +
             (isQaWs
-              ? ""
-              : '<button type="button" class="' +
-                (state.dshDraftAttach ? "primary" : "outline") +
-                ' compact-btn" data-action="dsh-toggle-attach">' +
-                (state.dshDraftAttach ? "已附带报错截图 (点击取消)" : "上传截图 / 文件") +
-                "</button>") +
-            "  </div>" +
-            '  <div class="dsh-composer-row">' +
-            '    <textarea id="dsh-sim-input" placeholder="' +
-            (isQaWs
-              ? "向本课助教提问概念、报错或实验规则（助教将结合课程课件与置顶 FAQ 实时解答）"
-              : "输入你的问题、编译报错或开发需求（当前模型：" + escapeHtml(activeWs.model) + "）") +
+              ? "向本课助教提问概念、报错或实验规范（Shift+Enter 换行，Enter 发送）..."
+              : "输入你的问题、编译报错或思路（当前模型：" + escapeHtml(activeWs.model) + "）...") +
             '">' +
             escapeHtml(state.dshDraftInput) +
             "</textarea>" +
-            '    <button type="button" class="primary" data-action="dsh-send-turn">发送</button>' +
+            '      <div class="dsh-composer-toolbar">' +
+            '        <div class="dsh-composer-tools">' +
+            qaModeSwitchHtml +
+            cwToolsHtml +
+            "        </div>" +
+            '        <button type="button" class="primary dsh-composer-send-btn" data-action="dsh-send-turn">发送</button>' +
+            "      </div>" +
+            "    </div>" +
+            "  </div>" +
+            "</div>";
+        } else if (!isQaWs && isAssignClosed) {
+          bottomWrapHtml =
+            '<div class="dsh-composer-wrap">' +
+            '  <div class="dsh-readonly-bar">' +
+            "    <span>本次作业已截止收交 · 当前为只读归档记录</span>" +
+            (activeFg && activeFg.isGraded
+              ? '<span class="mono" style="color:#15803d;font-weight:700">最终成绩：' + activeFg.score + " 分</span>"
+              : "") +
+            "  </div>" +
+            "</div>";
+        } else if (
+          !isQaWs &&
+          ((activeFg && activeFg.isSubmitted) ||
+            activeWs.lifecycleStatus === "submitted" ||
+            activeWs.lifecycleStatus === "graded")
+        ) {
+          bottomWrapHtml =
+            '<div class="dsh-composer-wrap">' +
+            '  <div class="dsh-submitted-bar">' +
+            "    <span>已提交至课程教师端（" +
+            escapeHtml((activeFg && activeFg.submittedAt) || activeWs.submittedAt || "刚刚") +
+            "）</span>" +
+            '    <button type="button" class="outline compact-btn" data-action="dsh-reopen-session">重新打开新会话补充更新</button>' +
             "  </div>" +
             "</div>";
         }
 
-        bodyAreaHtml =
-          gradedBannerHtml +
-          sessionBarHtml +
-          '<div class="dsh-chat-stream" id="dsh-chat-stream">' +
+        mainBodyHtml =
+          '<div class="dsh-thread-scroll" id="dsh-chat-stream">' +
+          '  <div class="dsh-thread-inner">' +
+          qaWelcomeHtml +
           chatHtml +
+          "  </div>" +
           "</div>" +
-          composerHtml;
+          bottomWrapHtml;
       }
 
+      var headerLeftHtml = isQaWs
+        ? '<div class="dsh-ta-header-ident">' +
+          '  <div class="dsh-ta-header-avatar" aria-hidden="true">助教</div>' +
+          '  <div class="dsh-ta-header-text">' +
+          '    <h3 title="' +
+          escapeHtml(taHeaderTitle) +
+          '">' +
+          escapeHtml(taHeaderTitle) +
+          "</h3>" +
+          '    <small title="' +
+          escapeHtml(taHeaderSub) +
+          '">' +
+          escapeHtml(taHeaderSub) +
+          "</small>" +
+          "  </div>" +
+          "</div>"
+        : '<div class="dsh-main-header-left">' +
+          '  <h3 class="dsh-main-title" title="' +
+          escapeHtml(bannerTitle) +
+          '">' +
+          escapeHtml(bannerTitle) +
+          "</h3>" +
+          mainStatusHtml +
+          "</div>";
+
       centerHtml =
-        '<section class="dsh-center">' +
-        '  <div class="dsh-mode-banner">' +
-        '    <h3 title="' +
-        escapeHtml(bannerTitle) +
-        '">' +
-        escapeHtml(bannerTitle) +
-        "</h3>" +
-        '    <div class="flex-gap" style="flex-shrink:0">' +
-        bannerRightHtml +
-        "    </div>" +
+        '<section class="dsh-main-pane">' +
+        '  <div class="dsh-main-header">' +
+        headerLeftHtml +
+        (headerRightHtml ? '<div class="dsh-main-header-right">' + headerRightHtml + "</div>" : "") +
         "  </div>" +
-        bodyAreaHtml +
+        mainBodyHtml +
         "</section>";
 
       if (isQaWs) {
-        var qaFaqs = (linkedCourse && linkedCourse.qaFaq) || [];
+        var qaWikiKps = linkedCourse ? getCourseKnowledgePoints(linkedCourse) : [];
         var qaMats = (linkedAst && linkedAst.materials) || [];
-        var qaFaqCardsHtml =
-          qaFaqs.length === 0
-            ? '<div class="muted" style="font-size:12px">主讲教师暂未沉淀置顶 FAQ，可在左侧提问或转请老师确认。</div>'
-            : qaFaqs
-                .map(function (f) {
+        var curWikiFilter = state.dshWikiFileFilter || "all";
+        if (
+          curWikiFilter !== "all" &&
+          !qaMats.some(function (m) {
+            return m.name === curWikiFilter;
+          })
+        ) {
+          curWikiFilter = "all";
+          state.dshWikiFileFilter = "all";
+        }
+        var visibleWikiKps =
+          curWikiFilter === "all"
+            ? qaWikiKps
+            : qaWikiKps.filter(function (kp) {
+                return kp.sourceMaterial === curWikiFilter;
+              });
+
+        var wikiFilterBarHtml =
+          qaMats.length > 0
+            ? '<div class="dsh-wiki-filter-bar">' +
+              '  <button type="button" class="dsh-wiki-filter-pill' +
+              (curWikiFilter === "all" ? " active" : "") +
+              '" data-action="dsh-filter-wiki-file" data-file-name="all">全部 (' +
+              qaWikiKps.length +
+              ")</button>" +
+              qaMats
+                .map(function (m) {
+                  var shortFile = m.name.replace(/\.(pptx?|pdf|docx?|md|zip|cpp)$/i, "");
                   return (
-                    '<div class="checklist-card" style="padding:10px 12px">' +
-                    '  <div class="flex-between" style="gap:6px">' +
-                    '    <strong style="font-size:12.5px">' +
-                    escapeHtml(f.title || "课程口径") +
+                    '<button type="button" class="dsh-wiki-filter-pill' +
+                    (curWikiFilter === m.name ? " active" : "") +
+                    '" data-action="dsh-filter-wiki-file" data-file-name="' +
+                    escapeHtml(m.name) +
+                    '" title="' +
+                    escapeHtml(m.name) +
+                    '">' +
+                    escapeHtml(shortFile) +
+                    "</button>"
+                  );
+                })
+                .join("") +
+              "</div>"
+            : "";
+
+        var qaWikiCardsHtml =
+          visibleWikiKps.length === 0
+            ? '<div class="muted" style="font-size:12px">当前文件暂无已解析讲义要点。</div>'
+            : visibleWikiKps
+                .map(function (kp) {
+                  var isHlKp = state.dshHighlightedKpId === kp.id;
+                  return (
+                    '<div id="dsh-wiki-kp-' +
+                    escapeHtml(kp.id) +
+                    '" class="dsh-wiki-card' +
+                    (isHlKp ? " is-highlighted" : "") +
+                    '" data-action="dsh-view-wiki" data-kp-id="' +
+                    escapeHtml(kp.id) +
+                    '" role="button" tabindex="0">' +
+                    '  <div class="flex-between" style="gap:6px;align-items:flex-start">' +
+                    '    <strong style="font-size:12.5px;line-height:1.35;flex:1;min-width:0">' +
+                    escapeHtml(kp.title || "课程讲义要点") +
                     "</strong>" +
-                    '    <span class="badge active" style="font-size:10px">置顶 FAQ</span>' +
+                    '    <button type="button" class="dsh-ask-kp-btn" data-action="dsh-ask-about-kp" data-kp-id="' +
+                    escapeHtml(kp.id) +
+                    '">问助教这节 →</button>' +
                     "  </div>" +
-                    '  <div style="font-size:12px;line-height:1.5;color:var(--ink)">' +
-                    escapeHtml(f.rule || "") +
+                    '  <div style="font-size:12px;line-height:1.55;color:#334155">' +
+                    escapeHtml(kp.wikiSummary || "") +
                     "</div>" +
+                    '  <div class="flex-between muted mono" style="font-size:10.5px;margin-top:2px">' +
+                    "    <span>" +
+                    escapeHtml((kp.chapter ? kp.chapter + " · " : "") + (kp.sourceMaterial || "课程讲义")) +
+                    "</span>" +
+                    "    <span>查阅 " +
+                    (kp.viewCount || 0) +
+                    " 次</span>" +
+                    "  </div>" +
                     "</div>"
                   );
                 })
                 .join("");
 
-        var qaMatsHtml =
-          qaMats.length === 0
-            ? '<div class="muted" style="font-size:12px">本课暂未挂载课件。</div>'
-            : '<div class="flex-gap">' +
-              qaMats
-                .map(function (m) {
-                  return '<span class="doc-chip mono">📄 ' + escapeHtml(m.name) + "</span>";
-                })
-                .join(" ") +
-              "</div>";
-
         inspectorHtml =
-          '<aside class="dsh-inspector">' +
-          '  <div class="checklist-card">' +
-          '    <div class="flex-between"><strong style="font-size:13px">课程 FAQ 口径与挂载课件</strong><span class="code-pill">班级码 ' +
-          escapeHtml(activeWs.courseCode || "-") +
-          "</span></div>" +
-          '    <div style="font-size:12px">所属课程：' +
-          escapeHtml(activeWs.courseFull || "-") +
-          " · " +
-          escapeHtml(activeWs.teacherName || "周明哲 副教授") +
-          "</div>" +
+          '<aside class="dsh-right-pane">' +
+          '  <div class="dsh-right-header">' +
+          '    <strong style="font-size:13px">课程讲义与知识要点</strong>' +
+          '    <span class="muted mono" style="font-size:11px">' +
+          qaWikiKps.length +
+          " 节 · " +
+          qaMats.length +
+          " 份</span>" +
           "  </div>" +
-          '  <div style="font-size:12px;font-weight:700;color:var(--muted)">置顶 FAQ 规则（随教师答疑同步更新）</div>' +
-          qaFaqCardsHtml +
-          '  <div class="checklist-card">' +
-          '    <strong style="font-size:12.5px">已挂载课程课件（助教引用依据）</strong>' +
-          qaMatsHtml +
+          '  <div class="dsh-right-body">' +
+          wikiFilterBarHtml +
+          '    <div class="dsh-wiki-list">' +
+          qaWikiCardsHtml +
+          "    </div>" +
           "  </div>" +
           "</aside>";
       } else {
@@ -5541,7 +7419,7 @@
                     return (
                       '<button type="button" class="doc-chip" style="cursor:pointer" data-action="dsh-download-doc" data-doc-name="' +
                       escapeHtml(d) +
-                      '">⬇ ' +
+                      '">' +
                       escapeHtml(d) +
                       "</button>"
                     );
@@ -5550,24 +7428,24 @@
               : "";
 
           insBodyHtml =
-            '<div class="checklist-card">' +
+            '<div class="dsh-summary-card">' +
             '  <div class="flex-between"><strong style="font-size:13px">课程关联信息</strong><span class="code-pill">班级码 ' +
             escapeHtml(activeWs.courseCode || "-") +
             "</span></div>" +
             '  <div style="font-size:12.5px">所属课程：' +
             escapeHtml(activeWs.courseFull || "-") +
-            " · 任课教师：" +
+            " · " +
             escapeHtml(activeWs.teacherName || "周明哲 副教授") +
             "</div>" +
             '  <div class="muted mono" style="font-size:11.5px">截止时间：' +
             escapeHtml((linkedAssign && linkedAssign.deadline) || "暂未设置") +
             "</div>" +
             "</div>" +
-            '<div class="checklist-card">' +
+            '<div class="dsh-summary-card">' +
             '  <strong style="font-size:13px">作业正文与附件</strong>' +
             renderRichMarkdown((linkedAssign && (linkedAssign.descriptionMd || linkedAssign.description)) || activeWs.taskFullTitle) +
             (docsListHtml
-              ? '<div style="margin-top:6px"><div class="muted" style="font-size:11.5px;margin-bottom:4px">作业附件（点击下载）：</div><div class="flex-gap">' +
+              ? '<div style="margin-top:4px"><div class="muted" style="font-size:11.5px;margin-bottom:4px">作业附件（点击下载）：</div><div class="flex-gap">' +
                 docsListHtml +
                 "</div></div>"
               : "") +
@@ -5576,103 +7454,169 @@
           var codeFiles = activeWs.codeFiles || [];
           if (codeFiles.length === 0) {
             insBodyHtml =
-              '<div class="checklist-card">' +
+              '<div class="dsh-summary-card">' +
               "  <strong>工作区尚未初始化</strong>" +
               '  <p class="muted" style="margin:0;font-size:12.5px">请点击中间工作区的“拉取作业资料并开始”，初始化本地工作区文件。</p>' +
               "</div>";
           } else {
             var safeFIdx = Math.min(state.dshCodeFileIdx, codeFiles.length - 1);
             var activeCode = codeFiles[safeFIdx];
+            var dshCodeLines = String((activeCode && activeCode.content) || "")
+              .replace(/\r\n/g, "\n")
+              .split("\n");
+            var dshCodeRowsHtml = dshCodeLines
+              .map(function (lnText, lnIdx) {
+                return (
+                  '<div class="code-line-row">' +
+                  '  <span class="code-line-num">' +
+                  (lnIdx + 1) +
+                  "</span>" +
+                  '  <span class="code-line-text">' +
+                  (escapeHtml(lnText) || " ") +
+                  "</span>" +
+                  "</div>"
+                );
+              })
+              .join("");
             insBodyHtml =
-              '<div class="file-tree-list">' +
+              '<div class="dsh-code-file-strip">' +
               codeFiles
                 .map(function (f, i) {
                   return (
-                    '<button type="button" class="file-tree-item' +
+                    '<button type="button" class="dsh-code-file-chip' +
                     (i === safeFIdx ? " active" : "") +
                     '" data-action="dsh-select-code-file" data-file-idx="' +
                     i +
-                    '">' +
-                    '  <span class="mono">' +
+                    '" title="' +
                     escapeHtml(f.path) +
-                    "</span>" +
-                    '  <span class="muted" style="font-size:11px">' +
-                    escapeHtml(f.changeStat) +
-                    "</span>" +
+                    '">' +
+                    escapeHtml(f.path) +
                     "</button>"
                   );
                 })
                 .join("") +
               "</div>" +
-              '<pre class="prompt-pre" style="max-height:420px;font-size:12px"><code>' +
-              escapeHtml(activeCode.content) +
-              "</code></pre>";
+              '<div class="dsh-code-viewer-box">' +
+              '  <div class="code-viewer-header">' +
+              '    <span class="mono" style="font-weight:700">' +
+              escapeHtml(activeCode.path) +
+              "</span>" +
+              '    <span class="mono muted">' +
+              dshCodeLines.length +
+              " 行" +
+              (activeCode.changeStat ? " · " + escapeHtml(activeCode.changeStat) : "") +
+              "</span>" +
+              "  </div>" +
+              '  <div class="code-viewer-scroll">' +
+              '    <div class="code-numbered-table">' +
+              dshCodeRowsHtml +
+              "    </div>" +
+              "  </div>" +
+              "</div>";
           }
         } else {
-          var canSubmit = activeWs.lifecycleStatus !== "pending";
+          var canSubmit = activeWs.lifecycleStatus !== "pending" && !isAssignClosed;
           var filesBadges = (activeWs.codeFiles || [])
             .map(function (f) {
               return '<span class="doc-chip mono">' + escapeHtml(f.path) + "</span>";
             })
             .join(" ");
-          var submitBtnText =
-            activeWs.lifecycleStatus === "submitted" || activeWs.lifecycleStatus === "graded"
-              ? "更新提交至教师端"
-              : "提交本次作业";
+          var isAlreadySubmitted =
+            (activeFg && (activeFg.isGraded || activeFg.isSubmitted)) ||
+            activeWs.lifecycleStatus === "submitted" ||
+            activeWs.lifecycleStatus === "graded";
+          var submitBtnText = isAlreadySubmitted ? "更新提交至教师端" : "提交本次作业";
 
-          var receiptHtml = "";
-          if (activeWs.lifecycleStatus === "submitted" || activeWs.lifecycleStatus === "graded" || activeWs.submittedAt) {
-            receiptHtml =
-              '<div class="notice" style="margin-top:0">' +
-              "  <strong>已提交至课程教师端</strong>" +
-              '  <p style="margin-top:4px">提交时间：' +
-              escapeHtml(activeWs.submittedAt || "刚刚") +
-              "（工作区源码与过程记录已打包提交，截止前可重新打开会话补充更新）</p>" +
-              "</div>";
-          } else {
-            receiptHtml =
-              '<div class="notice" style="margin-top:0">' +
-              "  <strong>尚未提交</strong>" +
-              '  <p style="margin-top:4px">核对左侧多子会话轨迹与源码文件无误后，点击下方按钮提交至教师端。</p>' +
-              "</div>";
-          }
+          var finalGradeCardHtml =
+            activeFg && activeFg.isGraded
+              ? '<div class="dsh-final-grade-card">' +
+                '  <div class="flex-between">' +
+                '    <strong style="font-size:13px">最终成绩回执</strong>' +
+                '    <span class="badge active">教师已锁定</span>' +
+                "  </div>" +
+                '  <div class="dsh-final-score-num">' +
+                activeFg.score +
+                ' <span style="font-size:13px;font-weight:600;color:#475569">/ 100 分</span></div>' +
+                '  <div class="dsh-final-grade-comment">' +
+                escapeHtml(activeFg.comment || "教师已核定最终成绩（无附加文字评语）。") +
+                "</div>" +
+                "</div>"
+              : isAlreadySubmitted
+              ? '<div class="dsh-summary-card">' +
+                '  <div class="flex-between"><strong>提交状态</strong><span class="badge info">已提交 · 待批改</span></div>' +
+                '  <div class="muted mono" style="font-size:11.5px">提交时间：' +
+                escapeHtml((activeFg && activeFg.submittedAt) || activeWs.submittedAt || "刚刚") +
+                "</div>" +
+                "</div>"
+              : "";
 
           var reportBlockHtml = activeWs.reportDoc
-            ? '<div class="report-doc-card" style="margin-top:6px">' +
-              '  <div class="flex-between"><strong style="font-size:12.5px">📄 ' +
+            ? '<div class="report-doc-card" style="margin-top:4px">' +
+              '  <div class="flex-between"><strong style="font-size:12.5px">' +
               escapeHtml(activeWs.reportDoc.fileName) +
-              '</strong><span class="badge active">已添加</span></div>' +
+              '</strong><span class="badge active">已附带</span></div>' +
               '  <div class="muted mono" style="font-size:11px">' +
               escapeHtml(activeWs.reportDoc.sizeLabel) +
               "</div>" +
-              '  <div class="flex-gap" style="margin-top:4px">' +
-              '    <button type="button" class="outline compact-btn" data-action="dsh-remove-report" style="font-size:11px;padding:3px 8px">移除附件</button>' +
-              "  </div>" +
+              (!isAssignClosed
+                ? '  <div class="flex-gap" style="margin-top:4px"><button type="button" class="outline compact-btn" data-action="dsh-remove-report" style="font-size:11px;padding:3px 8px">移除附件</button></div>'
+                : "") +
               "</div>"
-            : '<div class="flex-between" style="margin-top:4px">' +
+            : !isAssignClosed
+            ? '<div class="flex-between" style="margin-top:4px">' +
               '  <span class="muted" style="font-size:12px">附带文档（选填，如实验报告 PDF）</span>' +
               '  <button type="button" class="outline compact-btn" style="font-size:11px;padding:3px 8px" data-action="dsh-attach-report">+ 添加文档</button>' +
-              "</div>";
+              "</div>"
+            : "";
+
+          var submitSummaryBodyHtml = isAssignClosed
+            ? '  <div style="font-size:12px;color:#475569;padding-top:4px;border-top:1px dashed #e2e8f0">' +
+              '    <strong style="display:block;margin-bottom:3px;color:var(--ink)">实验小结（已归档）</strong>' +
+              '    <div style="line-height:1.55">' +
+              escapeHtml(activeWs.summaryNote || "未填写实验小结") +
+              "</div>" +
+              "  </div>"
+            : '  <div class="field-group" style="margin-top:4px;margin-bottom:4px">' +
+              '    <label for="dsh-inspector-summary">百字实验小结</label>' +
+              '    <textarea id="dsh-inspector-summary" style="min-height:80px" placeholder="简述你的核心实现思路与测试结果...">' +
+              escapeHtml(activeWs.summaryNote || "") +
+              "</textarea>" +
+              "  </div>" +
+              '  <button type="button" class="primary full" data-action="dsh-submit-assignment"' +
+              (!canSubmit ? " disabled" : "") +
+              ">" +
+              submitBtnText +
+              "</button>";
 
           var submitRewardHtml = "";
-          if (activeWs.lifecycleStatus === "submitted" || activeWs.lifecycleStatus === "graded") {
+          if (isAlreadySubmitted) {
             submitRewardHtml = activeWs.rewardClaimed
-              ? '<div class="dsh-reward-banner" style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-top:10px">' +
-                '  <span style="font-size:12px"><strong>✅ 学习激励已到账：</strong>+10,000 Token 已同步至校外端个人额度</span>' +
-                '  <span class="badge active">已入账</span>' +
+              ? '<div class="dsh-reward-card is-claimed">' +
+                '  <div class="flex-between">' +
+                '    <span class="status-dot-label"><i class="dot-green"></i><strong>学习激励已到账</strong></span>' +
+                '    <span class="badge active">已入账</span>' +
+                "  </div>" +
+                '  <div class="muted" style="font-size:12px">+10,000 Token 已同步至校外端个人额度</div>' +
                 "</div>"
-              : '<div class="dsh-reward-banner" style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-top:10px">' +
-                '  <span style="font-size:12px"><strong>🎁 实验完成激励：</strong>已解锁 +10,000 Token（校外端通用）</span>' +
+              : '<div class="dsh-reward-card">' +
+                '  <div class="flex-between">' +
+                '    <span class="status-dot-label"><i class="dot-blue"></i><strong>实验完成激励</strong></span>' +
+                '    <span class="mono" style="font-size:12px;font-weight:700;color:var(--blue)">+10,000 Token</span>' +
+                "  </div>" +
+                '  <div class="muted" style="font-size:12px">已解锁实验完成激励，点击下方手动领取至校外端余额</div>' +
                 '  <button type="button" class="primary compact-primary" data-action="dsh-claim-reward">领取 +10,000 Token</button>' +
                 "</div>";
           } else {
             submitRewardHtml =
-              '<div class="notice" style="margin-top:10px;font-size:12px">提交作业后将自动触发 <strong>+10,000 Token</strong> 实验完成激励（自动发放至校外端个人账户）。</div>';
+              '<div class="dsh-summary-card"><span class="muted" style="font-size:12px">提交作业后可手动领取 <strong>+10,000 Token</strong> 实验完成激励（发放至校外端个人账户）。</span></div>';
           }
 
           insBodyHtml =
-            '<div class="checklist-card">' +
-            '  <strong style="font-size:13px">提交前清点</strong>' +
+            finalGradeCardHtml +
+            '<div class="dsh-summary-card">' +
+            '  <strong style="font-size:13px">' +
+            (isAssignClosed ? "归档清点" : "提交前清点") +
+            "</strong>" +
             '  <div style="font-size:12.5px">归集子会话：<strong class="mono">' +
             (activeWs.sessions || []).length +
             " 个 · " +
@@ -5686,115 +7630,94 @@
             (filesBadges || '<span class="muted" style="font-size:12px">尚未初始化工作区</span>') +
             "</div>" +
             reportBlockHtml +
-            '  <div class="field-group" style="margin-top:6px;margin-bottom:6px">' +
-            '    <label for="dsh-inspector-summary">百字实验小结</label>' +
-            '    <textarea id="dsh-inspector-summary" style="min-height:84px" placeholder="简述你的核心实现思路与测试结果...">' +
-            escapeHtml(activeWs.summaryNote || "") +
-            "</textarea>" +
-            "  </div>" +
-            '  <button type="button" class="primary full" data-action="dsh-submit-assignment"' +
-            (!canSubmit ? " disabled" : "") +
-            ">" +
-            submitBtnText +
-            "</button>" +
+            submitSummaryBodyHtml +
             "</div>" +
-            receiptHtml +
             submitRewardHtml;
         }
 
         inspectorHtml =
-          '<aside class="dsh-inspector">' +
-          '  <div class="tabs" role="tablist" aria-label="作业详情面板">' +
-          '    <button type="button" class="tab' +
+          '<aside class="dsh-right-pane">' +
+          '  <div class="dsh-right-header">' +
+          '    <div class="dsh-right-tabs" role="tablist" aria-label="作业详情面板">' +
+          '      <button type="button" class="dsh-right-tab-btn' +
           (insTab === "brief" ? " active" : "") +
-          '" data-action="dsh-inspector-tab" data-tab="brief">题目与要求</button>' +
-          '    <button type="button" class="tab' +
+          '" data-action="dsh-inspector-tab" data-tab="brief">题目要求</button>' +
+          '      <button type="button" class="dsh-right-tab-btn' +
           (insTab === "code" ? " active" : "") +
           '" data-action="dsh-inspector-tab" data-tab="code">工作区代码</button>' +
-          '    <button type="button" class="tab' +
+          '      <button type="button" class="dsh-right-tab-btn' +
           (insTab === "submit" ? " active" : "") +
-          '" data-action="dsh-inspector-tab" data-tab="submit">提交与回执</button>' +
+          '" data-action="dsh-inspector-tab" data-tab="submit">提交与成绩</button>' +
+          "    </div>" +
           "  </div>" +
+          '  <div class="dsh-right-body">' +
           insBodyHtml +
+          "  </div>" +
           "</aside>";
       }
     }
 
-    return (
-      '<main class="content dsh-content">' +
-      '  <div class="dsh-window">' +
-      '    <div class="dsh-titlebar">' +
-      '      <div class="flex-gap">' +
-      '        <div class="traffic-lights" aria-hidden="true">' +
-      '          <span class="traffic-dot close"></span><span class="traffic-dot min"></span><span class="traffic-dot max"></span>' +
-      "        </div>" +
-      '        <span class="mono" style="font-weight:650">' +
-      escapeHtml(dsh.clientVersion + " — " + activeWs.workspacePath) +
-      "</span>" +
-      "      </div>" +
-      '      <div class="flex-gap">' +
-      '        <span class="brand-powered-pill"><i class="brand-powered-dot"></i>Powered by 浣溪 Labs</span>' +
-      '        <button type="button" class="ghost compact-btn" data-action="dsh-open-login">' +
-      (state.dshShowLogin ? "返回工作区" : "邮箱登录") +
+    var joinPopoverHtml = state.dshJoinOpen
+      ? '<div class="dsh-join-popover">' +
+        '  <div style="font-size:11.5px;font-weight:700;color:var(--ink)">输入 6 位班级码加入班级</div>' +
+        '  <div class="dsh-join-row">' +
+        '    <input id="dsh-join-input" type="text" placeholder="如 CS102B" value="' +
+        escapeHtml(state.dshJoinInput) +
+        '">' +
+        '    <button type="button" class="primary compact-btn" data-action="dsh-submit-join-code">加入</button>' +
+        "  </div>" +
+        '  <div class="dsh-join-demos">' +
+        joinDemosHtml +
+        "  </div>" +
+        "</div>"
+      : "";
+
+    var leftRailHtml =
+      '<aside class="dsh-left-rail" aria-label="课程与作业导航">' +
+      '  <div class="dsh-rail-header">' +
+      '    <span class="dsh-rail-brand">定制版 DSH</span>' +
+      '    <button type="button" class="dsh-join-toggle-btn' +
+      (state.dshJoinOpen ? " active" : "") +
+      '" data-action="dsh-toggle-join">＋ 加入班级</button>' +
+      "  </div>" +
+      joinPopoverHtml +
+      '  <div class="dsh-rail-scroll">' +
+      sidebarCourseGroupsHtml +
+      "  </div>" +
+      '  <div class="dsh-account-dock">' +
+      '    <div class="dsh-dock-user-row">' +
+      '      <span class="dsh-dock-user-ident"><span>' +
+      escapeHtml(student.name) +
+      '</span><span class="mono">' +
+      escapeHtml(student.studentNo || "") +
+      "</span></span>" +
+      '      <button type="button" class="dsh-dock-switch-btn" data-action="dsh-open-login">' +
+      (state.dshShowLogin ? "返回工作区" : "登录/切换") +
       "</button>" +
-      '        <span class="badge ' +
-      (isQaWs ? "active" : "info") +
-      '">' +
-      (isQaWs ? "课程答疑" : "课程作业") +
-      "</span>" +
-      "      </div>" +
       "    </div>" +
+      '    <div class="dsh-dock-quota-row">' +
+      '      <span class="dsh-dock-quota-val"><span>校外端可用余额</span><strong>' +
+      formatNumber(student.extraTokenBalance) +
+      "</strong></span>" +
+      '      <button type="button" class="dsh-dock-topup-btn" data-action="open-extra-modal">去领额度</button>' +
+      "    </div>" +
+      "  </div>" +
+      "</aside>";
+
+    return (
+      '<main class="content dsh-content is-v15">' +
       (state.dshShowLogin
-        ? renderDshLoginOverlay()
-        : '<div class="dsh-body">' +
-          '  <aside class="dsh-sidebar">' +
-          "    <div>" +
-          '      <div class="dsh-account-card">' +
-          '        <div class="flex-between"><strong>' +
-          escapeHtml(student.name) +
-          '</strong><span class="badge active">校园 SSO</span></div>' +
-          '        <div class="muted mono" style="font-size:11px">' +
-          escapeHtml(student.email || student.studentNo) +
-          "</div>" +
-          '        <div class="flex-between" style="margin-top:4px;padding-top:6px;border-top:1px solid var(--line)">' +
-          '          <span class="muted" style="font-size:11.5px">校外端可用余额</span>' +
-          '          <strong class="mono" style="color:var(--blue);font-size:13px">' +
-          formatNumber(student.extraTokenBalance) +
-          "</strong>" +
-          "        </div>" +
-          '        <div class="flex-gap" style="margin-top:4px">' +
-          '          <button type="button" class="outline compact-btn" style="flex:1;font-size:11px;padding:5px 6px" data-action="open-extra-modal">去领额度</button>' +
-          "        </div>" +
-          "      </div>" +
-          '      <div class="dsh-join-box">' +
-          '        <div style="font-size:11.5px;font-weight:750;color:var(--ink)">+ 输入班级码加入教学班</div>' +
-          '        <div class="dsh-join-row">' +
-          '          <input id="dsh-join-input" type="text" placeholder="输入 6 位班级码，如 CS101C" value="' +
-          escapeHtml(state.dshJoinInput) +
-          '">' +
-          '          <button type="button" class="primary compact-btn" data-action="dsh-submit-join-code">加入</button>' +
-          "        </div>" +
-          '        <div class="dsh-join-demos">' +
-          joinDemosHtml +
-          "        </div>" +
-          "      </div>" +
-          '      <div class="dsh-sidebar-title">我的课程作业</div>' +
-          sidebarCourseGroupsHtml +
-          "    </div>" +
-          '    <div style="display:flex;flex-direction:column;gap:8px">' +
-          '      <div class="brand-powered-sidebar">' +
-          '        <span><i class="brand-powered-dot" style="display:inline-block;vertical-align:middle;margin-right:6px"></i>Powered by 浣溪 Labs</span>' +
-          '        <button type="button" class="outline compact-btn" style="font-size:11px;padding:3px 8px" data-action="open-extra-modal">校外端额度</button>' +
-          "      </div>" +
-          '      <div class="muted" style="font-size:11px;line-height:1.5;border-top:1px solid var(--line);padding-top:8px">' +
-          "个人额度由校外端统一供给；课程作业在拉取并提交后同步代码与过程记录。" +
-          "      </div>" +
-          "    </div>" +
-          "  </aside>" +
+        ? '<div class="dsh-shell-3col two-pane">' +
+          leftRailHtml +
+          '<section class="dsh-main-pane" style="overflow-y:auto">' +
+          renderDshLoginOverlay() +
+          "</section>" +
+          "</div>"
+        : '<div class="dsh-shell-3col">' +
+          leftRailHtml +
           centerHtml +
           inspectorHtml +
           "</div>") +
-      "  </div>" +
       "</main>"
     );
   }
@@ -5804,65 +7727,77 @@
     if (!state.modal) return "";
     var mType = state.modal.type;
 
-    // 1. Course Create / Edit Modal (.modal-form)
+    // 1. Class Create / Edit Modal (.modal-form)
     if (mType === "courseModal") {
       var isEdit = state.modal.mode === "edit";
       var editCourse = isEdit ? getCourse(state.modal.courseId) : null;
-      var editAst = editCourse ? getCourseAssistant(editCourse) : null;
-      var cNameVal = editCourse ? editCourse.name.replace(/[《》]/g, "") : "";
+      var cClassVal = editCourse ? getCourseClassName(editCourse) : "";
+      var cSubjectVal = editCourse ? getCourseSubject(editCourse) : "";
       var cTagsVal = editCourse ? getCourseTags(editCourse).join("、") : "";
-      var cClassVal = editCourse ? editCourse.classLabel || editCourse.termLabel || "" : "";
-      var cModeVal = editAst ? editAst.mode : "guided_tutor";
+      var reusableCourses = !isEdit
+        ? state.courses.filter(function (c) {
+            var ca = getCourseAssistant(c);
+            return (ca.materials && ca.materials.length > 0) || (ca.knowledgePoints && ca.knowledgePoints.length > 0);
+          })
+        : [];
+      var reuseOptsHtml =
+        '<option value="">暂不复用（从零上传本班知识库）</option>' +
+        reusableCourses
+          .map(function (c) {
+            var matCnt = (getCourseAssistant(c).materials || []).length;
+            return (
+              '<option value="' +
+              escapeHtml(c.id) +
+              '">' +
+              escapeHtml(getCourseClassName(c) + " · " + getCourseSubject(c) + "（" + matCnt + " 份文件）") +
+              "</option>"
+            );
+          })
+          .join("");
 
       return (
         '<div class="modal" data-action="backdrop-close">' +
         '  <div class="modal-box modal-form" role="dialog" aria-modal="true" aria-labelledby="courseModalTitle">' +
         '    <button type="button" class="close" data-action="close-modal" aria-label="关闭">×</button>' +
         '    <h3 id="courseModalTitle">' +
-        (isEdit ? "编辑课程与助教策略" : "新建课程") +
+        (isEdit ? "编辑班级信息" : "新建班级") +
         "</h3>" +
         '    <p class="muted modal-desc">' +
         (isEdit
-          ? "修改课程信息与课程助教策略（各教学班 6 位班级码可在课程内管理）。"
-          : "输入课程基本信息即可创建，系统将为首开教学班自动生成 6 位班级码。") +
+          ? "修改班级名称、教学科目与开课标签。"
+          : "输入班级名称与教学科目即可创建，系统自动生成唯一 6 位班级码。") +
         "</p>" +
-        '    <label for="course-name-input">课程名称</label>' +
+        '    <label for="course-name-input">班级名称</label>' +
         '    <input id="course-name-input" maxlength="80" value="' +
-        escapeHtml(cNameVal) +
-        '" placeholder="例如：操作系统原理">' +
+        escapeHtml(cClassVal) +
+        '" placeholder="例如：计科 2504 班">' +
+        '    <label for="course-subject-input" class="field-gap">教学科目</label>' +
+        '    <input id="course-subject-input" maxlength="80" value="' +
+        escapeHtml(cSubjectVal) +
+        '" placeholder="例如：计算机及程序设计基础（C++）">' +
         '    <label for="course-tags-input" class="field-gap">开课标签（选填）</label>' +
         '    <input id="course-tags-input" maxlength="80" value="' +
         escapeHtml(cTagsVal) +
-        '" placeholder="自由输入，多个用顿号或逗号分隔，如：2027 春季、大三">' +
-        '    <label for="course-class-input" class="field-gap">首开教学班（选填）</label>' +
-        '    <input id="course-class-input" maxlength="80" value="' +
-        escapeHtml(cClassVal) +
-        '" placeholder="例如：计科 2401 班">' +
-        (isEdit
-          ? '    <label for="course-assistant-mode" class="field-gap">课程助教策略</label>' +
-            '    <select id="course-assistant-mode">' +
-            '      <option value="guided_tutor"' +
-            (cModeVal !== "open_engineering" ? " selected" : "") +
-            ">基础课引导（禁直接给代码）</option>" +
-            '      <option value="open_engineering"' +
-            (cModeVal === "open_engineering" ? " selected" : "") +
-            ">开放多模型协作</option>" +
-            "    </select>" +
-            '    <label for="course-status-select" class="field-gap">课程状态</label>' +
+        '" placeholder="多个用顿号或逗号分隔，如：2026 秋、大一">' +
+        (!isEdit
+          ? '    <label for="course-reuse-kb-select" class="field-gap">从已有班级复用知识库（选填）</label>' +
+            '    <select id="course-reuse-kb-select">' +
+            reuseOptsHtml +
+            "</select>"
+          : '    <label for="course-status-select" class="field-gap">班级状态</label>' +
             '    <select id="course-status-select">' +
             '      <option value="active"' +
             (editCourse.status !== "archived" ? " selected" : "") +
             ">开课中</option>" +
             '      <option value="archived"' +
             (editCourse.status === "archived" ? " selected" : "") +
-            ">已归档</option>" +
-            "    </select>"
-          : "") +
-        '    <p class="hint">创建后直接进入本课工作台，可传教学大纲拆解实验计划，或随时添加平行班。</p>' +
+            ">已结课归档</option>" +
+            "    </select>") +
+        '    <p class="hint">创建后直接进入本班工作台，可上传课件知识文件，或复制 6 位班级码发给学生加入。</p>' +
         '    <div class="modal-actions">' +
         '      <button type="button" class="ghost" data-action="close-modal">取消</button>' +
         '      <button type="button" class="primary" data-action="confirm-course">' +
-        (isEdit ? "保存修改" : "确认创建并进入课程") +
+        (isEdit ? "保存修改" : "确认创建并进入班级") +
         "</button>" +
         "    </div>" +
         "  </div>" +
@@ -5870,629 +7805,7 @@
       );
     }
 
-    // 1b. Add Parallel Class Modal (.modal-form)
-    if (mType === "addClassModal") {
-      var acCourse = getCourse(state.modal.courseId || state.selectedCourseId);
-      var existingCls = getCourseClasses(acCourse);
-      return (
-        '<div class="modal" data-action="backdrop-close">' +
-        '  <div class="modal-box modal-form" role="dialog" aria-modal="true" aria-labelledby="addClassModalTitle">' +
-        '    <button type="button" class="close" data-action="close-modal" aria-label="关闭">×</button>' +
-        '    <h3 id="addClassModalTitle">添加平行教学班 · ' +
-        escapeHtml(cleanCourseTitle(acCourse.name)) +
-        "</h3>" +
-        '    <p class="muted modal-desc">同门课可开设多个平行班，各班生成独立 6 位班级码并共享课程资料、大纲与作业。</p>' +
-        '    <label for="new-class-name-input">新教学班名称</label>' +
-        '    <input id="new-class-name-input" maxlength="60" value="" placeholder="例如：计科 2504 班">' +
-        '    <p class="hint">当前已有 ' +
-        existingCls.length +
-        " 个教学班：" +
-        escapeHtml(
-          existingCls
-            .map(function (cls) {
-              return cls.name + " (" + cls.code + ")";
-            })
-            .join("、")
-        ) +
-        "</p>" +
-        '    <div class="modal-actions">' +
-        '      <button type="button" class="ghost" data-action="close-modal">取消</button>' +
-        '      <button type="button" class="primary" data-action="confirm-add-class">确认添加并生成班级码</button>' +
-        "    </div>" +
-        "  </div>" +
-        "</div>"
-      );
-    }
-
-    // 2. Joined Students & Dual Quota Roster Modal (.modal-wide)
-    if (mType === "joinedStudentsModal") {
-      var jCourse = getCourse(state.modal.courseId || state.selectedCourseId);
-      var filterClsId = state.modal.classId || "all";
-      var jClasses = getCourseClasses(jCourse);
-      var allRoster = getCourseRosterRecords(jCourse, filterClsId);
-      var joinedOnlyCnt = allRoster.filter(function (s) {
-        return !!s.hasJoinedCode;
-      }).length;
-      var pendingOnlyCnt = allRoster.filter(function (s) {
-        return !s.hasJoinedCode;
-      }).length;
-      var rosterFilter = state.joinedRosterFilter || "all";
-      if (["all", "joined", "pending"].indexOf(rosterFilter) === -1) {
-        rosterFilter = "all";
-        state.joinedRosterFilter = "all";
-      }
-      var sampleList = allRoster.filter(function (s) {
-        if (rosterFilter === "joined") return !!s.hasJoinedCode;
-        if (rosterFilter === "pending") return !s.hasJoinedCode;
-        return true;
-      });
-      var activeClsObj =
-        filterClsId && filterClsId !== "all"
-          ? jClasses.find(function (cls) {
-              return cls.id === filterClsId;
-            })
-          : null;
-      var singleCls = activeClsObj || (jClasses.length === 1 ? jClasses[0] : null);
-      var modalCode = singleCls ? singleCls.code : jCourse.courseCode;
-      var modalCount = singleCls ? singleCls.joinedCount || joinedOnlyCnt : jCourse.joinedCount || joinedOnlyCnt;
-      var tq = jCourse.tokenQuota || {
-        labPerStudentWan: 50,
-        agentPerStudentWan: 20,
-        rewardPerLabWan: 5,
-        directAuthEnabled: true
-      };
-
-      var copyActionsHtml = singleCls
-        ? '<button type="button" class="outline compact-btn" data-action="copy-text" data-copy="' +
-          escapeHtml(buildClassInviteText(jCourse, singleCls)) +
-          '">复制本班班级码</button>'
-        : '<div class="inline-actions" style="flex-wrap:wrap">' +
-          jClasses
-            .map(function (cls) {
-              return (
-                '<button type="button" class="outline compact-btn" data-action="copy-text" data-copy="' +
-                escapeHtml(buildClassInviteText(jCourse, cls)) +
-                '">复制 ' +
-                escapeHtml(cls.name) +
-                " (" +
-                escapeHtml(cls.code) +
-                ")</button>"
-              );
-            })
-            .join("") +
-          "</div>";
-
-      var modalDescHtml = singleCls
-        ? "班级码 <code>" +
-          escapeHtml(singleCls.code) +
-          "</code> · 已进班激活 " +
-          formatNumber(modalCount) +
-          " 人 · 白名单样本 " +
-          allRoster.length +
-          " 人"
-        : "共 " +
-          jClasses.length +
-          " 个教学班 · 已进班激活 " +
-          formatNumber(modalCount) +
-          " 人 · 名单样本 " +
-          allRoster.length +
-          " 人";
-
-      var quotaGridHtml =
-        '<div class="quota-pool-grid">' +
-        '  <div class="quota-pool-card">' +
-        '    <span class="muted" style="font-size:11.5px">课程实验算力池</span>' +
-        "    <strong>" +
-        formatNumber(tq.labPerStudentWan || 50) +
-        " 万 Token / 生</strong>" +
-        '    <span class="muted" style="font-size:11px">免配 API Key 直连调用</span>' +
-        "  </div>" +
-        '  <div class="quota-pool-card">' +
-        '    <span class="muted" style="font-size:11.5px">课程问答 Agent 池</span>' +
-        "    <strong>" +
-        formatNumber(tq.agentPerStudentWan || 20) +
-        " 万 Token / 生</strong>" +
-        '    <span class="muted" style="font-size:11px">限定本课课件 RAG 边界</span>' +
-        "  </div>" +
-        '  <div class="quota-pool-card">' +
-        '    <span class="muted" style="font-size:11.5px">实验完成奖励机制</span>' +
-        "    <strong>+" +
-        formatNumber(tq.rewardPerLabWan || 5) +
-        " 万 Token / 次</strong>" +
-        '    <span class="muted" style="font-size:11px">按时提交实验自动奖励</span>' +
-        "  </div>" +
-        "</div>";
-
-      var importBoxHtml = state.showRosterImportBox
-        ? '<div class="target-student-picker" style="margin-top:0;margin-bottom:12px">' +
-          '  <div class="flex-between" style="flex-wrap:wrap;gap:8px">' +
-          '    <strong style="font-size:12.5px">导入教务学号姓名名单（每行：学号 姓名 班级）</strong>' +
-          '    <button type="button" class="outline compact-btn" data-action="fill-sample-roster">填入示例名单</button>' +
-          "  </div>" +
-          '  <textarea id="roster-import-textarea" rows="3" style="font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12px" placeholder="例如：&#10;2025001122 陈思远 计科 2501 班&#10;2025001135 刘星宇 计科 2502 班">' +
-          escapeHtml(state.rosterImportText || "") +
-          "</textarea>" +
-          '  <div class="inline-actions" style="justify-content:flex-end">' +
-          '    <button type="button" class="ghost compact-btn" data-action="toggle-roster-import">取消</button>' +
-          '    <button type="button" class="primary compact-primary" data-action="confirm-roster-import">确认导入并配发算力</button>' +
-          "  </div>" +
-          "</div>"
-        : "";
-
-      var jRowsHtml =
-        sampleList.length === 0
-          ? '<tr><td colspan="5" class="muted">暂无符合条件的名单记录，可复制班级码 ' +
-            escapeHtml(modalCode) +
-            " 发给学生或点击上方「＋ 导入教务学号姓名名单」。</td></tr>"
-          : sampleList
-              .map(function (stu) {
-                return (
-                  "<tr>" +
-                  '  <td class="mono">' +
-                  escapeHtml(stu.studentNo) +
-                  "</td>" +
-                  '  <td style="font-weight:650">' +
-                  escapeHtml(stu.name) +
-                  "</td>" +
-                  "  <td>" +
-                  escapeHtml(stu.className) +
-                  "</td>" +
-                  "  <td>" +
-                  (stu.hasJoinedCode
-                    ? '<span class="badge active">✓ 已进班 · 双算力已激活</span>'
-                    : '<span class="badge warning">白名单待进班（输班级码即激活）</span>') +
-                  "</td>" +
-                  '  <td class="mono">' +
-                  (stu.submittedTasksCount || 0) +
-                  " 次</td>" +
-                  "</tr>"
-                );
-              })
-              .join("");
-
-      return (
-        '<div class="modal" data-action="backdrop-close">' +
-        '  <div class="modal-box modal-wide" role="dialog" aria-modal="true" aria-labelledby="joinedStudentsModalTitle">' +
-        '    <button type="button" class="close" data-action="close-modal" aria-label="关闭">×</button>' +
-        '    <div class="flex-between" style="padding-right:30px;flex-wrap:wrap;gap:10px;margin-bottom:12px">' +
-        "      <div>" +
-        '        <h3 id="joinedStudentsModalTitle" style="margin:0">班级名单与双算力配额 · ' +
-        escapeHtml(cleanCourseTitle(jCourse.name)) +
-        (activeClsObj ? " · " + escapeHtml(activeClsObj.name) : "") +
-        "</h3>" +
-        '        <p class="muted modal-desc" style="margin:4px 0 0">' +
-        modalDescHtml +
-        "</p>" +
-        "      </div>" +
-        copyActionsHtml +
-        "    </div>" +
-        quotaGridHtml +
-        '    <div class="member-toolbar" style="margin-bottom:10px">' +
-        '      <div class="ph-sorts" role="tablist" aria-label="名单状态筛选">' +
-        '        <button type="button" class="ph-sort' +
-        (rosterFilter === "all" ? " active" : "") +
-        '" data-action="set-joined-roster-filter" data-filter="all">全部名单 (' +
-        allRoster.length +
-        ")</button>" +
-        '        <button type="button" class="ph-sort' +
-        (rosterFilter === "joined" ? " active" : "") +
-        '" data-action="set-joined-roster-filter" data-filter="joined">已进班激活算力 (' +
-        joinedOnlyCnt +
-        ")</button>" +
-        '        <button type="button" class="ph-sort' +
-        (rosterFilter === "pending" ? " active" : "") +
-        '" data-action="set-joined-roster-filter" data-filter="pending">白名单待进班 (' +
-        pendingOnlyCnt +
-        ")</button>" +
-        "      </div>" +
-        '      <button type="button" class="outline compact-btn" data-action="toggle-roster-import">＋ 导入教务学号姓名名单</button>' +
-        "    </div>" +
-        importBoxHtml +
-        '    <div class="table-scroll" style="max-height:330px">' +
-        '      <table class="data-table">' +
-        "        <thead>" +
-        "          <tr>" +
-        "            <th>学号</th>" +
-        "            <th>姓名</th>" +
-        "            <th>教学班</th>" +
-        "            <th>进班与算力状态</th>" +
-        "            <th>已交作业数</th>" +
-        "          </tr>" +
-        "        </thead>" +
-        "        <tbody>" +
-        jRowsHtml +
-        "        </tbody>" +
-        "      </table>" +
-        "    </div>" +
-        '    <div class="modal-actions">' +
-        '      <button type="button" class="ghost" data-action="close-modal">关闭</button>' +
-        "    </div>" +
-        "  </div>" +
-        "</div>"
-      );
-    }
-
-    // 3. Split-Review Single-Student Modal (V5: 左原始提交材料 | 右助教初评与定分)
-    if (mType === "detailModal") {
-      var curAssign = getSelectedAssignment();
-      var curCourseForModal = curAssign ? getCourse(curAssign.courseId) : null;
-      var rowsList = curAssign ? buildUnifiedStudentRows(curAssign).all : [];
-      var rIdx = rowsList.findIndex(function (r) {
-        return r.studentId === state.modal.studentId;
-      });
-      var row = rowsList[rIdx] || rowsList[0];
-      if (!row) return "";
-
-      var prevRow = rIdx > 0 ? rowsList[rIdx - 1] : null;
-      var nextRow = rIdx >= 0 && rIdx < rowsList.length - 1 ? rowsList[rIdx + 1] : null;
-      var sub = row.sub;
-      var unsub = row.unsub;
-      var st = (sub && sub.objectiveStats) || {};
-      var assessModal = sub ? getOrDeriveAssessment(sub, curAssign, curCourseForModal) : null;
-      var isTaGradedModal = !!(curAssign && curAssign.taGraded);
-
-      var samplePills = rowsList
-        .map(function (item) {
-          return (
-            '<button type="button" class="ph-sort' +
-            (item.studentId === row.studentId ? " active" : "") +
-            '" data-action="open-detail-modal" data-student-id="' +
-            escapeHtml(item.studentId) +
-            '">' +
-            escapeHtml(item.name) +
-            "</button>"
-          );
-        })
-        .join("");
-
-      var rawTab = state.modalRawTab === "turns" ? "turns" : "code";
-      var turnsCount = sub ? st.turnsCount || 0 : 0;
-      var filesListModal = sub && sub.artifacts && sub.artifacts.files ? sub.artifacts.files : [];
-      var filesCountModal = filesListModal.length;
-
-      var leftBodyHtml = "";
-      if (!sub) {
-        leftBodyHtml =
-          '<div class="notice"><strong>' +
-          escapeHtml(row.statusLabel) +
-          '</strong><div style="margin-top:6px">' +
-          escapeHtml((unsub && unsub.lastActiveNote) || "该生尚未在 DSH 点击提交本次作业。") +
-          "</div></div>";
-      } else if (rawTab === "turns") {
-        var sessions = sub.sessions || [];
-        var sFilter = state.modal.sessionFilter || "all";
-        var sessPills =
-          '<button type="button" class="ph-sort' +
-          (sFilter === "all" ? " active" : "") +
-          '" data-action="detail-session-filter" data-session-id="all">全部会话 (' +
-          sessions.length +
-          ")</button>" +
-          sessions
-            .map(function (ss, i) {
-              return (
-                '<button type="button" class="ph-sort' +
-                (sFilter === ss.sessionId ? " active" : "") +
-                '" data-action="detail-session-filter" data-session-id="' +
-                escapeHtml(ss.sessionId) +
-                '">Session ' +
-                (i + 1) +
-                "</button>"
-              );
-            })
-            .join("");
-        var visibleSess =
-          sFilter === "all"
-            ? sessions
-            : sessions.filter(function (ss) {
-                return ss.sessionId === sFilter;
-              });
-        var turnsHtml =
-          sessions.length === 0
-            ? '<div class="notice error">无 DSH 过程对话记录（0 轮直接提交，请结合右侧口头核验题当面复核）。</div>'
-            : visibleSess
-                .map(function (sess) {
-                  var cards = (sess.turns || [])
-                    .map(function (t) {
-                      var atts = (t.attachments || [])
-                        .map(function (att) {
-                          return '<span class="attachment-chip">附件：' + escapeHtml(att) + "</span>";
-                        })
-                        .join(" ");
-                      var refs = (t.citedRefs || [])
-                        .map(function (ref) {
-                          return '<span class="dsh-tutor-ref">📚 ' + escapeHtml(ref) + "</span>";
-                        })
-                        .join(" ");
-                      return (
-                        '<div id="turn-card-' +
-                        t.turnId +
-                        '" class="turn-card">' +
-                        '  <div class="flex-between" style="margin-bottom:5px">' +
-                        '    <div class="flex-gap"><span class="turn-id-tag">#Turn-' +
-                        t.turnId +
-                        '</span><span class="muted mono" style="font-size:11px">' +
-                        escapeHtml(t.time) +
-                        "</span>" +
-                        atts +
-                        "</div>" +
-                        (t.topicTag ? '<span class="badge">' + escapeHtml(t.topicTag) + "</span>" : "") +
-                        "  </div>" +
-                        '  <p style="margin:0 0 5px;font-size:13px;font-weight:500">“' +
-                        escapeHtml(t.studentPrompt) +
-                        "”</p>" +
-                        '  <div class="muted" style="font-size:12px;margin-bottom:4px">助教 / AI 响应：' +
-                        escapeHtml(t.aiActionSummary || t.assistantReply || "") +
-                        "</div>" +
-                        (refs ? '<div class="flex-gap" style="margin-bottom:4px">' + refs + "</div>" : "") +
-                        '  <div class="muted mono" style="font-size:11px">' +
-                        escapeHtml(t.toolSummary || "") +
-                        " · In " +
-                        formatNumber(t.inputTokens || 0) +
-                        " / Out " +
-                        formatNumber(t.outputTokens || 0) +
-                        "</div>" +
-                        "</div>"
-                      );
-                    })
-                    .join("");
-                  return (
-                    '<div class="session-group">' +
-                    '  <div class="session-group-head"><span>' +
-                    escapeHtml(sess.title) +
-                    '</span><span class="muted mono">' +
-                    formatNumber(sess.tokens || 0) +
-                    " Token</span></div>" +
-                    '  <div class="turn-list">' +
-                    cards +
-                    "</div>" +
-                    "</div>"
-                  );
-                })
-                .join("");
-
-        leftBodyHtml =
-          '<div style="margin-bottom:10px"><div class="ph-sorts">' +
-          sessPills +
-          "</div></div>" +
-          '<div class="session-timeline" id="detail-session-timeline">' +
-          turnsHtml +
-          "</div>";
-      } else {
-        var fIdx = Math.min(state.modal.fileIdx || 0, Math.max(filesListModal.length - 1, 0));
-        var activeFile = filesListModal[fIdx] || null;
-        var reportDoc = sub.artifacts && sub.artifacts.reportDoc;
-        var fPills = filesListModal
-          .map(function (f, i) {
-            return (
-              '<button type="button" class="ph-sort' +
-              (i === fIdx ? " active" : "") +
-              '" data-action="detail-code-file" data-file-idx="' +
-              i +
-              '">' +
-              escapeHtml(f.path) +
-              " (" +
-              escapeHtml(f.changeStat) +
-              ")</button>"
-            );
-          })
-          .join("");
-        var reportCardHtml = reportDoc
-          ? '<div class="report-doc-card" style="margin-bottom:10px">' +
-            '  <div class="flex-between"><strong>📄 附带提交文档：' +
-            escapeHtml(reportDoc.fileName) +
-            '</strong><span class="badge active">已提交</span></div>' +
-            (reportDoc.outlineSummary
-              ? '  <div style="font-size:12px;line-height:1.5;margin-top:4px">' +
-                escapeHtml(reportDoc.outlineSummary) +
-                "</div>"
-              : "") +
-            "</div>"
-          : "";
-
-        leftBodyHtml =
-          reportCardHtml +
-          '<div class="reward-preview-summary"><strong>学生实验小结：</strong>' +
-          escapeHtml((sub.artifacts && sub.artifacts.summaryNote) || "未填写") +
-          "</div>" +
-          (activeFile
-            ? '<div class="ph-sorts" style="margin-bottom:8px">' +
-              fPills +
-              "</div>" +
-              '<pre class="prompt-pre"><code>' +
-              escapeHtml(activeFile.content) +
-              "</code></pre>"
-            : '<p class="muted">无代码文件预览。</p>');
-      }
-
-      var rightBadgeHtml = !sub
-        ? '<span class="badge">暂未提交</span>'
-        : sub.gradedStatus === "graded" && sub.teacherGrade !== null
-        ? '<span class="badge active">已锁定 ' + sub.teacherGrade + " 分</span>"
-        : !isTaGradedModal
-        ? '<span class="badge skipped">待启动助教初评</span>'
-        : assessModal && assessModal.needsTeacherReview
-        ? '<span class="badge warn">AI 建议 ' + assessModal.suggestedScore + " 分 · 需复核</span>"
-        : '<span class="badge info">AI 建议 ' +
-          (assessModal && assessModal.suggestedScore !== undefined ? assessModal.suggestedScore : "--") +
-          " 分</span>";
-
-      var rightBodyHtml = "";
-      if (!sub) {
-        rightBodyHtml =
-          '<div class="notice">该生尚未在 DSH 提交本次作业，待提交并运行助教初评后将生成详细分析报告与口头核验题。</div>';
-      } else {
-        var filesCountSub = st.filesChangedCount || filesCountModal;
-        var telemetryStripHtml =
-          '<div class="eval-telemetry-strip" style="margin-bottom:10px">' +
-          "  <span>会话与轮次 <strong>" +
-          (st.sessionsCount || 0) +
-          " 会话 · " +
-          turnsCount +
-          " 轮</strong></span>" +
-          "  <span>同题追问 <strong>" +
-          (st.maxSameTopicRepeatAsk || 0) +
-          " 次</strong></span>" +
-          "  <span>Token <strong>" +
-          formatNumber(st.totalTokens || 0) +
-          "</strong></span>" +
-          "  <span>变更 <strong>" +
-          filesCountSub +
-          " 文件</strong></span>" +
-          "</div>";
-
-        if (!isTaGradedModal) {
-          rightBodyHtml =
-            telemetryStripHtml +
-            '<div class="notice" style="margin-top:0"><strong>尚未按教师标准启动助教初评</strong><div style="margin-top:6px">您可直接审阅左侧源码与对话并在下方人工定分，或先关闭弹窗在右侧「③ 作业初评」一键生成全班初评参考。</div></div>';
-        } else {
-          var suggScoreVal =
-            assessModal && assessModal.suggestedScore !== undefined && assessModal.suggestedScore !== null
-              ? assessModal.suggestedScore
-              : "--";
-          var reportMd = buildStudentAssessmentMarkdown(sub, curAssign, curCourseForModal);
-          rightBodyHtml =
-            (assessModal && assessModal.needsTeacherReview
-              ? '<div class="notice error" style="margin-top:0;margin-bottom:10px"><strong>⚠️ 需老师复核：</strong>' +
-                escapeHtml(assessModal.reviewReason || assessModal.scoreReason || "建议人工抽查核验") +
-                "</div>"
-              : "") +
-            '<div class="notice" style="margin-top:0;margin-bottom:10px"><strong>对照老师标准：</strong>' +
-            escapeHtml((assessModal && (assessModal.rubricMatchedNote || assessModal.scoreReason)) || "已完成初评") +
-            "</div>" +
-            telemetryStripHtml +
-            '<article class="eval-md-report">' +
-            renderRichMarkdown(reportMd) +
-            "</article>" +
-            '<div class="eval-comment-bar" style="margin-top:10px">' +
-            '  <div style="flex:1;min-width:160px;font-size:12px"><strong>评语参考：</strong>' +
-            escapeHtml((assessModal && assessModal.suggestedComment) || "暂无") +
-            "</div>" +
-            '  <div class="inline-actions">' +
-            '    <button type="button" class="outline compact-btn" data-action="apply-suggested-score">填入 ' +
-            suggScoreVal +
-            " 分</button>" +
-            '    <button type="button" class="outline compact-btn" data-action="apply-suggested-comment">填入评语</button>' +
-            "  </div>" +
-            "</div>";
-        }
-      }
-
-      var gradeVal = sub && sub.teacherGrade !== null && sub.teacherGrade !== undefined ? sub.teacherGrade : "";
-      var nextSubmittedRow = rowsList.find(function (r, idx) {
-        return idx > rIdx && !!r.sub;
-      });
-      var footerHtml = sub
-        ? '<div class="split-grade-footer">' +
-          '  <div class="inline-actions" style="width:100%">' +
-          '    <label for="grade-score-input" style="margin:0;white-space:nowrap">教师最终分</label>' +
-          '    <input id="grade-score-input" type="number" min="0" max="100" class="compact-num" placeholder="0~100" value="' +
-          escapeHtml(gradeVal) +
-          '">' +
-          '    <input id="grade-comment-input" style="flex:1;min-width:160px" placeholder="填写评语（保存后同步至学生 DSH）" value="' +
-          escapeHtml(sub.teacherComment || "") +
-          '">' +
-          "  </div>" +
-          '  <div class="flex-between" style="width:100%">' +
-          '    <span class="muted" style="font-size:11.5px">确认定分后锁定成绩，后续调整标准重评不覆盖</span>' +
-          '    <div class="inline-actions">' +
-          '      <button type="button" class="outline compact-btn" data-action="save-grade">保存并锁定</button>' +
-          '      <button type="button" class="primary compact-primary" data-action="save-grade-and-next">' +
-          (nextSubmittedRow || nextRow ? "确认定分并审阅下一位 →" : "确认定分并完成") +
-          "</button>" +
-          "    </div>" +
-          "  </div>" +
-          "</div>"
-        : '<div class="split-grade-footer">' +
-          '  <div class="flex-between" style="width:100%">' +
-          '    <span class="muted" style="font-size:12px">该生尚未在 DSH 提交作业</span>' +
-          '    <button type="button" class="ghost compact-btn" data-action="close-modal">关闭</button>' +
-          "  </div>" +
-          "</div>";
-
-      return (
-        '<div class="modal" data-action="backdrop-close">' +
-        '  <div class="modal-box modal-split-review" role="dialog" aria-modal="true" aria-labelledby="detailModalTitle">' +
-        '    <button type="button" class="close" data-action="close-modal" aria-label="关闭">×</button>' +
-        '    <div class="flex-between" style="padding-right:30px;flex-wrap:wrap;gap:8px;margin-bottom:8px;flex-shrink:0">' +
-        "      <div>" +
-        '        <div class="flex-gap">' +
-        '          <h3 id="detailModalTitle" style="margin:0">' +
-        escapeHtml(row.name) +
-        " · 对照审阅档案</h3>" +
-        '          <span class="muted mono">' +
-        escapeHtml(row.studentNo + " · " + row.className) +
-        "</span>" +
-        '          <span class="badge ' +
-        row.badgeCls +
-        '">' +
-        escapeHtml(row.statusLabel) +
-        "</span>" +
-        "        </div>" +
-        '        <p class="muted modal-desc" style="margin:3px 0 0">' +
-        escapeHtml(curAssign.title) +
-        (sub ? " · 提交于 " + escapeHtml(sub.submittedAt) : " · 当前尚未提交") +
-        "</p>" +
-        "      </div>" +
-        '      <div class="inline-actions">' +
-        '        <button type="button" class="outline compact-btn" data-action="open-detail-modal" data-student-id="' +
-        (prevRow ? escapeHtml(prevRow.studentId) : "") +
-        '"' +
-        (!prevRow ? " disabled" : "") +
-        ">上一位</button>" +
-        '        <button type="button" class="outline compact-btn" data-action="open-detail-modal" data-student-id="' +
-        (nextRow ? escapeHtml(nextRow.studentId) : "") +
-        '"' +
-        (!nextRow ? " disabled" : "") +
-        ">下一位</button>" +
-        "      </div>" +
-        "    </div>" +
-        '    <div style="margin-bottom:10px;flex-shrink:0"><div class="ph-sorts">' +
-        samplePills +
-        "</div></div>" +
-        '    <div class="split-review-grid">' +
-        '      <div class="split-pane-left">' +
-        '        <div class="split-pane-head">' +
-        "          <strong>学生原始提交材料</strong>" +
-        '          <div class="ph-sorts">' +
-        '            <button type="button" class="ph-sort' +
-        (rawTab === "code" ? " active" : "") +
-        '" data-action="modal-raw-tab" data-raw-tab="code">提交源码与文件 (' +
-        filesCountModal +
-        ")</button>" +
-        '            <button type="button" class="ph-sort' +
-        (rawTab === "turns" ? " active" : "") +
-        '" data-action="modal-raw-tab" data-raw-tab="turns">DSH 原始对话 (' +
-        turnsCount +
-        " 轮)</button>" +
-        "          </div>" +
-        "        </div>" +
-        '        <div class="split-pane-body">' +
-        leftBodyHtml +
-        "        </div>" +
-        "      </div>" +
-        '      <div class="split-pane-right">' +
-        '        <div class="split-pane-head">' +
-        '          <div class="flex-gap"><strong>助教初评与教师定分</strong>' +
-        rightBadgeHtml +
-        "</div>" +
-        (sub
-          ? '          <button type="button" class="outline compact-btn" data-action="ta-diagnose-student" data-student-id="' +
-            escapeHtml(row.studentId) +
-            '">💬 发给助教剖析该生</button>'
-          : "") +
-        "        </div>" +
-        '        <div class="split-pane-body">' +
-        rightBodyHtml +
-        "        </div>" +
-        footerHtml +
-        "      </div>" +
-        "    </div>" +
-        "  </div>" +
-        "</div>"
-      );
-    }
-
-    // 4. Student DSH External Agent Config Modal (for Open Engineering courses like Software Engineering)
+    // 3. Student DSH External Agent Config Modal
     if (mType === "extAgentModal") {
       var extCfg = (state.dshData && state.dshData.externalAgentConfig) || {
         baseUrl: "https://relay.huanxilabs.cn/v1",
@@ -6509,7 +7822,7 @@
         '<div class="modal" data-action="backdrop-close">' +
         '  <div class="modal-box" role="dialog" aria-modal="true" aria-labelledby="modal-ext-agent-title">' +
         '    <button type="button" class="close" data-action="close-modal" aria-label="关闭">×</button>' +
-        '    <h3 id="modal-ext-agent-title">自选外部 Agent 接入（工程协作型课程）</h3>' +
+        '    <h3 id="modal-ext-agent-title">自选外部 Agent 接入（自定义工具配置）</h3>' +
         '    <p class="muted" style="font-size:13px;line-height:1.6">软件工程等高年级工程类课程不限制具体工具或模型。可使用校外端个人中转凭证直接接入你熟悉的外部编码 Agent，提交代码与日志同步回 DSH 即可。</p>' +
         '    <div class="ext-agent-box">' +
         '      <div style="font-size:12px;font-weight:700;margin-bottom:6px">支持接入工具：</div>' +
@@ -6813,6 +8126,98 @@
       );
     }
 
+    if (mType === "deleteAssignModal") {
+      var delAssign = findAssignmentById(state.modal.assignmentId);
+      if (!delAssign) return "";
+      var delCourse = getCourse(delAssign.courseId);
+      var delInfo = getAssignmentLifecycleInfo(delAssign);
+      var isDraftDel = delAssign.status === "draft";
+      var subCount = (delAssign.submissions && delAssign.submissions.length) || delAssign.submittedCount || 0;
+      var gradedCount = (delAssign.submissions || []).filter(function (s) {
+        return s.gradedStatus === "graded";
+      }).length;
+      var stageNoticeHtml = isDraftDel
+        ? '<div class="notice" style="margin:12px 0">该草稿尚未向学生端 DSH 开放，删除后将从当前班级作业列表移除且不可恢复。</div>'
+        : '<div class="notice" style="margin:12px 0;background:#fef2f2;border-color:#fecaca;color:#991b1b">' +
+          "<strong>高影响操作提示：</strong>该作业当前处于「" +
+          escapeHtml(delInfo.label) +
+          "」阶段，" +
+          (subCount > 0
+            ? "已有 <strong>" +
+              subCount +
+              " 份</strong>学生提交记录" +
+              (gradedCount > 0 ? "（其中 <strong>" + gradedCount + " 人</strong>已完成教师定分）" : "") +
+              "。"
+            : "当前尚无学生提交记录。") +
+          "删除后将<strong>同步从学生端 DSH 任务栏移除，且不再计入本班「成绩汇总」</strong>，操作不可恢复。" +
+          "</div>";
+
+      return (
+        '<div class="modal" data-action="backdrop-close">' +
+        '  <div class="modal-box modal-form" role="dialog" aria-modal="true" aria-labelledby="deleteAssignModalTitle">' +
+        '    <button type="button" class="close" data-action="close-modal" aria-label="关闭">×</button>' +
+        '    <h3 id="deleteAssignModalTitle">确认删除作业</h3>' +
+        '    <p class="muted modal-desc">班级：' +
+        escapeHtml(delCourse ? getCourseClassName(delCourse) + " (" + getCourseClassCode(delCourse) + ")" : "当前班级") +
+        "</p>" +
+        '    <div style="padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:#f8fafc">' +
+        '      <div style="font-size:12px;color:var(--muted);margin-bottom:2px">待删除作业</div>' +
+        '      <div style="font-weight:700;font-size:14px">' +
+        escapeHtml(delAssign.title) +
+        "</div>" +
+        "    </div>" +
+        stageNoticeHtml +
+        '    <div class="modal-actions">' +
+        '      <button type="button" class="ghost" data-action="close-modal">取消</button>' +
+        '      <button type="button" class="danger-primary-btn" data-action="confirm-delete-assignment">确认删除</button>' +
+        "    </div>" +
+        "  </div>" +
+        "</div>"
+      );
+    }
+
+    if (mType === "assignSpecModal") {
+      var specAssign = findAssignmentById(state.modal.assignmentId) || getSelectedAssignment();
+      if (!specAssign) return "";
+      var specCourse = getCourse(specAssign.courseId);
+      var specAtts = specAssign.attachments || [];
+      return (
+        '<div class="modal" data-action="backdrop-close">' +
+        '  <div class="modal-box modal-wide" role="dialog" aria-modal="true" aria-labelledby="assignSpecModalTitle">' +
+        '    <button type="button" class="close" data-action="close-modal" aria-label="关闭">×</button>' +
+        '    <h3 id="assignSpecModalTitle">' +
+        escapeHtml(specAssign.title) +
+        "</h3>" +
+        '    <p class="muted modal-desc">' +
+        escapeHtml(specCourse ? getCourseClassName(specCourse) + " · " + getCourseSubject(specCourse) : "本课作业") +
+        " · 截止 " +
+        escapeHtml(specAssign.deadline || "未设") +
+        "</p>" +
+        (specAtts.length > 0
+          ? '<div class="notice" style="margin-top:10px;margin-bottom:12px">' +
+            "  <strong>作业附件（" +
+            specAtts.length +
+            " 个）：</strong>" +
+            '  <div class="flex-gap" style="margin-top:6px">' +
+            specAtts
+              .map(function (att) {
+                return '<span class="doc-chip mono">' + escapeHtml(att) + "</span>";
+              })
+              .join(" ") +
+            "  </div>" +
+            "</div>"
+          : "") +
+        '    <div style="max-height:420px;overflow-y:auto;padding-right:4px">' +
+        renderRichMarkdown(specAssign.descriptionMd || specAssign.description || "暂无正文要求。") +
+        "    </div>" +
+        '    <div class="modal-actions">' +
+        '      <button type="button" class="outline" data-action="close-modal">关闭</button>' +
+        "    </div>" +
+        "  </div>" +
+        "</div>"
+      );
+    }
+
     return "";
   }
 
@@ -6850,12 +8255,11 @@
             curAssignForApp = null;
           }
           bodyHtml +=
-            '<div class="course-main-with-drawer drawer-open">' +
-            '  <div class="course-main-primary">' +
-            '    <main class="teacher-workspace-shell">' +
+            '<div class="course-shell-3col">' +
+            renderCourseLeftSidebar(curCourseForApp) +
+            '  <main class="course-center-canvas">' +
             primaryViewHtml +
-            "    </main>" +
-            "  </div>" +
+            "  </main>" +
             renderCourseAssistantPanel(curCourseForApp, curAssignForApp) +
             "</div>";
         }
@@ -7002,6 +8406,7 @@
         deriveKnowledgePointFromMaterial(course, nextMat.name, course.knowledgePoints.length)
       );
     }
+    state.selectedKbFile = nextMat.name;
     if (silentMode) return nextMat;
 
     dispatchPromptToCourseAssistant({
@@ -7070,10 +8475,13 @@
     state.publishDraft = {
       title: nextTitle,
       deadline: tpl.deadline || baseDraft.deadline,
-      classDeadlines: deepClone(baseDraft.classDeadlines || {}),
       descriptionMd: nextDesc,
       attachments: baseAtts.length > 0 ? baseAtts : baseDraft.attachments,
-      mdPreviewMode: false
+      mdPreviewMode: false,
+      targetScope: "all",
+      targetStudents: [],
+      knowledgePointIds: [],
+      syncSiblingIds: []
     };
     state.lastDraftedByAssistant = true;
     state.teacherView = "publish";
@@ -7086,34 +8494,61 @@
   }
 
   function createCourseEntry(opts) {
-    var rawName = String((opts && opts.rawName) || "").trim();
-    var formattedName = rawName.indexOf("《") === 0 ? rawName : "《" + rawName.replace(/[《》]/g, "") + "》";
+    var clsName = String((opts && (opts.className || opts.classLabel)) || "默认班级").trim() || "默认班级";
+    var rawSubj = String((opts && (opts.subjectName || opts.rawName)) || clsName).trim();
+    var formattedSubject = rawSubj.replace(/[《》]/g, "");
     var cTags = Array.isArray(opts && opts.tags) ? opts.tags.slice() : [];
-    var cClass = String((opts && opts.classLabel) || "默认教学班").trim() || "默认教学班";
-    var cMode = (opts && opts.mode) || "guided_tutor";
-    var isEmptyMaterials = !!(opts && opts.emptyMaterials);
+    var reuseCourse = (opts && opts.reuseFromCourse) || null;
+    var isEmptyMaterials = !!(opts && opts.emptyMaterials) && !reuseCourse;
     var newId = "c_new_" + Date.now();
     var newCode = generateUniqueCourseCode();
     var tInfo = state.platformMeta.currentTeacher;
-    var termLabel = (cTags.length > 0 ? cTags.join(" · ") + " · " : "") + cClass;
-    var inviteText =
-      "请同学们打开定制版 DSH，输入班级码 " +
-      newCode +
-      " 加入" +
-      formattedName +
-      "（" +
-      cClass +
-      "），即可自动同步本课全部作业与助教答疑。";
+    var termLabel = (cTags.length > 0 ? cTags.join(" · ") + " · " : "") + clsName;
+    var inviteText = buildClassInviteText({
+      name: formattedSubject,
+      subjectName: formattedSubject,
+      className: clsName,
+      classCode: newCode,
+      courseCode: newCode
+    });
+
+    var astObj = createDefaultAssistant(formattedSubject, { emptyMaterials: isEmptyMaterials });
+    if (reuseCourse) {
+      var srcAst = getCourseAssistant(reuseCourse);
+      astObj.materials = deepClone(srcAst.materials || []);
+      astObj.knowledgePoints = deepClone(srcAst.knowledgePoints || []);
+      if (srcAst.draftTemplate) astObj.draftTemplate = deepClone(srcAst.draftTemplate);
+      if (astObj.teacherChat && astObj.teacherChat[0]) {
+        astObj.teacherChat[0].text =
+          "已创建班级「" +
+          clsName +
+          "」（科目《" +
+          formattedSubject +
+          "》，班级码 **" +
+          newCode +
+          "**），并已从「" +
+          getCourseClassName(reuseCourse) +
+          "」复用 **" +
+          astObj.materials.length +
+          " 份知识文件**与 **" +
+          astObj.knowledgePoints.length +
+          " 个知识点 Wiki**。学生名单与作业提交完全独立隔离。";
+      }
+    }
 
     var newCourse = {
       id: newId,
       code: newCode.slice(0, 5),
       courseCode: newCode,
-      name: formattedName,
+      classCode: newCode,
+      name: formattedSubject,
+      subjectName: formattedSubject,
+      className: clsName,
+      classLabel: clsName,
+      scheduleHint: cTags[0] || "新建班级",
       tags: cTags,
       term: cTags[0] || "",
       gradeLevel: cTags[1] || "",
-      classLabel: cClass,
       termLabel: termLabel,
       gradeLabel: (cTags[0] ? cTags[0] + " · " : "") + "0 人已加入",
       status: "active",
@@ -7123,28 +8558,19 @@
       teacherName: tInfo ? tInfo.name : "周明哲 副教授",
       studentDshJoined: false,
       inviteText: inviteText,
-      classes: [
-        {
-          id: "cls_" + newId + "_1",
-          name: cClass,
-          code: newCode,
-          joinedCount: 0,
-          scheduleHint: "首开教学班",
-          matchClasses: [cClass]
-        }
-      ],
-      qaFaq: [],
-      qaThreads: [],
+      rosterWhitelist: [],
       joinedStudentsSample: [],
-      assistant: createDefaultAssistant(formattedName, cMode, { emptyMaterials: isEmptyMaterials })
+      assistant: astObj
     };
 
     state.courses.unshift(newCourse);
     state.selectedCourseId = newId;
     state.lastCreatedCourse = {
       id: newId,
-      name: formattedName,
+      name: formattedSubject,
+      className: clsName,
       courseCode: newCode,
+      classCode: newCode,
       termLabel: newCourse.termLabel,
       inviteText: inviteText
     };
@@ -7153,176 +8579,98 @@
 
   function handleConfirmCourse() {
     var nameEl = document.getElementById("course-name-input");
+    var subjEl = document.getElementById("course-subject-input");
     var tagsEl = document.getElementById("course-tags-input");
-    var classEl = document.getElementById("course-class-input");
-    var modeEl = document.getElementById("course-assistant-mode");
     var statusEl = document.getElementById("course-status-select");
+    var reuseEl = document.getElementById("course-reuse-kb-select");
 
-    var rawName = nameEl ? nameEl.value.trim() : "";
+    var clsName = nameEl ? nameEl.value.trim() : "";
+    var subjName = subjEl ? subjEl.value.trim().replace(/[《》]/g, "") : "";
     var cTags = parseCourseTagsInput(tagsEl ? tagsEl.value : "");
-    var cClass = classEl ? classEl.value.trim() : "";
-    var cMode = modeEl ? modeEl.value : "guided_tutor";
 
-    if (!rawName) {
-      showToast("请填写课程名称");
+    if (!clsName) {
+      showToast("请填写班级名称");
       if (nameEl) nameEl.focus();
       return;
     }
+    if (!subjName) {
+      showToast("请填写教学科目");
+      if (subjEl) subjEl.focus();
+      return;
+    }
 
-    var formattedName = rawName.indexOf("《") === 0 ? rawName : "《" + rawName.replace(/[《》]/g, "") + "》";
-    var termLabel = (cTags.length > 0 ? cTags.join(" · ") + (cClass ? " · " : "") : "") + (cClass || "");
+    var termLabel = (cTags.length > 0 ? cTags.join(" · ") + " · " : "") + clsName;
 
     if (state.modal && state.modal.mode === "edit" && state.modal.courseId) {
       var editObj = getCourse(state.modal.courseId);
       if (editObj) {
-        editObj.name = formattedName;
+        editObj.className = clsName;
+        editObj.classLabel = clsName;
+        editObj.subjectName = subjName;
+        editObj.name = subjName;
         editObj.tags = cTags;
         editObj.term = cTags[0] || "";
         editObj.gradeLevel = cTags[1] || "";
-        editObj.classLabel = cClass || editObj.classLabel || "";
-        editObj.termLabel = termLabel || editObj.classLabel || "";
+        editObj.termLabel = termLabel;
         if (statusEl && (statusEl.value === "active" || statusEl.value === "archived")) {
           editObj.status = statusEl.value;
         }
-        var astEdit = getCourseAssistant(editObj);
-        astEdit.mode = cMode;
-        astEdit.modeLabel =
-          cMode === "open_engineering"
-            ? "工程协作（开放多模型与外部工具）"
-            : "基础课引导（禁直接给代码）";
-        editObj.inviteText =
-          "请同学们打开定制版 DSH，输入班级码 " +
-          editObj.courseCode +
-          " 加入" +
-          formattedName +
-          "，即可自动同步本课全部作业与助教答疑。";
+        editObj.inviteText = buildClassInviteText(editObj);
         (state.dshData.workspaces || []).forEach(function (w) {
           if (w.courseId === editObj.id) {
-            w.courseFull = formattedName;
-            w.courseShort = formattedName.replace(/[《》]/g, "").replace(/程序设计.*/, "");
-            w.tutorMode = cMode;
+            w.courseFull = subjName;
+            w.courseShort = subjName.replace(/程序设计.*/, "");
           }
         });
         state.modal = null;
         renderApp();
-        showToast("已更新课程与助教策略：" + formattedName);
+        showToast("已更新班级「" + clsName + "」信息");
       }
       return;
     }
 
+    var reuseCourse = reuseEl && reuseEl.value ? getCourse(reuseEl.value) : null;
     var createdCourse = createCourseEntry({
-      rawName: rawName,
+      className: clsName,
+      subjectName: subjName,
       tags: cTags,
-      classLabel: cClass || "默认教学班",
-      mode: "guided_tutor",
-      emptyMaterials: true
+      reuseFromCourse: reuseCourse,
+      emptyMaterials: !reuseCourse
     });
     state.modal = null;
     state.selectedCourseId = createdCourse.id;
     state.selectedAssignmentId = "";
     state.teacherView = "course";
     state.courseSubTab = "assignments";
-    state.courseClassFilter = "all";
     state.publishStatusFilter = "all";
     state.publishSearchQuery = "";
     state.publishDraft = makeInitialPublishDraft(createdCourse);
     renderApp();
-    showToast("已创建《" + cleanCourseTitle(createdCourse.name) + "》（班级码 " + createdCourse.courseCode + "），已直接进入课程工作台");
+    showToast(
+      "已创建班级「" +
+        getCourseClassName(createdCourse) +
+        "」（班级码 " +
+        getCourseClassCode(createdCourse) +
+        "），已直接进入班级工作台"
+    );
   }
 
-  function handleAddParallelClass() {
-    var inp = document.getElementById("new-class-name-input");
-    var className = inp ? inp.value.trim() : "";
-    if (!className) {
-      showToast("请输入新教学班名称（例如：计科 2504 班）");
-      if (inp) inp.focus();
-      return;
-    }
-    var course = getCourse((state.modal && state.modal.courseId) || state.selectedCourseId);
-    if (!course) return;
-    if (!Array.isArray(course.classes) || course.classes.length === 0) {
-      course.classes = getCourseClasses(course);
-    }
-    var newClsCode = generateUniqueCourseCode();
-    var newCls = {
-      id: "cls_" + Date.now(),
-      name: className,
-      code: newClsCode,
-      joinedCount: 0,
-      scheduleHint: "平行教学班",
-      matchClasses: [className]
-    };
-    course.classes.push(newCls);
-    course.classLabel = course.classes
-      .map(function (item) {
-        return item.name;
-      })
-      .join(" / ");
-    state.modal = null;
-    renderApp();
-    showToast("已添加平行班「" + className + "」，班级码 " + newClsCode);
-  }
-
-  function handleImportSyllabusPlan(course, customFileName, silentMode) {
+  function commitSyllabusPlansToDrafts(course, syllabusName, planTemplates) {
     if (!course) return null;
     var ast = getCourseAssistant(course);
-    var cleanTitle = cleanCourseTitle(course.name);
-    var syllabusName = customFileName || cleanTitle + "-教学大纲与实验指导书.pdf";
     if (!ast.materials) ast.materials = [];
     if (
+      syllabusName &&
       !ast.materials.some(function (m) {
         return m.name === syllabusName;
       })
     ) {
       ast.materials.unshift({ name: syllabusName, type: "教学大纲", syncedToDsh: true });
     }
-
     var existingCount = getCourseAssignments(course.id).length;
-    var classes = getCourseClasses(course);
-    var planTemplates = [
-      {
-        weekLabel: "第 3 周计划",
-        title: "实验 1：" + cleanTitle + " 基础环境与核心结构实现",
-        deadline: "2026-10-18 23:59",
-        description: "熟悉课程开发工具链与基本数据结构边界检查，完成初始实验框架编码与自测。",
-        descriptionMd:
-          "## 实验目标\n结合《" +
-          syllabusName +
-          "》第 1~3 章完成基础数据结构实现。\n\n## 提交要求\n- 覆盖空输入与异常参数测试\n- 附带核心测试用例运行结果"
-      },
-      {
-        weekLabel: "第 6 周计划",
-        title: "实验 2：" + cleanTitle + " 关键机制与并发/边界处理",
-        deadline: "2026-11-08 23:59",
-        description: "围绕课程核心机制实现状态流转与资源清理，确保压力与边界用例零报错。",
-        descriptionMd:
-          "## 实验目标\n完成核心机制的状态迁移、异常回滚与资源释放逻辑。\n\n## 提交要求\n- 通过全套边界校验\n- 在实验小结中说明关键不变量"
-      },
-      {
-        weekLabel: "第 10 周计划",
-        title: "实验 3：" + cleanTitle + " 性能优化与综合调试",
-        deadline: "2026-12-06 23:59",
-        description: "定位并消除核心路径的性能瓶颈与内存隐患，形成完整调试记录。",
-        descriptionMd:
-          "## 实验目标\n对核心执行路径进行复杂度分析与优化，确保无内存泄漏与越界访问。\n\n## 提交要求\n- 提交优化前后对比测试结果\n- 附带关键调试过程记录"
-      },
-      {
-        weekLabel: "第 14 周计划",
-        title: "期末综合课程设计：" + cleanTitle + " 完整系统实现",
-        deadline: "2026-12-28 23:59",
-        description: "综合运用全学期知识完成端到端系统设计、接口实现与全流程回归测试。",
-        descriptionMd:
-          "## 课程设计目标\n综合全学期核心章节完成完整工程项目，支持多模块协作与完整自测。\n\n## 提交要求\n- 完整源码仓库与测试报告\n- 明确模块划分与边界防御说明"
-      }
-    ];
-
     var createdIds = [];
-    planTemplates.forEach(function (tpl, idx) {
+    (planTemplates || []).forEach(function (tpl, idx) {
       var aid = "a_plan_" + Date.now() + "_" + (idx + 1);
-      var classDeadlines = {};
-      classes.forEach(function (cls) {
-        classDeadlines[cls.id] = tpl.deadline;
-      });
       var draftAssign = {
         id: aid,
         courseId: course.id,
@@ -7334,14 +8682,13 @@
           (DATA.rubricTemplates && DATA.rubricTemplates[0] && DATA.rubricTemplates[0].text) ||
           "功能与边界占 60 分，内存释放与安全占 25 分，排错思考参考 15 分。",
         deadline: tpl.deadline,
-        classDeadlines: classDeadlines,
         linkedCount: course.joinedCount || 0,
         draftCount: 0,
         submittedCount: 0,
         notStartedCount: course.joinedCount || 0,
         totalCount: course.studentCount || course.joinedCount || 60,
         linkedToStudentDsh: false,
-        attachments: [syllabusName],
+        attachments: syllabusName ? [syllabusName] : [],
         description: tpl.description,
         descriptionMd: tpl.descriptionMd,
         objectiveMetrics: {
@@ -7355,7 +8702,7 @@
           highRepeatCount: 0,
           zeroOrMinimalTraceCount: 0
         },
-        objectiveReportSummary: "由《" + syllabusName + "》自动拆解的待发布实验草稿，老师确认发布后才会同步至学生 DSH。",
+        objectiveReportSummary: "由《" + (syllabusName || "教学大纲") + "》拆解的待发布实验草稿，老师确认发布后才会同步至学生 DSH。",
         topicClusters: [],
         behaviorDistribution: {
           self_decompose: 0,
@@ -7379,29 +8726,32 @@
       state.assignments.push(draftAssign);
       createdIds.push(aid);
     });
-
     state.courseSubTab = "assignments";
     state.publishStatusFilter = "all";
     if (!state.selectedAssignmentId && createdIds.length > 0) {
       state.selectedAssignmentId = createdIds[0];
     }
-    if (silentMode) {
-      return { syllabusName: syllabusName, createdIds: createdIds };
-    }
+    return { syllabusName: syllabusName, createdIds: createdIds };
+  }
+
+  function handleImportSyllabusPlan(course, customFileName, silentMode) {
+    if (!course) return null;
+    var cleanTitle = cleanCourseTitle(course.name);
+    var syllabusName = customFileName || cleanTitle + "-教学大纲与实验指导书.pdf";
+    var planTemplates = buildSyllabusPlanTemplates(course, syllabusName, 4, false);
+    var res = commitSyllabusPlansToDrafts(course, syllabusName, planTemplates);
+    if (silentMode) return res;
+    var ast = getCourseAssistant(course);
     if (!ast.teacherChat) ast.teacherChat = [];
     ast.teacherChat.push({
       role: "assistant",
       time: "刚刚",
-      text:
-        "已解析《" +
-        syllabusName +
-        "》并为您拆出 **4 项待发布实验草稿**（实验 1 ~ 实验 3 + 期末综合课程设计）：\n" +
-        "- 草稿**不会立即推给学生 DSH**，您可按教学进度逐个微调截止时间并点「发布开放 →」。"
+      text: "已解析《" + syllabusName + "》并为您生成 **4 项待发布实验草稿**。"
     });
     renderApp();
     scrollAssistantChatToBottom();
     showToast("已从《" + syllabusName + "》拆出 4 项待发布实验草稿");
-    return { syllabusName: syllabusName, createdIds: createdIds };
+    return res;
   }
 
   function syncPublishedAssignmentToDsh(assign, course) {
@@ -7452,18 +8802,18 @@
     var title = (draft.title || "").trim();
     var descMd = (draft.descriptionMd || "").trim();
     var deadline = (draft.deadline || "").trim();
-    var classDeadlines = deepClone(draft.classDeadlines || {});
     var attachments = (draft.attachments || []).filter(Boolean);
     var targetScope = draft.targetScope === "selected" ? "selected" : "all";
     var targetStudents = Array.isArray(draft.targetStudents) ? draft.targetStudents.slice() : [];
     var knowledgePointIds = Array.isArray(draft.knowledgePointIds) ? draft.knowledgePointIds.slice() : [];
+    var syncSiblingIds = Array.isArray(draft.syncSiblingIds) ? draft.syncSiblingIds.slice() : [];
 
     if (!title) {
       showToast("请填写作业标题");
       return;
     }
     if (!asDraft && targetScope === "selected" && targetStudents.length === 0) {
-      showToast("请至少勾选 1 名定向发布学生，或切换为「班级全部学生」");
+      showToast("请至少勾选 1 名定向发布学生，或切换为「本班全部学生」");
       return;
     }
 
@@ -7480,7 +8830,6 @@
       var wasDraft = editAssign.status === "draft";
       editAssign.title = title;
       editAssign.deadline = deadline;
-      editAssign.classDeadlines = classDeadlines;
       editAssign.attachments = attachments;
       editAssign.targetScope = targetScope;
       editAssign.targetStudents = targetStudents;
@@ -7515,7 +8864,7 @@
         showToast(
           targetScope === "selected"
             ? "已定向发布《" + title + "》给所选 " + targetStudents.length + " 名学生"
-            : "已正式发布《" + title + "》，已同步至本课各教学班已加入学生 DSH"
+            : "已正式发布《" + title + "》，已同步至本班已加入学生 DSH"
         );
         return;
       }
@@ -7591,7 +8940,6 @@
         (DATA.rubricTemplates && DATA.rubricTemplates[0] && DATA.rubricTemplates[0].text) ||
         "功能与边界占 60 分，内存释放与安全占 25 分，排错思考参考 15 分。",
       deadline: deadline,
-      classDeadlines: classDeadlines,
       targetScope: targetScope,
       targetStudents: targetStudents,
       knowledgePointIds: knowledgePointIds,
@@ -7619,7 +8967,7 @@
         ? "待发布草稿，正式发布开放后将同步至学生 DSH。"
         : targetScope === "selected"
         ? "已向指定的 " + targetStudents.length + " 名学生定向推送强化作业。"
-        : "新作业刚发布，已自动推送给本课各教学班已加入的 " + joinedCnt + " 名同学。",
+        : "新作业刚发布，已自动推送给本班已加入的 " + joinedCnt + " 名同学。",
       topicClusters: [],
       behaviorDistribution: {
         self_decompose: 0,
@@ -7641,6 +8989,42 @@
       syncPublishedAssignmentToDsh(newAssign, course);
     }
 
+    var sibDraftCount = 0;
+    syncSiblingIds.forEach(function (sibId, sIdx) {
+      var sibCourse = getCourse(sibId);
+      if (!sibCourse || sibCourse.id === course.id) return;
+      sibDraftCount += 1;
+      state.assignments.unshift({
+        id: "a_sib_" + Date.now() + "_" + (sIdx + 1),
+        courseId: sibCourse.id,
+        title: title,
+        status: "draft",
+        taGraded: false,
+        teacherRubricText: newAssign.teacherRubricText,
+        deadline: deadline,
+        targetScope: "all",
+        targetStudents: [],
+        knowledgePointIds: knowledgePointIds.slice(),
+        linkedCount: 0,
+        draftCount: 0,
+        submittedCount: 0,
+        notStartedCount: 0,
+        totalCount: sibCourse.studentCount || sibCourse.joinedCount || 35,
+        linkedToStudentDsh: false,
+        attachments: attachments.slice(),
+        description: newAssign.description,
+        descriptionMd: newAssign.descriptionMd,
+        objectiveMetrics: deepClone(newAssign.objectiveMetrics),
+        objectiveReportSummary: "由「" + getCourseClassName(course) + "」同步生成的待发布草稿，确认发布后才会推给本班学生。",
+        topicClusters: [],
+        behaviorDistribution: deepClone(newAssign.behaviorDistribution),
+        teachingSuggestions: ["待发布开放后，系统将随学生提交自动生成学情诊断。"],
+        starterFiles: deepClone(starterFiles),
+        unsubmittedStudents: [],
+        submissions: []
+      });
+    });
+
     state.editingAssignmentId = null;
     state.publishDraft = makeInitialPublishDraft(course);
     state.lastDraftedByAssistant = false;
@@ -7648,12 +9032,13 @@
     state.teacherView = "course";
     state.courseSubTab = "assignments";
     renderApp();
+    var sibSuffix = sibDraftCount > 0 ? "（并同步至 " + sibDraftCount + " 个同科目平行班草稿）" : "";
     showToast(
-      asDraft
+      (asDraft
         ? "已保存草稿《" + title + "》（暂不推送给学生 DSH）"
         : targetScope === "selected"
         ? "已定向发布《" + title + "》给所选 " + targetStudents.length + " 名学生"
-        : "已发布《" + title + "》，已自动同步至本课各教学班已加入的学生 DSH"
+        : "已发布《" + title + "》，已同步至本班已加入的学生 DSH") + sibSuffix
     );
   }
 
@@ -7664,29 +9049,91 @@
     assign.status = "evaluating";
     assign.linkedCount = Math.max(assign.linkedCount || 0, course.joinedCount || 0);
     assign.notStartedCount = Math.max(assign.notStartedCount || 0, course.joinedCount || 0);
-    assign.objectiveReportSummary =
-      "已开放发布，并自动推送给本课各教学班已加入的同学。";
+    assign.objectiveReportSummary = "已开放发布，并自动推送给本班已加入的同学。";
     syncPublishedAssignmentToDsh(assign, course);
     renderApp();
     showToast("已正式发布《" + assign.title + "》，并推送至学生端 DSH");
   }
 
+  function handleDeleteAssignment(assignId) {
+    var targetAssign = findAssignmentById(assignId);
+    if (!targetAssign) {
+      state.modal = null;
+      renderModalsOnly();
+      return;
+    }
+    var targetTitle = targetAssign.title || "未命名作业";
+    var targetCourseId = targetAssign.courseId;
+    var targetCourse = getCourse(targetCourseId);
+
+    state.assignments = state.assignments.filter(function (a) {
+      return a.id !== assignId;
+    });
+
+    state.dshData.workspaces = (state.dshData.workspaces || []).filter(function (w) {
+      return w.assignmentId !== assignId;
+    });
+
+    var currentWsExists = state.dshData.workspaces.some(function (w) {
+      return w.key === state.dshWorkspaceKey;
+    });
+    if (!currentWsExists) {
+      var fallbackWs =
+        state.dshData.workspaces.find(function (w) {
+          return w.courseId === targetCourseId && w.mode === "qa";
+        }) ||
+        state.dshData.workspaces.find(function (w) {
+          return w.courseId === targetCourseId;
+        }) ||
+        (targetCourse && targetCourse.studentDshJoined ? ensureCourseQaWorkspace(targetCourse) : null) ||
+        state.dshData.workspaces[0] ||
+        null;
+      if (fallbackWs) {
+        state.dshWorkspaceKey = fallbackWs.key;
+      } else {
+        state.dshWorkspaceKey = "";
+        state.dshShowLogin = true;
+      }
+    }
+
+    var remainingInCourse = getCourseAssignments(targetCourseId);
+    if (state.selectedAssignmentId === assignId) {
+      state.selectedAssignmentId = remainingInCourse[0] ? remainingInCourse[0].id : "";
+    }
+    if (state.editingAssignmentId === assignId) {
+      state.editingAssignmentId = null;
+      state.returnToViewAfterEdit = "course";
+      state.publishDraft = makeInitialPublishDraft(targetCourse);
+    }
+    if (state.regradedAssignmentId === assignId) {
+      state.regradedAssignmentId = null;
+      state.regradedStudentIds = [];
+    }
+
+    state.modal = null;
+    if (state.teacherView === "assignment" || state.teacherView === "publish") {
+      state.teacherView = "course";
+      state.courseSubTab = "assignments";
+    }
+    renderApp();
+    showToast("已删除作业「" + targetTitle + "」");
+  }
+
   function handleJoinByCode(rawCode) {
     var code = (rawCode || "").trim().toUpperCase();
     if (!code) {
-      showToast("请输入 6 位班级码（如 CS101C）");
+      showToast("请输入 6 位班级码（如 CS102B）");
       return;
     }
 
     var st = state.dshData.student;
-    var match = findCourseAndClassByCode(code);
-    if (!match || !match.course) {
-      showToast("未找到班级码 " + code + "（可试 CS101C、CS102B 或教师新建教学班的班级码）");
+    var matchedCourse = findCourseByClassCode(code);
+    if (!matchedCourse) {
+      showToast("未找到班级码 " + code + "（可试 CS102B、CL101A 或教师新建班级的班级码）");
       return;
     }
-    var matchedCourse = match.course;
-    var matchedClass = match.matchedClass;
-    var usedCode = (matchedClass && matchedClass.code) || matchedCourse.courseCode || code;
+    var usedCode = getCourseClassCode(matchedCourse) || code;
+    var clsName = getCourseClassName(matchedCourse);
 
     var wasJoined = !!matchedCourse.studentDshJoined;
     matchedCourse.studentDshJoined = true;
@@ -7698,7 +9145,7 @@
       matchedCourse.joinedStudentsSample.unshift({
         studentNo: st.studentNo,
         name: st.name,
-        className: (matchedClass && matchedClass.name) || st.className,
+        className: clsName,
         joinedAt: "刚刚",
         submittedTasksCount: 0
       });
@@ -7706,14 +9153,21 @@
     if (!wasJoined) {
       matchedCourse.joinedCount = (matchedCourse.joinedCount || 0) + 1;
       matchedCourse.linkedStudentCount = matchedCourse.joinedCount;
-      if (matchedClass) {
-        matchedClass.joinedCount = (matchedClass.joinedCount || 0) + 1;
-      }
     }
 
     var qaWs = ensureCourseQaWorkspace(matchedCourse);
     var cAssigns = getCourseAssignments(matchedCourse.id).filter(function (a) {
-      return a.status !== "draft";
+      if (a.status === "draft") return false;
+      if (
+        a.targetScope === "selected" &&
+        Array.isArray(a.targetStudents) &&
+        st &&
+        st.studentNo &&
+        a.targetStudents.indexOf(st.studentNo) === -1
+      ) {
+        return false;
+      }
+      return true;
     });
     var firstKey = null;
     cAssigns.forEach(function (a) {
@@ -7751,12 +9205,14 @@
     else if (qaWs) state.dshWorkspaceKey = qaWs.key;
     state.dshShowLogin = false;
     state.dshJoinInput = "";
+    state.dshJoinOpen = false;
+    state.dshWikiFileFilter = "all";
     renderApp();
-    var clsHint = matchedClass ? "（" + matchedClass.name + "）" : "";
+    var clsHint = "（" + clsName + "）";
     if (cAssigns.length > 0) {
-      showToast("已通过班级码 " + usedCode + clsHint + " 加入" + matchedCourse.name + "（同步 " + cAssigns.length + " 项已发布作业）");
+      showToast("已通过班级码 " + usedCode + clsHint + " 加入《" + getCourseSubject(matchedCourse) + "》（同步 " + cAssigns.length + " 项已发布作业）");
     } else {
-      showToast("已通过班级码 " + usedCode + clsHint + " 加入" + matchedCourse.name + "，老师发布作业后将自动同步");
+      showToast("已通过班级码 " + usedCode + clsHint + " 加入《" + getCourseSubject(matchedCourse) + "》，老师发布作业后将自动同步");
     }
   }
 
@@ -7808,7 +9264,7 @@
     showToast("已初始化工作区至 " + ws.workspacePath + "，进入 Session 1");
   }
 
-  function pushDshTurn(ws, promptText, replyText, attachments, toolsUsed, insightTag, citedRefs, guardrailTriggered) {
+  function pushDshTurn(ws, promptText, replyText, attachments, toolsUsed, insightTag, citedRefs, extraMeta) {
     if (!ws.sessions || ws.sessions.length === 0) {
       var sid = "sess-" + ws.key + "-1";
       ws.sessions = [{ sessionId: sid, label: "Session 1", turns: [] }];
@@ -7835,7 +9291,9 @@
       attachments: attachments || [],
       toolsUsed: toolsUsed || [],
       citedRefs: citedRefs || [],
-      guardrailTriggered: !!guardrailTriggered,
+      citedKpIds: (extraMeta && extraMeta.citedKpIds) || [],
+      isOutOfScope: !!(extraMeta && extraMeta.isOutOfScope),
+      qaModeLabel: (extraMeta && extraMeta.qaModeLabel) || "",
       topicTag: insightTag || "课堂实时交互",
       tokens: cost
     });
@@ -7850,6 +9308,10 @@
   function handleDshSubmit() {
     var ws = getActiveDshWorkspace();
     var assign = ws.assignmentId ? findAssignmentById(ws.assignmentId) : null;
+    if (assign && assign.status === "closed") {
+      showToast("本次作业已截止收交，当前为只读归档");
+      return;
+    }
     var noteEl = document.getElementById("dsh-inspector-summary");
     var summaryNote = noteEl ? noteEl.value.trim() : ws.summaryNote || "";
     ws.summaryNote = summaryNote;
@@ -7894,6 +9356,7 @@
               turnId: t.turnId,
               time: t.time,
               studentPrompt: t.studentPrompt,
+              assistantReply: t.assistantReply,
               aiActionSummary: t.assistantReply.slice(0, 100) + (t.assistantReply.length > 100 ? "..." : ""),
               toolSummary: (t.toolsUsed || []).join(" · ") || ws.model,
               attachments: t.attachments || [],
@@ -7901,7 +9364,6 @@
               inputTokens: 950,
               outputTokens: 1000,
               citedRefs: t.citedRefs || [],
-              guardrailTriggered: !!t.guardrailTriggered,
               topicTag: t.topicTag || "DSH 同步"
             };
           })
@@ -8077,16 +9539,8 @@
     if (!course) return;
     var data = buildCourseGradebookData(course);
     var closedAssigns = data.closedAssigns || [];
-    var activeCls =
-      state.courseClassFilter && state.courseClassFilter !== "all"
-        ? getCourseClasses(course).find(function (c) {
-            return c.id === state.courseClassFilter;
-          })
-        : null;
-    var scopedRows = data.rows.filter(function (r) {
-      return studentMatchesClass(r.className, course, state.courseClassFilter);
-    });
-    var header = ["学号", "姓名", "教学班"]
+    var scopedRows = data.rows || [];
+    var header = ["学号", "姓名", "班级"]
       .concat(
         closedAssigns.map(function (a, i) {
           return a.title.split("：")[0] || "作业" + (i + 1);
@@ -8094,7 +9548,7 @@
       )
       .concat(["已截止缺交次数", "待定分项数", "已截止等权均分"]);
     var csvRows = scopedRows.map(function (r) {
-      var cells = [r.studentNo, r.name, r.className];
+      var cells = [r.studentNo, r.name, getCourseClassName(course)];
       closedAssigns.forEach(function (a) {
         var c = r.cells[a.id];
         if (!c || c.cellType === "missing_zero") cells.push("0");
@@ -8117,7 +9571,7 @@
       var url = URL.createObjectURL(blob);
       var a = document.createElement("a");
       a.href = url;
-      a.download = (activeCls ? activeCls.code : course.courseCode || course.id) + "-gradebook.csv";
+      a.download = (getCourseClassCode(course) || course.id) + "-gradebook.csv";
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
@@ -8125,44 +9579,21 @@
         URL.revokeObjectURL(url);
       }, 1000);
     } catch (e) {}
-    showToast(
-      "已导出《" +
-        cleanCourseTitle(course.name) +
-        (activeCls ? " · " + activeCls.name : "") +
-        "》作业成绩汇总 CSV（" +
-        csvRows.length +
-        " 人）"
-    );
+    showToast("已导出「" + getCourseClassName(course) + "」作业成绩汇总 CSV（" + csvRows.length + " 人）");
   }
 
-  function addCourseFaqEntry(course, title, rule, source, clusterId) {
-    if (!course) return null;
-    if (!Array.isArray(course.qaFaq)) course.qaFaq = [];
-    var newId = "faq_" + Date.now() + "_" + Math.floor(Math.random() * 100);
-    var entry = {
-      id: newId,
-      title: (title || "课程答疑口径").trim(),
-      rule: (rule || "").trim(),
-      updatedAt: "刚刚",
-      source: source || "教师新增"
-    };
-    course.qaFaq.unshift(entry);
-    if (clusterId && Array.isArray(course.qaHotClusters)) {
-      course.qaHotClusters.forEach(function (hc) {
-        if (hc.id === clusterId) hc.coveredByFaqId = newId;
-      });
-    }
-    ensureCourseQaWorkspace(course);
-    return entry;
-  }
-
-  function matchCourseFaqForQuestion(course, txt) {
-    if (!course || !Array.isArray(course.qaFaq) || !txt) return null;
+  function matchCourseWikiForQuestion(course, txt) {
+    if (!course || !txt) return null;
+    var kps = getCourseKnowledgePoints(course);
+    if (kps.length === 0) return null;
     var qLower = String(txt).toLowerCase();
+    if (/贪吃蛇|扫雷|俄罗斯方块|天气|预报|股票|基金|川菜|食谱|美食|旅游|小说|八卦|电影|游戏外挂|星座|彩票/.test(qLower)) {
+      return null;
+    }
     var best = null;
     var bestScore = 0;
-    course.qaFaq.forEach(function (f) {
-      var hay = ((f.title || "") + " " + (f.rule || "")).toLowerCase();
+    kps.forEach(function (kp) {
+      var hay = ((kp.title || "") + " " + (kp.chapter || "") + " " + (kp.wikiSummary || "") + " " + (kp.sourceMaterial || "")).toLowerCase();
       var score = 0;
       var tokens = qLower.match(/[a-z0-9_+#.-]{2,}|[\u4e00-\u9fa5]{2,}/g) || [];
       tokens.forEach(function (tok) {
@@ -8175,14 +9606,13 @@
           }
         }
       });
-      if (/mac|clang|apple|linux|跨平台|编译/.test(qLower) && /mac|clang|linux|跨平台|编译/.test(hay)) score += 6;
-      if (/json|第三方|库/.test(qLower) && /json|第三方|库/.test(hay)) score += 6;
+      if (/mac|clang|apple|linux|跨平台|编译|wsl|asan|泄漏/.test(qLower) && /mac|clang|linux|跨平台|编译|wsl|asan|泄漏/.test(hay)) score += 8;
+      if (/json|第三方|库|手写/.test(qLower) && /json|第三方|库|手写/.test(hay)) score += 8;
       if (/stl|容器/.test(qLower) && /stl|容器/.test(hay)) score += 6;
-      if (/asan|mingw|wsl|泄漏/.test(qLower) && /asan|mingw|wsl|泄漏/.test(hay)) score += 6;
-      if (/delete|clear|析构|指针/.test(qLower) && /delete|clear|析构|指针/.test(hay)) score += 6;
+      if (/delete|clear|析构|指针|悬空/.test(qLower) && /delete|clear|析构|指针|悬空/.test(hay)) score += 6;
       if (score > bestScore) {
         bestScore = score;
-        best = f;
+        best = kp;
       }
     });
     return bestScore >= 2 ? best : null;
@@ -8317,6 +9747,7 @@
     }
 
     if (action === "back-to-courses") {
+      resetInlineReviewState();
       state.teacherView = "courses";
       state.modal = null;
       renderApp();
@@ -8331,12 +9762,12 @@
         return a.id === "a_cpp_5";
       });
       state.selectedAssignmentId = preferredEnter ? preferredEnter.id : cAssignsEnter[0] ? cAssignsEnter[0].id : "";
+      resetInlineReviewState();
       state.teacherView = "course";
       state.courseSubTab = "assignments";
-      state.courseClassFilter = "all";
+      state.selectedKbFile = "all";
       state.activeTaSkill = "prep";
       state.evalBucket = "all";
-      state.rubricEditorOpen = false;
       state.qaOutlineExpanded = false;
       state.editingAssignmentId = null;
       state.lastDraftedByAssistant = false;
@@ -8351,10 +9782,11 @@
     if (action === "jump-course-qa") {
       var cIdQa = target.getAttribute("data-course-id");
       if (cIdQa) state.selectedCourseId = cIdQa;
+      resetInlineReviewState();
       state.teacherView = "course";
       state.courseSubTab = "knowledge";
+      state.selectedKbFile = "all";
       state.activeTaSkill = "qa";
-      state.courseQaFilter = "pending_teacher";
       state.modal = null;
       renderApp();
       return;
@@ -8363,6 +9795,10 @@
     if (action === "switch-course-subtab") {
       var nextSub = target.getAttribute("data-subtab") || "assignments";
       if (nextSub === "qa" || nextSub === "materials") nextSub = "knowledge";
+      resetInlineReviewState();
+      state.teacherView = "course";
+      state.editingAssignmentId = null;
+      state.modal = null;
       state.courseSubTab = nextSub;
       if (nextSub === "knowledge") state.activeTaSkill = "qa";
       else if (nextSub === "assignments") state.activeTaSkill = "prep";
@@ -8370,8 +9806,8 @@
       return;
     }
 
-    if (action === "select-course-class") {
-      state.courseClassFilter = target.getAttribute("data-class-id") || "all";
+    if (action === "select-kb-file") {
+      state.selectedKbFile = target.getAttribute("data-file-name") || "all";
       renderApp();
       return;
     }
@@ -8382,11 +9818,21 @@
       return;
     }
 
-    if (action === "focus-ta-grading-skill") {
-      state.activeTaSkill = "grading";
-      renderApp();
-      var rubArea = document.getElementById("ta-rubric-textarea");
-      if (rubArea) rubArea.focus();
+    if (action === "ta-start-grading-collab") {
+      var gcAssign = getSelectedAssignment();
+      var gcCourse = gcAssign ? getCourse(gcAssign.courseId) : getCourse(state.selectedCourseId);
+      startGradingCollab(gcAssign, gcCourse);
+      return;
+    }
+
+    if (action === "ta-start-compose-collab") {
+      startComposeCollab(getCourse(state.selectedCourseId), "ask");
+      return;
+    }
+
+    if (action === "ta-execute-proposal") {
+      var propId = target.getAttribute("data-proposal-id");
+      executeAssistantProposal(getCourse(state.selectedCourseId), propId);
       return;
     }
 
@@ -8415,231 +9861,32 @@
     if (action === "draft-from-material") {
       var matNamePick = target.getAttribute("data-mat-name") || "";
       var draftCourse = getCourse(state.selectedCourseId);
-      dispatchPromptToCourseAssistant({
-        course: draftCourse,
-        nodeLabel: "课件出题",
-        promptText:
-          "请基于《" +
-          (matNamePick || "本课最新课件") +
-          "》为《" +
-          cleanCourseTitle(draftCourse.name) +
-          "》起草 1 份实验作业草稿，填入左侧 4 字段表单（含 Markdown 要求与边界验证点）。",
-        runEffect: function () {
-          var dObj = populatePublishDraftFromAssistant(draftCourse, matNamePick, state.draftFocusNote || "", true);
-          return {
-            replyText:
-              "已结合《" +
-              (matNamePick || "本课课件") +
-              "》生成实验草稿并填入左侧 4 字段表单：\n" +
-              "- **标题：** " +
-              (dObj ? dObj.title : "新实验草稿") +
-              "\n- **附件：** " +
-              ((dObj && dObj.attachments && dObj.attachments.join("、")) || "已挂载") +
-              "\n\n您可直接在右侧继续说「降低难度，去掉递归要求」或「补充禁用 STL 容器说明」进行微调。",
-            actions: [
-              { label: "预览排版效果", action: "builder-toggle-md-preview", attrs: { "data-preview": "1" }, secondary: true }
-            ]
-          };
-        },
-        toastText: "已发给助教按课件起草并填入左侧 4 字段表单"
+      var matchKpsMat = getCourseKnowledgePoints(draftCourse).filter(function (k) {
+        return !matNamePick || k.sourceMaterial === matNamePick;
       });
-      return;
-    }
-
-    if (action === "ta-fill-focus-chip") {
-      var chipFocusTxt = target.getAttribute("data-text") || "";
-      state.draftFocusNote = chipFocusTxt;
-      var focusInp = document.getElementById("ta-draft-focus-input");
-      if (focusInp) focusInp.value = chipFocusTxt;
+      var matShortPick = matNamePick
+        ? matNamePick.replace(/\.(pptx?|pdf|docx?|md|zip|cpp)$/i, "").replace(/^第\s*\d+\s*章[-·\s]*/, "").slice(0, 14)
+        : cleanCourseTitle(draftCourse.name);
+      startComposeCollab(draftCourse, "proposal", {
+        nodeLabel: "课件出题",
+        promptText: "请基于课件《" + (matNamePick || "最新课件") + "》拟一份实验作业方案卡供我确认。",
+        materialName: matNamePick,
+        kpIds: matchKpsMat.slice(0, 2).map(function (k) { return k.id; }),
+        questionCount: 2,
+        targetScope: "all",
+        titlePrefix: "实验：" + matShortPick
+      });
       return;
     }
 
     if (action === "ta-generate-assignment-draft") {
-      var matSelEl = document.getElementById("ta-draft-material-select");
-      var focusEl = document.getElementById("ta-draft-focus-input");
-      var matVal = matSelEl ? matSelEl.value : state.draftMaterialName;
-      var focusVal = focusEl ? focusEl.value.trim() : state.draftFocusNote;
       var genCourse = getCourse(state.selectedCourseId);
-      dispatchPromptToCourseAssistant({
-        course: genCourse,
+      var genMats = (getCourseAssistant(genCourse).materials || []);
+      startComposeCollab(genCourse, "proposal", {
         nodeLabel: "备课出题",
-        promptText:
-          "请依据课程资料《" +
-          (matVal || "当前教学大纲") +
-          "》起草一份实验作业" +
-          (focusVal ? "，本周考察重点：" + focusVal : "") +
-          "，自动填入左侧 4 字段表单。",
-        runEffect: function () {
-          var dObj = populatePublishDraftFromAssistant(genCourse, matVal, focusVal, true);
-          return {
-            replyText:
-              "已按《" +
-              (matVal || "本课大纲") +
-              "》" +
-              (focusVal ? "（聚焦：**" + focusVal + "**）" : "") +
-              "生成 4 字段实验草稿并填入左侧表单：**" +
-              (dObj ? dObj.title : "") +
-              "**。\n\n如需调整，直接在下方输入「降低难度，去掉递归要求」或「补充禁用 STL」即可同步更新左侧正文。",
-            actions: [
-              { label: "预览正文排版", action: "builder-toggle-md-preview", attrs: { "data-preview": "1" }, secondary: true }
-            ]
-          };
-        },
-        toastText: "已生成提示词并由助教填入左侧 4 字段表单"
+        promptText: "请依据本课教学资料拟一份实验作业方案卡供我确认。",
+        materialName: genMats[0] ? genMats[0].name : ""
       });
-      return;
-    }
-
-    if (action === "ta-generate-qa-outline") {
-      var qaCourseOut = getCourse(state.selectedCourseId);
-      dispatchPromptToCourseAssistant({
-        course: qaCourseOut,
-        nodeLabel: "答疑提纲",
-        promptText:
-          "请结合《" +
-          cleanCourseTitle(qaCourseOut.name) +
-          "》近期学生高频提问统计与 FAQ 知识库，生成一份 5 分钟课堂讲评提纲。",
-        runEffect: function () {
-          var hcs = qaCourseOut.qaHotClusters || [];
-          var bullets = hcs.slice(0, 3).map(function (hc, i) {
-            return (i + 1) + ". **" + hc.question + "**（累计 " + (hc.askCount || 0) + " 人次）";
-          });
-          return {
-            replyText:
-              "已结合近期 **" +
-              hcs.length +
-              " 类高频提问** 生成下节课 5 分钟讲评提纲：\n" +
-              (bullets.length > 0 ? bullets.join("\n") : "- 指针边界判空与动态内存逐节点释放顺序") +
-              "\n\n建议讲评后顺手把未覆盖规则补入本课 FAQ。",
-            actions: [
-              { label: "查看答疑 FAQ 知识库", action: "switch-course-subtab", attrs: { "data-subtab": "qa" }, secondary: true }
-            ]
-          };
-        },
-        toastText: "助教已生成 5 分钟课堂讲评提纲"
-      });
-      return;
-    }
-
-    if (action === "ta-extract-faq-from-questions") {
-      var extCourse = getCourse(state.selectedCourseId);
-      var extFaqs = extCourse.qaFaq || [];
-      var uncovered = (extCourse.qaHotClusters || []).filter(function (hc) {
-        return !hc.coveredByFaqId || !extFaqs.some(function (f) { return f.id === hc.coveredByFaqId; });
-      });
-      var pickCluster = uncovered[0] || (extCourse.qaHotClusters || [])[0];
-      if (!pickCluster) {
-        showToast("当前暂无可提炼的新高频提问");
-        return;
-      }
-      var sugIdExt = "sug_" + Date.now();
-      var sugTitleExt = pickCluster.suggestedTitle || pickCluster.question.slice(0, 18);
-      var sugRuleExt =
-        pickCluster.suggestedRule ||
-        "请按照课程规范与实验要求完成核心逻辑与边界自测，并在实验报告中附上完整测试截图。";
-      if (!state.pendingSuggestedFaqs) state.pendingSuggestedFaqs = {};
-      state.pendingSuggestedFaqs[sugIdExt] = {
-        courseId: extCourse.id,
-        clusterId: pickCluster.id,
-        title: sugTitleExt,
-        rule: sugRuleExt
-      };
-      dispatchPromptToCourseAssistant({
-        course: extCourse,
-        nodeLabel: "提炼 FAQ",
-        promptText:
-          "请扫描《" +
-          cleanCourseTitle(extCourse.name) +
-          "》尚未覆盖专属 FAQ 的高频学生提问，拟定标准 FAQ 口径供我一键加入。",
-        runEffect: function () {
-          return {
-            replyText:
-              "扫描发现尚未覆盖的高频问题（**" +
-              (pickCluster.askCount || 0) +
-              " 人次提问**）：\n> " +
-              pickCluster.question +
-              "\n\n拟定 FAQ 如下：\n- **标题：** " +
-              sugTitleExt +
-              "\n- **口径：** " +
-              sugRuleExt,
-            actions: [
-              {
-                label: "一键加入本课 FAQ",
-                action: "confirm-ta-suggested-faq",
-                attrs: { "data-suggest-id": sugIdExt }
-              }
-            ]
-          };
-        },
-        toastText: "助教已从高频提问提炼出 FAQ 建议"
-      });
-      return;
-    }
-
-    if (action === "ta-cluster-to-faq") {
-      var clId = target.getAttribute("data-cluster-id");
-      var clCourse = getCourse(state.selectedCourseId);
-      var clItem = (clCourse.qaHotClusters || []).find(function (hc) {
-        return hc.id === clId;
-      });
-      if (!clItem) return;
-      var sugIdCl = "sug_" + Date.now();
-      var sugTitleCl = clItem.suggestedTitle || clItem.question.slice(0, 18);
-      var sugRuleCl =
-        clItem.suggestedRule ||
-        "请遵循本课实验规范完成核心模块实现，并在提交前覆盖基础与空边界自测。";
-      if (!state.pendingSuggestedFaqs) state.pendingSuggestedFaqs = {};
-      state.pendingSuggestedFaqs[sugIdCl] = {
-        courseId: clCourse.id,
-        clusterId: clItem.id,
-        title: sugTitleCl,
-        rule: sugRuleCl
-      };
-      dispatchPromptToCourseAssistant({
-        course: clCourse,
-        nodeLabel: "生成 FAQ",
-        promptText:
-          "近期有 " +
-          (clItem.askCount || 0) +
-          " 人次学生提问：「" +
-          clItem.question +
-          "」。请为本课生成一条标准 FAQ 口径，以便学生端 DSH 直接依此解答。",
-        runEffect: function () {
-          return {
-            replyText:
-              "已针对该高频问题拟定标准 FAQ：\n- **标题：** " +
-              sugTitleCl +
-              "\n- **统一答复口径：** " +
-              sugRuleCl +
-              "\n\n点击下方按钮即可写入本课 FAQ 知识库并实时同步学生端 DSH。",
-            actions: [
-              {
-                label: "确认写入本课 FAQ",
-                action: "confirm-ta-suggested-faq",
-                attrs: { "data-suggest-id": sugIdCl }
-              }
-            ]
-          };
-        },
-        toastText: "助教已拟定该高频问题的 FAQ 口径"
-      });
-      return;
-    }
-
-    if (action === "confirm-ta-suggested-faq") {
-      var sId = target.getAttribute("data-suggest-id");
-      var sugObj = state.pendingSuggestedFaqs && state.pendingSuggestedFaqs[sId];
-      if (!sugObj) {
-        showToast("该 FAQ 建议已加入或已过期");
-        return;
-      }
-      var sugCourse = getCourse(sugObj.courseId || state.selectedCourseId);
-      addCourseFaqEntry(sugCourse, sugObj.title, sugObj.rule, "高频提问提炼", sugObj.clusterId);
-      delete state.pendingSuggestedFaqs[sId];
-      state.teacherView = "course";
-      state.courseSubTab = "knowledge";
-      renderApp();
-      showToast("已写入本课 FAQ 知识库《" + sugObj.title + "》并同步学生端 DSH");
       return;
     }
 
@@ -8699,90 +9946,6 @@
           };
         },
         toastText: "助教已完成当前班级成绩与缺交汇总"
-      });
-      return;
-    }
-
-    if (action === "toggle-rubric-editor") {
-      state.rubricEditorOpen = !state.rubricEditorOpen;
-      renderApp();
-      return;
-    }
-
-    if (action === "apply-rubric-tpl") {
-      var tplIdPick = target.getAttribute("data-tpl-id");
-      var tplFound = (DATA.rubricTemplates || []).find(function (t) {
-        return t.id === tplIdPick;
-      });
-      var tplAssign = getSelectedAssignment();
-      if (tplFound && tplAssign) {
-        tplAssign.teacherRubricText = tplFound.text;
-        var rubTextarea = document.getElementById("ta-rubric-textarea");
-        if (rubTextarea) rubTextarea.value = tplFound.text;
-        renderApp();
-        showToast("已填入评分模板「" + tplFound.label + "」");
-      }
-      return;
-    }
-
-    if (action === "run-ta-initial-grading" || action === "rerun-ta-grading") {
-      var grAssign = getSelectedAssignment();
-      var grCourse = grAssign ? getCourse(grAssign.courseId) : getCourse(state.selectedCourseId);
-      if (!grAssign) return;
-      var rubAreaEl = document.getElementById("ta-rubric-textarea");
-      var rubInputText = rubAreaEl ? rubAreaEl.value.trim() : grAssign.teacherRubricText || "";
-      if (!rubInputText) {
-        showToast("请先设定助教初评标准");
-        return;
-      }
-      var wasGraded = !!grAssign.taGraded;
-      dispatchPromptToCourseAssistant({
-        course: grCourse,
-        nodeLabel: "作业初评",
-        promptText:
-          "请按以下老师标准对《" +
-          grAssign.title +
-          "》全部未锁定提交执行" +
-          (wasGraded ? "重评" : "助教初评") +
-          "：\n「" +
-          rubInputText +
-          "」",
-        runEffect: function () {
-          var grSummary = runTaInitialGradingForAssignment(grAssign, grCourse, rubInputText);
-          state.teacherView = "assignment";
-          state.evalBucket = "all";
-          return {
-            replyText:
-              "已完成《" +
-              grAssign.title +
-              "》" +
-              (wasGraded ? "按新标准重评" : "助教初评") +
-              "（已跳过锁定成绩 **" +
-              grSummary.lockedSkipped +
-              "** 人）：\n" +
-              "- **① 待确认 · 常规卷：** " +
-              grSummary.normalCount +
-              " 人\n" +
-              "- **② 需老师复核：** " +
-              grSummary.reviewCount +
-              " 人\n\n您可以在下方继续直接对我说「未释放动态内存最高不超过 62 分」或「纯看代码质量，不参考对话」实时重评。",
-            actions: [
-              {
-                label: "查看需老师复核 (" + grSummary.reviewCount + ")",
-                action: "set-eval-bucket",
-                attrs: { "data-bucket": "needs_review" }
-              },
-              {
-                label: "一键确认常规卷 (" + grSummary.normalCount + ")",
-                action: "batch-adopt-normal",
-                secondary: true
-              }
-            ],
-            toastText: wasGraded
-              ? "已按新标准重评（变更 " + grSummary.changedCount + " 人，跳过锁定 " + grSummary.lockedSkipped + " 人）"
-              : "助教初评完成：常规卷 " + grSummary.normalCount + " 人，需老师复核 " + grSummary.reviewCount + " 人"
-          };
-        }
       });
       return;
     }
@@ -8881,7 +10044,7 @@
               q2,
             actions: [
               {
-                label: "重新打开该生双栏审阅",
+                label: "打开该生审阅",
                 action: "open-detail-modal",
                 attrs: { "data-student-id": diagSub.studentId }
               }
@@ -8894,42 +10057,17 @@
     }
 
     if (action === "set-eval-bucket") {
+      resetInlineReviewState();
       state.evalBucket = target.getAttribute("data-bucket") || "all";
       renderApp();
       return;
     }
 
-    if (action === "open-add-class-modal") {
-      var acCid = target.getAttribute("data-course-id") || state.selectedCourseId;
-      state.modal = { type: "addClassModal", courseId: acCid };
-      renderModalsOnly();
-      return;
-    }
-
-    if (action === "confirm-add-class") {
-      handleAddParallelClass();
-      return;
-    }
-
     if (action === "assistant-import-syllabus") {
       var sylCourse = getCourse(state.selectedCourseId);
-      dispatchPromptToCourseAssistant({
-        course: sylCourse,
+      startSyllabusCollab(sylCourse, null, {
         nodeLabel: "大纲拆解",
-        promptText: "请读取《" + cleanCourseTitle(sylCourse.name) + "》教学大纲并按学期周次自动拆解 4 项待发布实验草稿（暂不推给学生）。",
-        runEffect: function () {
-          var sylRes = handleImportSyllabusPlan(sylCourse, null, true);
-          return {
-            replyText:
-              "已解析《" +
-              (sylRes ? sylRes.syllabusName : "教学大纲") +
-              "》并拆出 **4 项待发布实验草稿**（实验 1 ~ 实验 3 + 期末课程设计），均保持草稿状态不推给学生 DSH。",
-            actions: [
-              { label: "查看待发布草稿", action: "switch-course-subtab", attrs: { "data-subtab": "assignments" } }
-            ]
-          };
-        },
-        toastText: "助教已按大纲拆出 4 项待发布实验草稿"
+        promptText: "请读取《" + cleanCourseTitle(sylCourse.name) + "》教学大纲，先拟出整学期实验计划草案供我确认。"
       });
       return;
     }
@@ -8938,25 +10076,21 @@
       var edId = target.getAttribute("data-assignment-id");
       var edAssign = findAssignmentById(edId);
       if (!edAssign) return;
-      var edCourse = getCourse(edAssign.courseId);
       state.selectedCourseId = edAssign.courseId;
       state.editingAssignmentId = edAssign.id;
       state.returnToViewAfterEdit = target.getAttribute("data-from") === "detail" ? "assignment" : "course";
-      var dlMap = deepClone(edAssign.classDeadlines || {});
-      getCourseClasses(edCourse).forEach(function (cls) {
-        if (!dlMap[cls.id]) dlMap[cls.id] = edAssign.deadline || "2026-12-26 23:59";
-      });
       state.publishDraft = {
         title: edAssign.title || "",
         deadline: edAssign.deadline || "2026-12-26 23:59",
-        classDeadlines: dlMap,
         descriptionMd: edAssign.descriptionMd || edAssign.description || "",
         mdPreviewMode: false,
         targetScope: edAssign.targetScope === "selected" ? "selected" : "all",
         targetStudents: Array.isArray(edAssign.targetStudents) ? edAssign.targetStudents.slice() : [],
         knowledgePointIds: Array.isArray(edAssign.knowledgePointIds) ? edAssign.knowledgePointIds.slice() : [],
-        attachments: Array.isArray(edAssign.attachments) ? edAssign.attachments.slice() : []
+        attachments: Array.isArray(edAssign.attachments) ? edAssign.attachments.slice() : [],
+        syncSiblingIds: []
       };
+      resetInlineReviewState();
       state.lastDraftedByAssistant = false;
       state.teacherView = "publish";
       state.modal = null;
@@ -8980,86 +10114,18 @@
       return;
     }
 
-    if (action === "qa-search-btn") {
-      var qInp = document.getElementById("qa-search-input");
-      if (qInp) state.courseQaSearch = qInp.value;
-      renderApp();
+    if (action === "open-delete-assignment-modal") {
+      var delId = target.getAttribute("data-assignment-id") || (state.editingAssignmentId || state.selectedAssignmentId);
+      if (!delId) return;
+      state.modal = { type: "deleteAssignModal", assignmentId: delId };
+      renderModalsOnly();
       return;
     }
 
-    if (action === "toggle-new-faq-form") {
-      state.showNewFaqForm = !state.showNewFaqForm;
-      renderApp();
-      return;
-    }
-
-    if (action === "start-edit-faq") {
-      state.editingFaqId = target.getAttribute("data-faq-id");
-      renderApp();
-      return;
-    }
-
-    if (action === "cancel-edit-faq") {
-      state.editingFaqId = null;
-      renderApp();
-      return;
-    }
-
-    if (action === "save-edit-faq") {
-      var editFaqId = target.getAttribute("data-faq-id");
-      var editFaqCourse = getCourse(state.selectedCourseId);
-      var tInp = document.getElementById("edit-faq-title-input");
-      var rInp = document.getElementById("edit-faq-rule-input");
-      var newTitle = tInp ? tInp.value.trim() : "";
-      var newRule = rInp ? rInp.value.trim() : "";
-      if (!newRule) {
-        showToast("FAQ 答复内容不能为空");
-        return;
+    if (action === "confirm-delete-assignment") {
+      if (state.modal && state.modal.type === "deleteAssignModal" && state.modal.assignmentId) {
+        handleDeleteAssignment(state.modal.assignmentId);
       }
-      var faqItem = (editFaqCourse.qaFaq || []).find(function (f) {
-        return f.id === editFaqId;
-      });
-      if (faqItem) {
-        faqItem.title = newTitle || faqItem.title;
-        faqItem.rule = newRule;
-        faqItem.updatedAt = "刚刚";
-      }
-      state.editingFaqId = null;
-      renderApp();
-      showToast("已更新 FAQ《" + (faqItem ? faqItem.title : "") + "》并同步学生端 DSH");
-      return;
-    }
-
-    if (action === "delete-faq-item") {
-      var delFaqId = target.getAttribute("data-faq-id");
-      var delFaqCourse = getCourse(state.selectedCourseId);
-      delFaqCourse.qaFaq = (delFaqCourse.qaFaq || []).filter(function (f) {
-        return f.id !== delFaqId;
-      });
-      (delFaqCourse.qaHotClusters || []).forEach(function (hc) {
-        if (hc.coveredByFaqId === delFaqId) hc.coveredByFaqId = "";
-      });
-      if (state.editingFaqId === delFaqId) state.editingFaqId = null;
-      renderApp();
-      showToast("已删除该条 FAQ 口径");
-      return;
-    }
-
-    if (action === "add-inline-faq") {
-      var fTitleEl = document.getElementById("new-faq-title-input");
-      var fRuleEl = document.getElementById("new-faq-rule-input");
-      var fTitle = fTitleEl ? fTitleEl.value.trim() : "";
-      var fRule = fRuleEl ? fRuleEl.value.trim() : "";
-      if (!fRule) {
-        showToast("请填写 FAQ 规则口径内容");
-        if (fRuleEl) fRuleEl.focus();
-        return;
-      }
-      var faqCourse = getCourse(state.selectedCourseId);
-      addCourseFaqEntry(faqCourse, fTitle || "课程补充口径", fRule, "教师手动新增");
-      state.showNewFaqForm = false;
-      renderApp();
-      showToast("已新增课程 FAQ《" + (fTitle || "课程补充口径") + "》并实时同步至学生端 DSH");
       return;
     }
 
@@ -9093,49 +10159,17 @@
       var mStuId = target.getAttribute("data-student-id");
       if (!mAssignId || !mStuId) return;
       state.selectedAssignmentId = mAssignId;
-      state.teacherView = "assignment";
-      state.assignmentDetailTab = "grading";
       state.reportCollapsed = false;
       state.detailQuickFilter = "all";
       state.topicFilter = "all";
       state.detailSearchQuery = "";
-      state.modal = {
-        type: "detailModal",
-        studentId: mStuId,
-        tab: "summary",
-        sessionFilter: "all",
-        fileIdx: 0
-      };
+      openInlineStudentReview(mStuId);
       renderApp();
       return;
     }
 
     if (action === "export-course-gradebook-csv") {
       exportCourseGradebookCsv(getCourse(state.selectedCourseId));
-      return;
-    }
-
-    if (action === "assistant-toggle-tutor-mode") {
-      var cModeCourse = getCourse(state.selectedCourseId);
-      var astToggle = getCourseAssistant(cModeCourse);
-      var nextMode = astToggle.mode === "open_engineering" ? "guided_tutor" : "open_engineering";
-      astToggle.mode = nextMode;
-      astToggle.modeLabel =
-        nextMode === "open_engineering" ? "工程协作（开放多模型与外部工具）" : "基础课引导（禁直接给代码）";
-      (state.dshData.workspaces || []).forEach(function (w) {
-        if (w.courseId === cModeCourse.id) w.tutorMode = nextMode;
-      });
-      astToggle.teacherChat.push({
-        role: "assistant",
-        time: "刚刚",
-        text:
-          nextMode === "open_engineering"
-            ? "已切换为**开放多模型协作**，本课学生端 DSH 将允许切换外部模型与工具。"
-            : "已切换为**基础课引导（禁直接给代码）**，本课学生端 DSH 将结合课件拆解提示、不直接吐出完整实验代码。"
-      });
-      renderApp();
-      scrollAssistantChatToBottom();
-      showToast("已切换为：" + astToggle.modeLabel);
       return;
     }
 
@@ -9148,9 +10182,10 @@
             role: "assistant",
             time: "刚刚",
             text:
-              "已清空对话。您可点击左侧任意节点按钮自动发送指令，或在下方直接输入自然语言指示我**起草/微调作业**、**执行/重评初评**、**提炼答疑卡点**或**分析预警名单**。"
+              "已清空对话。您可从左侧工作区唤起批改沟通、组题协作或大纲拆解，我会先向您汇报核对并生成待确认方案卡。"
           }
         ];
+        rstAst.collabState = { phase: "idle" };
         state.assistantChatInput = "";
         renderApp();
         showToast("已清空本课助教对话流");
@@ -9169,14 +10204,22 @@
     }
 
     if (action === "assistant-draft-assignment") {
-      populatePublishDraftFromAssistant(getCourse(state.selectedCourseId));
+      var cDraft = getCourse(state.selectedCourseId);
+      var cDraftMats = (getCourseAssistant(cDraft).materials || []);
+      startComposeCollab(cDraft, "proposal", {
+        nodeLabel: "课件出题",
+        promptText: "请结合本课最新课件为我拟一份新实验作业方案卡。",
+        materialName: cDraftMats[0] ? cDraftMats[0].name : ""
+      });
       return;
     }
 
     if (action === "assistant-jump-grading") {
       state.selectedCourseId = "c_cpp";
       state.selectedAssignmentId = "a_cpp_5";
+      resetInlineReviewState();
       state.teacherView = "assignment";
+      state.assignmentDetailTab = "grading";
       state.reportCollapsed = false;
       state.detailQuickFilter = "all";
       state.topicFilter = "all";
@@ -9239,296 +10282,160 @@
               return s.name && promptText.indexOf(s.name) !== -1;
             });
             if (mentionedSub && !/最高|不超过|纯看代码|恢复|重置/.test(promptText)) {
-              var mAssess = getOrDeriveAssessment(mentionedSub, targetAssign, cChat);
-              var mTurns = (mentionedSub.objectiveStats && mentionedSub.objectiveStats.turnsCount) || 0;
-              var mFiles = ((mentionedSub.artifacts && mentionedSub.artifacts.files) || []).map(function (f) {
-                return f.path;
-              });
-              var vqText =
-                mAssess && mAssess.verificationQuestions && mAssess.verificationQuestions[0]
-                  ? mAssess.verificationQuestions[0].question
-                  : "请脱离 AI 解释核心指针边界与资源释放流程。";
+              return buildAssistantStudentReviewReply(
+                mentionedSub,
+                targetAssign,
+                cChat,
+                promptText,
+                state.teacherView === "assignment" && state.reviewingStudentId === mentionedSub.studentId
+              );
+            }
+          }
+
+          // 1a. Context-aware follow-up for the currently reviewing inline student (even without naming them)
+          if (
+            state.teacherView === "assignment" &&
+            state.reviewingStudentId &&
+            targetAssign &&
+            !/^(?:确认执行|就按这个|直接批|立即执行|确认填入|确认生成)/.test(promptText) &&
+            !/最高|不超过|封顶|放宽|重评|初评|全班|纯看代码|不参考.*对话|0\s*对话|零对话|均衡尺度|恢复常规|恢复默认|重置尺度|大纲|拆.*计划|出题|组题|道题|缺交|均分|成绩汇总/.test(
+              promptText
+            )
+          ) {
+            var ctxRow = buildUnifiedStudentRows(targetAssign).all.find(function (r) {
+              return r.studentId === state.reviewingStudentId;
+            });
+            if (ctxRow && ctxRow.sub) {
+              return buildAssistantStudentReviewReply(ctxRow.sub, targetAssign, cChat, promptText, true);
+            }
+            if (ctxRow && !ctxRow.sub) {
               return {
                 replyText:
-                  "### " +
-                  mentionedSub.name +
-                  "（" +
-                  mentionedSub.className +
-                  "）定位摘要\n" +
-                  "- **材料：** " +
-                  (mFiles.join("、") || "主源码") +
-                  " · DSH 对话 **" +
-                  mTurns +
-                  " 轮**\n" +
-                  "- **现建议分：** **" +
-                  (mAssess ? mAssess.suggestedScore : "--") +
-                  " 分**" +
-                  (mAssess && mAssess.needsTeacherReview ? "（需老师复核）" : "") +
-                  "\n- **诊断：** " +
-                  ((mAssess && (mAssess.summary || mAssess.scoreReason)) || "已完成分析。") +
-                  "\n- **建议口头追问：** " +
-                  vqText,
-                actions: [
-                  {
-                    label: "打开该生双栏审阅",
-                    action: "open-detail-modal",
-                    attrs: { "data-student-id": mentionedSub.studentId }
-                  }
-                ]
+                  "当前正在审阅的 **" +
+                  ctxRow.name +
+                  "**（" +
+                  ctxRow.studentNo +
+                  "）尚未在 DSH 提交本次作业（状态：" +
+                  ctxRow.statusLabel +
+                  "），暂无提交源码与对话轮次可供剖析。"
               };
             }
           }
 
-          // 2. Grading & regrade rules
-          if (/恢复常规|恢复默认|重置尺度|重置批改/.test(promptText) && targetAssign) {
-            var defaultTpl =
-              (DATA.rubricTemplates && DATA.rubricTemplates[0] && DATA.rubricTemplates[0].text) ||
-              "功能与边界占 60 分，内存释放与安全占 25 分，排错思考参考 15 分；若全程 0 轮对话但代码完整，按代码质量给参考分并标记【需老师复核】，不因无对话直接扣分。";
-            var rstRes = runTaInitialGradingForAssignment(targetAssign, cChat, defaultTpl);
-            state.selectedAssignmentId = targetAssign.id;
-            state.teacherView = "assignment";
-            return {
-              replyText:
-                "已恢复《" +
-                targetAssign.title +
-                "》的均衡常规初评标准（变更 **" +
-                rstRes.changedCount +
-                "** 人，跳过已锁定 **" +
-                rstRes.lockedSkipped +
-                "** 人）。",
-              actions: [
-                { label: "查看全部成绩单", action: "set-eval-bucket", attrs: { "data-bucket": "all" } }
-              ],
-              toastText: "已恢复默认常规初评标准"
-            };
+          var collabChat = getCourseCollabState(cChat);
+
+          // 1b. Direct confirmation to execute latest unexecuted proposalCard
+          if (/^(?:确认执行|就按这个|直接批|立即执行|确认填入|确认生成)/.test(promptText)) {
+            var pendingCard = null;
+            for (var mi = (astChat.teacherChat || []).length - 1; mi >= 0; mi--) {
+              var mItem = astChat.teacherChat[mi];
+              if (mItem && mItem.proposalCard && !mItem.proposalCard.executed) {
+                pendingCard = mItem.proposalCard;
+                break;
+              }
+            }
+            if (pendingCard) {
+              setTimeout(function () {
+                executeAssistantProposal(cChat, pendingCard.id);
+              }, 0);
+              return {
+                replyText: "收到，正在为您执行已对齐的方案卡「" + pendingCard.title + "」..."
+              };
+            }
           }
 
-          if (/纯看代码|不参考.*对话|不看对话/.test(promptText) && targetAssign) {
-            var codeOnlyTpl =
-              (DATA.rubricTemplates && DATA.rubricTemplates[2] && DATA.rubricTemplates[2].text) ||
-              "100% 按提交源码功能完整性、边界用例与内存规范打分，完全不参考 DSH 对话轮数，0 对话不扣分也不标记复核。";
-            var codeOnlyRes = runTaInitialGradingForAssignment(targetAssign, cChat, codeOnlyTpl);
-            state.selectedAssignmentId = targetAssign.id;
-            state.teacherView = "assignment";
-            return {
-              replyText:
-                "已按 **「纯看代码质量 · 不参考对话过程」** 重评《" +
-                targetAssign.title +
-                "》（跳过锁定 " +
-                codeOnlyRes.lockedSkipped +
-                " 人）：\n- **常规待确认：** " +
-                codeOnlyRes.normalCount +
-                " 人\n- **需老师复核：** " +
-                codeOnlyRes.reviewCount +
-                " 人（0 对话提交已不再标记复核，左侧分桶已同步更新）。",
-              actions: [
-                { label: "查看待确认常规卷 (" + codeOnlyRes.normalCount + ")", action: "set-eval-bucket", attrs: { "data-bucket": "normal_pending" } }
-              ],
-              toastText: "已按「纯看代码质量」重评完成"
-            };
+          // 2. Grading & regrade collaboration (never mutates assignment before proposal confirm)
+          var hasGradingIntent =
+            /最高|不超过|封顶|放宽|重评|初评|批改|未释放|内存泄漏|纯看代码|不参考.*对话|0\s*对话|零对话|均衡尺度|恢复常规|恢复默认|重置尺度|全局变量/.test(
+              promptText
+            );
+          if (
+            targetAssign &&
+            (collabChat.phase === "grading_ask" || collabChat.phase === "grading_proposal" || hasGradingIntent)
+          ) {
+            return parseGradingCollabUpdate(targetAssign, cChat, promptText, collabChat);
           }
 
-          if (/最高|不超过|封顶|重评|初评|批改|未释放|内存泄漏/.test(promptText) && targetAssign) {
-            var capM = promptText.match(/(\d{2})/);
-            var capNum = capM ? Math.max(40, Math.min(95, Number(capM[1]))) : 62;
-            var strictRule =
-              /未释放|内存|注释/.test(promptText)
-                ? "重点检查析构节点释放与边界防御；凡未释放动态内存、或把报错代码注释掉糊弄编译的，最高不超过 " +
-                  capNum +
-                  " 分；0 轮对话提交复杂代码标【需老师复核】。"
-                : (targetAssign.teacherRubricText || "")
-                    .replace(/完全不参考\s*DSH\s*对话轮数[，,]?/g, "")
-                    .replace(/0\s*对话不扣分也不标记复核[。.]?/g, "") +
-                  "；" +
-                  promptText;
-            var strRes = runTaInitialGradingForAssignment(targetAssign, cChat, strictRule);
-            state.selectedAssignmentId = targetAssign.id;
-            state.teacherView = "assignment";
-            state.evalBucket = "all";
-            return {
-              replyText:
-                "已按新标准重评《" +
-                targetAssign.title +
-                "》（变更 **" +
-                strRes.changedCount +
-                "** 人，跳过已锁定 **" +
-                strRes.lockedSkipped +
-                "** 人）：\n- **① 待确认常规卷：** " +
-                strRes.normalCount +
-                " 人\n- **② 需老师复核：** " +
-                strRes.reviewCount +
-                " 人\n\n左侧成绩单已标出分数变化（如 `74→" +
-                capNum +
-                "`）。",
-              actions: [
-                { label: "查看需老师复核 (" + strRes.reviewCount + ")", action: "set-eval-bucket", attrs: { "data-bucket": "needs_review" } }
-              ],
-              toastText: "已按新标准重评 " + strRes.changedCount + " 位未锁定学生"
-            };
+          // 2.5 Syllabus collaboration (never creates drafts before proposal confirm)
+          var hasSyllabusIntent = /大纲|拆.*计划|实验计划/.test(promptText);
+          var hasSyllabusAdjust =
+            collabChat.phase === "syllabus_proposal" &&
+            /合并|精简|压缩|课时紧|[234两三四]\s*[次项个实验]|内存|安全|边界|保留/.test(promptText);
+          if (hasSyllabusIntent || hasSyllabusAdjust) {
+            if (!collabChat.syllabusSpec) {
+              var sylNameInit = cleanCourseTitle(cChat.name) + "-教学大纲与实验指导书.pdf";
+              collabChat.syllabusSpec = { syllabusName: sylNameInit, count: 4, strictMemory: false };
+            }
+            return parseSyllabusCollabUpdate(cChat, promptText, collabChat);
           }
 
-          // 2.5 Analytics & weakness diagnosis in chat
+          // 2.8 Analytics collaboration follow-up
+          if (collabChat.phase === "analytics_ask") {
+            if (/提纲|讲评|10\s*分钟/.test(promptText)) {
+              collabChat.phase = "idle";
+              var wkAnalytics = getCourseKnowledgePoints(cChat).filter(function (kp) { return !!kp.isWeak; });
+              return {
+                replyText:
+                  "已生成下节课 **10 分钟讲评提纲**：\n" +
+                  (wkAnalytics
+                    .slice(0, 3)
+                    .map(function (kp, idx) {
+                      return (idx + 1) + ". **[" + ((idx + 1) * 3) + " 分钟] " + kp.title + "**（掌握度 " + (kp.masteryPct || 0) + "% · 结合《" + (kp.sourceMaterial || "课件") + "》典型错例剖析）";
+                    })
+                    .join("\n") || "1. 空指针判空与资源释放典型错例回放"),
+                actions: [
+                  { label: "为薄弱生拟补练题方案", action: "compose-from-weak-kps", secondary: true }
+                ]
+              };
+            }
+            return parseComposeCollabUpdate(cChat, promptText, collabChat);
+          }
+
+          // 3. Compose / publish draft collaboration (never writes publishDraft before proposal confirm)
+          var hasComposeIntent =
+            /出题|组题|道题|禁用\s*STL|不用\s*STL|去掉递归|不要递归|降低难度|全班|定向|薄弱.*题|最新课件|补充.*要求|起草|草稿|强化/.test(
+              promptText
+            );
+          if (collabChat.phase === "compose_ask" || collabChat.phase === "compose_proposal" || hasComposeIntent) {
+            return parseComposeCollabUpdate(cChat, promptText, collabChat);
+          }
+
+          // 4. Analytics diagnosis shortcut
           if (/诊断.*薄弱|薄弱知识点.*诊断/.test(promptText)) {
             var anaKps = getCourseKnowledgePoints(cChat);
             var weakAnaKps = anaKps.filter(function (k) { return !!k.isWeak; });
-            state.teacherView = "course";
-            state.courseSubTab = "analytics";
+            collabChat.phase = "analytics_ask";
             return {
               replyText:
                 "已扫描《" +
                 cleanCourseTitle(cChat.name) +
                 "》**" +
                 anaKps.length +
-                " 个课件知识点**学情表现：\n" +
+                " 个知识点**学情表现：\n" +
                 (weakAnaKps.length > 0
                   ? weakAnaKps
                       .map(function (w) {
-                        return "- **《" + w.title + "》**：掌握率 **" + (w.masteryPct || 0) + "%**（查看 " + (w.viewCount || 0) + " 次，" + (w.dimensionNote || "") + "）";
+                        return "- **《" + w.title + "》**：掌握率 **" + (w.masteryPct || 0) + "%**（查看 " + (w.viewCount || 0) + " 次）";
                       })
                       .join("\n")
                   : "- 各知识点均达到良好掌握阈值。") +
-                "\n\n点击下方按钮可按薄弱知识点自动生成巩固强化练习。",
-              actions: [
-                { label: "一键按薄弱点组题 →", action: "compose-from-weak-kps" }
-              ]
+                "\n\n请问需要为薄弱生拟一份定向补练方案卡，还是生成 10 分钟讲评提纲？"
             };
           }
 
-          if (/按薄弱|薄弱知识点.*起草|薄弱.*组题/.test(promptText)) {
-            var wkChatKps = getCourseKnowledgePoints(cChat).filter(function (k) { return !!k.isWeak; });
-            if (wkChatKps.length === 0) wkChatKps = getCourseKnowledgePoints(cChat).slice(0, 2);
-            populateDraftFromSelectedKps(cChat, wkChatKps, {
-              modeLabel: "班级薄弱知识点",
-              titlePrefix: "薄弱点巩固强化",
-              silentMode: true
-            });
-            state.publishComposeMode = "weak_kp";
-            state.selectedComposeKpIds = wkChatKps.map(function (k) { return k.id; });
-            return {
-              replyText:
-                "已按本课 **" +
-                wkChatKps.length +
-                " 个薄弱知识点**生成统一格式多题强化实验，填入左侧表单。",
-              actions: [
-                { label: "同时勾选薄弱学生定向布置", action: "compose-select-weak-students", secondary: true }
-              ],
-              toastText: "已按薄弱点自动组题填入左侧表单"
-            };
-          }
-
-          // 3. Draft / publish builder edits
-          if (/降低难度|去掉递归|禁用\s*STL|思考题|边界自测|补充|起草|出题|草稿/.test(promptText)) {
-            var isPureNewDraft =
-              /起草|出题|新实验/.test(promptText) && !/降低|去掉|禁用|补充|思考题|加上/.test(promptText);
-            if (isPureNewDraft) {
-              var newD = populatePublishDraftFromAssistant(cChat, state.draftMaterialName || "", state.draftFocusNote || "", true);
-              return {
-                replyText:
-                  "已结合本课课件为您生成新作业草稿并填入左侧 4 字段表单：**" +
-                  (newD ? newD.title : "") +
-                  "**，您可以继续让我微调难度或约束条件。",
-                actions: [
-                  { label: "预览正文排版", action: "builder-toggle-md-preview", attrs: { "data-preview": "1" }, secondary: true }
-                ],
-                toastText: "已起草新作业填入左侧表单"
-              };
-            }
-            if (state.teacherView === "publish") syncBuilderDraftFromDom();
-            if (!state.publishDraft) state.publishDraft = makeInitialPublishDraft(cChat);
-            if (/降低难度|去掉递归/.test(promptText)) {
-              state.publishDraft.title =
-                String(state.publishDraft.title || "新实验作业").replace(/递归/g, "基础迭代") + "（去掉递归版）";
-            }
-            state.publishDraft.descriptionMd =
-              (state.publishDraft.descriptionMd || "## 实验要求") +
-              "\n\n### 助教微调更新（根据教师对话）\n- " +
-              promptText;
-            state.lastDraftedByAssistant = true;
-            state.teacherView = "publish";
-            return {
-              replyText:
-                "已根据您的要求实时更新左侧布置作业表单：\n- **最新要求：** " +
-                promptText +
-                "\n- 若标题与正文中含递归要求已同步降级替换。",
-              actions: [
-                { label: "预览排版效果", action: "builder-toggle-md-preview", attrs: { "data-preview": "1" }, secondary: true }
-              ],
-              toastText: "已同步更新左侧布置作业正文"
-            };
-          }
-
-          // 4. Syllabus split
-          if (/大纲|拆.*计划|实验计划/.test(promptText)) {
-            var sRes = handleImportSyllabusPlan(cChat, null, true);
-            return {
-              replyText:
-                "已解析《" +
-                (sRes ? sRes.syllabusName : "教学大纲") +
-                "》并拆出 **4 项待发布实验草稿**（仅草稿，不推给学生）。",
-              actions: [
-                { label: "查看作业草稿列表", action: "switch-course-subtab", attrs: { "data-subtab": "assignments" } }
-              ],
-              toastText: "已拆出 4 项待发布实验草稿"
-            };
-          }
-
-          // 5. FAQ extraction or addition
-          if (/提炼.*FAQ|高频提问.*FAQ|未覆盖.*FAQ/i.test(promptText)) {
-            var extList = cChat.qaFaq || [];
-            var unc = (cChat.qaHotClusters || []).filter(function (hc) {
-              return !hc.coveredByFaqId || !extList.some(function (f) { return f.id === hc.coveredByFaqId; });
-            });
-            var hcPick = unc[0] || (cChat.qaHotClusters || [])[0];
-            if (!hcPick) {
-              return { replyText: "当前高频提问已全部覆盖专属 FAQ 口径。" };
-            }
-            var sIdChat = "sug_" + Date.now();
-            var sTit = hcPick.suggestedTitle || hcPick.question.slice(0, 18);
-            var sRul = hcPick.suggestedRule || "请遵循课程工程与自测规范完成实现。";
-            if (!state.pendingSuggestedFaqs) state.pendingSuggestedFaqs = {};
-            state.pendingSuggestedFaqs[sIdChat] = { courseId: cChat.id, clusterId: hcPick.id, title: sTit, rule: sRul };
-            return {
-              replyText:
-                "已从高频提问聚类中提炼出一条待补 FAQ（**" +
-                (hcPick.askCount || 0) +
-                " 人次提问**）：\n- **标题：** " +
-                sTit +
-                "\n- **口径：** " +
-                sRul,
-              actions: [
-                { label: "一键加入本课 FAQ", action: "confirm-ta-suggested-faq", attrs: { "data-suggest-id": sIdChat } }
-              ]
-            };
-          }
-
-          if (/FAQ|口径|答疑规则/.test(promptText)) {
-            var faqRuleTxt = promptText.replace(/^.*?(?:FAQ|口径)[：:\s]*/i, "").trim();
-            if (!faqRuleTxt || faqRuleTxt.length < 4) {
-              faqRuleTxt = "允许使用标准库文件流读取输入，核心数据结构与算法须严格手写实现。";
-            }
-            var addedFaq = addCourseFaqEntry(cChat, faqRuleTxt.slice(0, 16), faqRuleTxt, "助教对话沉淀");
-            state.teacherView = "course";
-            state.courseSubTab = "knowledge";
-            return {
-              replyText: "已将新口径《" + (addedFaq ? addedFaq.title : "") + "》写入 FAQ 知识库并实时同步学生端 DSH：\n> " + faqRuleTxt,
-              toastText: "已写入课程 FAQ 并同步学生端"
-            };
-          }
-
-          // 6. QA outline / Gradebook risk / Tutor mode
-          if (/提纲|讲评|卡点|答疑/.test(promptText)) {
-            var hcsChat = cChat.qaHotClusters || [];
+          // 5. Wiki & classroom summary
+          if (/提纲|讲评|卡点|答疑|知识/.test(promptText)) {
+            var wikiKpsChat = getCourseKnowledgePoints(cChat);
+            var weakChat = wikiKpsChat.filter(function (kp) { return !!kp.isWeak; });
             return {
               replyText:
                 presetReply ||
-                "已汇总本课 **" +
-                  hcsChat.length +
-                  " 类高频提问**，建议课堂 5 分钟重点讲评：\n" +
-                  (hcsChat.slice(0, 3).map(function (hc, i) {
-                    return (i + 1) + ". " + hc.question + "（" + (hc.askCount || 0) + " 人次）";
+                "已基于本课知识文件与学情记录整理下节课 10 分钟讲评重点：\n" +
+                  (weakChat.slice(0, 3).map(function (kp, i) {
+                    return (i + 1) + ". " + kp.title + "（掌握率 " + (kp.masteryPct || 0) + "% · 来源《" + (kp.sourceMaterial || "课件") + "》）";
                   }).join("\n") || "- 空链表判空与内存释放顺序"),
               actions: [
-                { label: "打开知识库与 FAQ", action: "switch-course-subtab", attrs: { "data-subtab": "knowledge" }, secondary: true }
+                { label: "打开课程知识库", action: "switch-course-subtab", attrs: { "data-subtab": "knowledge" }, secondary: true }
               ]
             };
           }
@@ -9569,19 +10476,6 @@
             };
           }
 
-          if (/禁给完整代码|禁直出|导学|开放多模型/.test(promptText)) {
-            var nextTMode = /开放/.test(promptText) ? "open_engineering" : "guided_tutor";
-            astChat.mode = nextTMode;
-            astChat.modeLabel = nextTMode === "open_engineering" ? "工程协作（开放多模型与外部工具）" : "基础课引导（禁直接给代码）";
-            (state.dshData.workspaces || []).forEach(function (w) {
-              if (w.courseId === cChat.id) w.tutorMode = nextTMode;
-            });
-            return {
-              replyText: "已将学生端 DSH 伴学边界切换为：**" + astChat.modeLabel + "**。",
-              toastText: "已切换学生端伴学模式"
-            };
-          }
-
           return {
             replyText:
               presetReply ||
@@ -9616,6 +10510,7 @@
         showToast("当前没有可一键采纳的常规待确认提交（存疑学生已保留人工核验）");
         return;
       }
+      syncAssignmentGradeToDsh(batchAssign);
       var batchInfoAfter = getAssignmentLifecycleInfo(batchAssign);
       renderApp();
       showToast(
@@ -9636,6 +10531,7 @@
     }
 
     if (action === "back-to-course") {
+      resetInlineReviewState();
       state.teacherView = "course";
       state.modal = null;
       renderApp();
@@ -9655,19 +10551,10 @@
       return;
     }
 
-    if (action === "open-joined-students-modal") {
-      var cIdJoin = target.getAttribute("data-course-id") || state.selectedCourseId;
-      var clsIdJoin = target.getAttribute("data-class-id") || "all";
-      state.joinedRosterFilter = "all";
-      state.showRosterImportBox = false;
-      state.modal = { type: "joinedStudentsModal", courseId: cIdJoin, classId: clsIdJoin };
-      renderModalsOnly();
-      return;
-    }
-
     if (action === "set-joined-roster-filter") {
       state.joinedRosterFilter = target.getAttribute("data-filter") || "all";
-      renderModalsOnly();
+      if (state.modal) renderModalsOnly();
+      else renderApp();
       return;
     }
 
@@ -9675,13 +10562,15 @@
       var boxInp = document.getElementById("roster-import-textarea");
       if (boxInp) state.rosterImportText = boxInp.value;
       state.showRosterImportBox = !state.showRosterImportBox;
-      renderModalsOnly();
+      if (state.modal) renderModalsOnly();
+      else renderApp();
       return;
     }
 
     if (action === "fill-sample-roster") {
-      state.rosterImportText = "2025001122 陈思远 计科 2501 班\n2025001135 刘星宇 计科 2502 班";
-      renderModalsOnly();
+      state.rosterImportText = "2025001122 陈思远\n2025001135 刘星宇";
+      if (state.modal) renderModalsOnly();
+      else renderApp();
       return;
     }
 
@@ -9704,20 +10593,19 @@
       getCourseRosterRecords(rCourse, "all").forEach(function (r) {
         if (r.studentNo) existingNos[r.studentNo] = true;
       });
-      var defaultCls = (getCourseClasses(rCourse)[0] && getCourseClasses(rCourse)[0].name) || "默认教学班";
+      var defaultCls = getCourseClassName(rCourse) || "本班";
       var addedCnt = 0;
-      lines.forEach(function (ln, idx) {
+      lines.forEach(function (ln) {
         var parts = ln.split(/[\s,，\t]+/).filter(Boolean);
         if (parts.length < 2) return;
         var sNo = parts[0];
         var sName = parts[1];
-        var sClass = parts.slice(2).join(" ") || defaultCls;
         if (!existingNos[sNo]) {
           existingNos[sNo] = true;
           rCourse.rosterWhitelist.push({
             studentNo: sNo,
             name: sName,
-            className: sClass,
+            className: defaultCls,
             source: "教务名单导入"
           });
           addedCnt += 1;
@@ -9728,8 +10616,8 @@
       renderApp();
       showToast(
         addedCnt > 0
-          ? "已导入 " + addedCnt + " 名教务白名单学生，输入班级码后自动激活双算力"
-          : "所填学号均已在当前课程名单中"
+          ? "已导入 " + addedCnt + " 名学生至本班名单"
+          : "所填学号均已在当前班级名单中"
       );
       return;
     }
@@ -9760,46 +10648,7 @@
     }
 
     if (action === "ta-diagnose-analytics") {
-      var diagCourse = getCourse(state.selectedCourseId);
-      var diagKps = getCourseKnowledgePoints(diagCourse);
-      var diagWeak = diagKps.filter(function (k) {
-        return !!k.isWeak;
-      });
-      dispatchPromptToCourseAssistant({
-        course: diagCourse,
-        nodeLabel: "学情诊断",
-        promptText: "请基于《" + cleanCourseTitle(diagCourse.name) + "》的知识点查阅频次与掌握度表现，诊断当前班级薄弱知识点。",
-        runEffect: function () {
-          return {
-            replyText:
-              "已完成 **" +
-              diagKps.length +
-              " 个课件知识点** 班级学情交叉诊断：\n" +
-              (diagWeak.length > 0
-                ? diagWeak
-                    .map(function (w) {
-                      return (
-                        "- **《" +
-                        w.title +
-                        "》**：查阅 " +
-                        (w.viewCount || 0) +
-                        " 次 / 掌握度 **" +
-                        (w.masteryPct || 0) +
-                        "%**（" +
-                        (w.dimensionNote || "建议巩固") +
-                        "）"
-                      );
-                    })
-                    .join("\n")
-                : "- 各知识点均已达到良好掌握水平。") +
-              "\n\n建议针对上述高查阅低掌握知识点布置 1 次巩固强化实验。",
-            actions: [
-              { label: "一键按薄弱点组题 →", action: "compose-from-weak-kps" }
-            ]
-          };
-        },
-        toastText: "助教已完成班级知识点学情诊断"
-      });
+      startAnalyticsCollab(getCourse(state.selectedCourseId));
       return;
     }
 
@@ -9818,12 +10667,12 @@
         return k.id === kpIdSingle;
       });
       if (!kpObj) return;
-      state.publishComposeMode = "manual_kp";
-      state.selectedComposeKpIds = [kpObj.id];
-      populateDraftFromSelectedKps(kpCourse, [kpObj], {
+      startComposeCollab(kpCourse, "proposal", {
+        nodeLabel: "知识点组题",
+        promptText: "请围绕知识点「" + kpObj.title + "」拟一套专题巩固实验方案卡。",
+        kpIds: [kpObj.id],
         targetScope: "all",
-        modeLabel: "知识点《" + kpObj.title.slice(0, 14) + "》",
-        titlePrefix: "专题训练：" + kpObj.title.slice(0, 16)
+        titlePrefix: "专题训练：" + kpObj.title.slice(0, 14)
       });
       return;
     }
@@ -9834,13 +10683,14 @@
         return !!k.isWeak;
       });
       if (wkList.length === 0) wkList = getCourseKnowledgePoints(wkCourse).slice(0, 2);
-      state.publishComposeMode = "weak_kp";
-      state.selectedComposeKpIds = wkList.map(function (k) {
-        return k.id;
-      });
-      populateDraftFromSelectedKps(wkCourse, wkList, {
+      startComposeCollab(wkCourse, "proposal", {
+        nodeLabel: "薄弱点组题",
+        promptText:
+          "请针对本班薄弱知识点「" +
+          wkList.map(function (k) { return k.title; }).slice(0, 2).join("、") +
+          "」拟一套巩固练习方案卡。",
+        kpIds: wkList.map(function (k) { return k.id; }),
         targetScope: "all",
-        modeLabel: "班级薄弱知识点",
         titlePrefix: "薄弱点巩固强化"
       });
       return;
@@ -9857,134 +10707,20 @@
         return wi.kp;
       });
       if (stuWeakKps.length === 0) stuWeakKps = getCourseKnowledgePoints(tCourse).slice(0, 2);
-      state.publishComposeMode = "weak_kp";
-      state.selectedComposeKpIds = stuWeakKps.map(function (k) {
-        return k.id;
-      });
-      populateDraftFromSelectedKps(tCourse, stuWeakKps, {
+      state.modal = null;
+      startComposeCollab(tCourse, "proposal", {
+        nodeLabel: "定向补练",
+        promptText: "请针对 " + stuAnalyticsRow.name + " 的薄弱知识点拟一套定向强化练习方案卡。",
+        kpIds: stuWeakKps.map(function (k) { return k.id; }),
         targetScope: "selected",
         targetStudents: [stuAnalyticsRow.studentNo],
-        modeLabel: stuAnalyticsRow.name + "个人薄弱点（定向强化）",
+        studentName: stuAnalyticsRow.name,
         titlePrefix: "定向强化（" + stuAnalyticsRow.name + "）"
       });
       return;
     }
 
-    if (action === "set-publish-compose-mode") {
-      syncBuilderDraftFromDom();
-      state.publishComposeMode = target.getAttribute("data-mode") || "manual_kp";
-      renderApp();
-      return;
-    }
-
-    if (action === "toggle-compose-kp") {
-      syncBuilderDraftFromDom();
-      var togKpId = target.getAttribute("data-kp-id");
-      if (!togKpId) return;
-      var curKpList = Array.isArray(state.selectedComposeKpIds) ? state.selectedComposeKpIds.slice() : [];
-      var kPos = curKpList.indexOf(togKpId);
-      if (kPos === -1) curKpList.push(togKpId);
-      else curKpList.splice(kPos, 1);
-      state.selectedComposeKpIds = curKpList;
-      renderApp();
-      return;
-    }
-
-    if (action === "ta-compose-by-kps") {
-      syncBuilderDraftFromDom();
-      var cmpCourse = getCourse(state.selectedCourseId);
-      var allCmpKps = getCourseKnowledgePoints(cmpCourse);
-      var selIds = state.selectedComposeKpIds || [];
-      var pickedKps = allCmpKps.filter(function (k) {
-        return selIds.indexOf(k.id) !== -1;
-      });
-      if (pickedKps.length === 0 && allCmpKps.length > 0) pickedKps = [allCmpKps[0]];
-      var cntEl = document.getElementById("compose-kp-count");
-      var qCnt = cntEl ? Number(cntEl.value) || 2 : state.composeQuestionCount || 2;
-      state.composeQuestionCount = qCnt;
-      var fElCmp = document.getElementById("ta-draft-focus-input");
-      var fTxtCmp = fElCmp ? fElCmp.value.trim() : state.draftFocusNote || "";
-      state.draftFocusNote = fTxtCmp;
-      var keepScope = (state.publishDraft && state.publishDraft.targetScope) || "all";
-      var keepTargets = (state.publishDraft && state.publishDraft.targetStudents) || [];
-      dispatchPromptToCourseAssistant({
-        course: cmpCourse,
-        nodeLabel: "知识点组题",
-        promptText:
-          "请围绕知识点「" +
-          pickedKps.map(function (k) { return k.title; }).join("、") +
-          "」生成 " +
-          qCnt +
-          " 道统一 Markdown 格式的实验题目" +
-          (fTxtCmp ? "（侧重：" + fTxtCmp + "）" : "") +
-          "。",
-        runEffect: function () {
-          var dBuilt = populateDraftFromSelectedKps(cmpCourse, pickedKps, {
-            questionCount: qCnt,
-            focusNote: fTxtCmp,
-            targetScope: keepScope,
-            targetStudents: keepTargets,
-            silentMode: true
-          });
-          return {
-            replyText:
-              "已按所选 **" +
-              pickedKps.length +
-              " 个知识点**生成统一格式多题作业：**" +
-              (dBuilt ? dBuilt.title : "") +
-              "**，已填入左侧表单（含 `## 题目 1`、`## 题目 2` 与工程规范自检要点）。",
-            actions: [
-              { label: "预览排版效果", action: "builder-toggle-md-preview", attrs: { "data-preview": "1" }, secondary: true }
-            ]
-          };
-        },
-        toastText: "已按所选知识点生成统一格式多题草稿"
-      });
-      return;
-    }
-
-    if (action === "ta-compose-by-weakness") {
-      syncBuilderDraftFromDom();
-      var wkCmpCourse = getCourse(state.selectedCourseId);
-      var wkCmpList = getCourseKnowledgePoints(wkCmpCourse).filter(function (k) {
-        return !!k.isWeak;
-      });
-      if (wkCmpList.length === 0) wkCmpList = getCourseKnowledgePoints(wkCmpCourse).slice(0, 2);
-      var keepWkScope = (state.publishDraft && state.publishDraft.targetScope) || "all";
-      var keepWkTargets = (state.publishDraft && state.publishDraft.targetStudents) || [];
-      dispatchPromptToCourseAssistant({
-        course: wkCmpCourse,
-        nodeLabel: "薄弱点组题",
-        promptText:
-          "请基于班级薄弱知识点「" +
-          wkCmpList.map(function (k) { return k.title; }).join("、") +
-          "」自动快速生成巩固强化实验题目，覆盖常见边界与内存规范漏洞。",
-        runEffect: function () {
-          var dWk = populateDraftFromSelectedKps(wkCmpCourse, wkCmpList, {
-            questionCount: Math.max(2, wkCmpList.length),
-            targetScope: keepWkScope,
-            targetStudents: keepWkTargets,
-            titlePrefix: "薄弱点巩固强化",
-            silentMode: true
-          });
-          return {
-            replyText:
-              "已结合本课 **" +
-              wkCmpList.length +
-              " 个薄弱知识点**生成巩固强化作业：**" +
-              (dWk ? dWk.title : "") +
-              "**，已自动填入左侧正文。",
-            actions: [
-              { label: "同时勾选薄弱学生定向布置", action: "compose-select-weak-students", secondary: true }
-            ]
-          };
-        },
-        toastText: "已按班级薄弱知识点快速组题"
-      });
-      return;
-    }
-
-    if (action === "compose-select-weak-students" || action === "select-weak-target-students") {
+    if (action === "select-weak-target-students") {
       syncBuilderDraftFromDom();
       var wCourseTarget = getCourse(state.selectedCourseId);
       var wSet = {};
@@ -10079,32 +10815,31 @@
 
     if (action === "open-assignment-detail") {
       state.selectedAssignmentId = target.getAttribute("data-assignment-id");
+      resetInlineReviewState();
       state.teacherView = "assignment";
       state.assignmentDetailTab = "grading";
       state.activeTaSkill = "grading";
       state.evalBucket = "all";
-      state.rubricEditorOpen = false;
       state.reportCollapsed = false;
       state.detailQuickFilter = "all";
       state.topicFilter = "all";
       state.detailSearchQuery = "";
       state.modal = null;
+      var cbEnterAssign = getCourseCollabState(getCourse(state.selectedCourseId));
+      if (cbEnterAssign && cbEnterAssign.assignmentId !== state.selectedAssignmentId && (cbEnterAssign.phase === "grading_ask" || cbEnterAssign.phase === "grading_proposal")) {
+        cbEnterAssign.phase = "idle";
+      }
       renderApp();
       return;
     }
 
     if (action === "switch-assignment-tab") {
-      state.assignmentDetailTab = target.getAttribute("data-tab") === "report" ? "report" : "grading";
+      var nextAssignTab = target.getAttribute("data-tab") === "report" ? "report" : "grading";
+      state.assignmentDetailTab = nextAssignTab;
+      if (nextAssignTab === "report") {
+        resetInlineReviewState();
+      }
       renderApp();
-      return;
-    }
-
-    if (action === "go-start-rubric-grading") {
-      state.assignmentDetailTab = "grading";
-      state.rubricEditorOpen = true;
-      renderApp();
-      var rubJumpEl = document.getElementById("ta-rubric-textarea");
-      if (rubJumpEl) rubJumpEl.focus();
       return;
     }
 
@@ -10116,9 +10851,9 @@
       state.selectedAssignmentId = closeAssign.id;
       state.teacherView = "assignment";
       state.assignmentDetailTab = "grading";
-      state.rubricEditorOpen = true;
-      renderApp();
-      showToast("已截止收缴，请确认初评标准启动批改");
+      startGradingCollab(closeAssign, getCourse(closeAssign.courseId), {
+        toastText: "已截止收缴，请先与右侧助教确认批改尺度"
+      });
       return;
     }
 
@@ -10139,6 +10874,7 @@
 
     // Create Assignment form actions
     if (action === "open-publish-modal") {
+      resetInlineReviewState();
       state.editingAssignmentId = null;
       state.returnToViewAfterEdit = "course";
       state.publishDraft = makeInitialPublishDraft(getCourse(state.selectedCourseId));
@@ -10276,7 +11012,6 @@
     if (action === "clear-eval-filters") {
       state.detailQuickFilter = "all";
       state.topicFilter = "all";
-      state.courseClassFilter = "all";
       state.detailSearchQuery = "";
       renderApp();
       return;
@@ -10289,7 +11024,15 @@
       return;
     }
 
-    if (action === "export-csv") {
+    if (action === "open-assignment-spec-modal") {
+      var specAid = target.getAttribute("data-assignment-id") || state.selectedAssignmentId;
+      if (!specAid) return;
+      state.modal = { type: "assignSpecModal", assignmentId: specAid };
+      renderModalsOnly();
+      return;
+    }
+
+    if (action === "export-csv" || action === "export-assignment-csv") {
       exportAssignmentCsv();
       return;
     }
@@ -10297,39 +11040,224 @@
     if (action === "open-detail-modal") {
       var sid = target.getAttribute("data-student-id");
       if (!sid) return;
-      state.modal = {
-        type: "detailModal",
-        studentId: sid,
-        tab: "summary",
-        sessionFilter: "all",
-        fileIdx: 0
-      };
-      renderModalsOnly();
+      openInlineStudentReview(sid);
+      renderApp();
       return;
     }
 
-    if (action === "detail-switch-tab") {
-      if (state.modal && state.modal.type === "detailModal") {
-        var nextTab = target.getAttribute("data-tab");
-        state.modal.tab = nextTab === "turns" || nextTab === "code" ? nextTab : "summary";
-        renderModalsOnly();
+    if (action === "exit-student-review") {
+      resetInlineReviewState();
+      renderApp();
+      return;
+    }
+
+    if (action === "toggle-review-scope") {
+      var nextScopeArg = target.getAttribute("data-scope");
+      var nextOnlyNeeds =
+        nextScopeArg === "needs_review"
+          ? true
+          : nextScopeArg === "all"
+          ? false
+          : !state.reviewOnlyNeedsReview;
+      var scopeAssign = getSelectedAssignment();
+      var scopeCourse = scopeAssign ? getCourse(scopeAssign.courseId) : getCourse(state.selectedCourseId);
+      state.reviewOnlyNeedsReview = nextOnlyNeeds;
+      if (scopeAssign && nextOnlyNeeds) {
+        var scopeCtx = getInlineReviewNavContext(scopeAssign, scopeCourse, state.reviewingStudentId);
+        if (scopeCtx.needsReviewRows.length === 0) {
+          state.reviewOnlyNeedsReview = false;
+          showToast("当前作业暂无标记为需复核的学生");
+        } else {
+          var stillInNeeds = scopeCtx.needsReviewRows.some(function (r) {
+            return r.studentId === state.reviewingStudentId;
+          });
+          if (!stillInNeeds) {
+            openInlineStudentReview(scopeCtx.needsReviewRows[0].studentId, { preserveScope: true });
+          }
+        }
+      }
+      renderApp();
+      return;
+    }
+
+    if (action === "toggle-manual-grade") {
+      state.manualGradeExpanded = !state.manualGradeExpanded;
+      renderApp();
+      return;
+    }
+
+    if (action === "review-prev-student" || action === "review-next-student") {
+      var navAssign = getSelectedAssignment();
+      var navCourse = navAssign ? getCourse(navAssign.courseId) : getCourse(state.selectedCourseId);
+      if (!navAssign || !state.reviewingStudentId) return;
+      var navInfo = getInlineReviewNavContext(navAssign, navCourse, state.reviewingStudentId);
+      var navDest = action === "review-prev-student" ? navInfo.prevRow : navInfo.nextRow;
+      if (navDest) {
+        openInlineStudentReview(navDest.studentId, { preserveScope: true });
+        renderApp();
       }
       return;
     }
 
-    if (action === "detail-session-filter") {
-      if (state.modal && state.modal.type === "detailModal") {
-        state.modal.sessionFilter = target.getAttribute("data-session-id") || "all";
-        renderModalsOnly();
+    if (action === "review-switch-raw-tab") {
+      var nextRawTab = target.getAttribute("data-raw-tab") === "turns" ? "turns" : "code";
+      state.reviewRawTab = nextRawTab;
+      renderApp();
+      return;
+    }
+
+    if (action === "review-select-file") {
+      var fIdxNext = Number(target.getAttribute("data-file-idx")) || 0;
+      state.reviewFileIdx = fIdxNext;
+      renderApp();
+      return;
+    }
+
+    if (action === "jump-review-evidence") {
+      var evType = target.getAttribute("data-ev-type");
+      var evAssign = getSelectedAssignment();
+      var evRow =
+        evAssign && state.reviewingStudentId
+          ? buildUnifiedStudentRows(evAssign).all.find(function (r) {
+              return r.studentId === state.reviewingStudentId;
+            })
+          : null;
+      var evSub = evRow && evRow.sub;
+      if (evType === "code") {
+        var evFilePath = target.getAttribute("data-file-path") || "";
+        var evStartLine = Math.max(1, Number(target.getAttribute("data-start-line")) || 1);
+        var evEndLine = Math.max(evStartLine, Number(target.getAttribute("data-end-line")) || evStartLine);
+        var evFiles = (evSub && evSub.artifacts && evSub.artifacts.files) || [];
+        var matchFileIdx = evFiles.findIndex(function (f) {
+          return f.path === evFilePath;
+        });
+        state.reviewRawTab = "code";
+        state.reviewFileIdx = matchFileIdx >= 0 ? matchFileIdx : 0;
+        state.reviewHighlightLines = {
+          filePath: matchFileIdx >= 0 ? evFilePath : (evFiles[0] && evFiles[0].path) || evFilePath,
+          start: evStartLine,
+          end: evEndLine
+        };
+        state.reviewHighlightTurnId = null;
+        renderApp();
+        scrollInlineEvidenceIntoView("code", evStartLine, null);
+      } else if (evType === "turn") {
+        var evTurnId = Number(target.getAttribute("data-turn-id"));
+        if (!isNaN(evTurnId)) {
+          state.reviewRawTab = "turns";
+          state.reviewHighlightTurnId = evTurnId;
+          state.reviewHighlightLines = null;
+          renderApp();
+          scrollInlineEvidenceIntoView("turn", null, evTurnId);
+        }
       }
       return;
     }
 
-    if (action === "detail-code-file") {
-      if (state.modal && state.modal.type === "detailModal") {
-        state.modal.fileIdx = Number(target.getAttribute("data-file-idx")) || 0;
-        renderModalsOnly();
+    if (action === "ta-grade-single-student") {
+      var singleSid = target.getAttribute("data-student-id");
+      var assignSingle = getSelectedAssignment();
+      var courseSingle = assignSingle ? getCourse(assignSingle.courseId) : getCourse(state.selectedCourseId);
+      var subSingle =
+        assignSingle &&
+        (assignSingle.submissions || []).find(function (s) {
+          return s.studentId === singleSid;
+        });
+      if (!subSingle) return;
+      if (subSingle.gradedStatus === "graded") {
+        showToast("「" + subSingle.name + "」已锁定最终分，请先进入审阅定分查看");
+        return;
       }
+
+      var rubricSingle = String(assignSingle.teacherRubricText || "").trim();
+      var singleAssess = evaluateSubmissionByTeacherRubric(subSingle, rubricSingle, assignSingle, courseSingle);
+      subSingle.learningAssessment = singleAssess;
+      subSingle.taEvaluated = true;
+
+      var suggScoreVal =
+        singleAssess && singleAssess.suggestedScore !== undefined && singleAssess.suggestedScore !== null
+          ? Math.round(singleAssess.suggestedScore)
+          : 80;
+      var evAnchorsSingle = getStudentEvidenceAnchors(subSingle, assignSingle, courseSingle);
+      var codeAnc = evAnchorsSingle.find(function (a) {
+        return a.type === "code";
+      });
+      var turnAnc = evAnchorsSingle.find(function (a) {
+        return a.type === "turn";
+      });
+      var statsSingle = subSingle.objectiveStats || {};
+      var turnsSingle =
+        (subSingle.sessions || []).reduce(function (acc, sess) {
+          return acc + ((sess.turns && sess.turns.length) || 0);
+        }, 0) ||
+        statsSingle.turnsCount ||
+        0;
+      var filesSingle = (subSingle.artifacts && subSingle.artifacts.files) || [];
+      var astSingle = courseSingle ? getCourseAssistant(courseSingle) : null;
+      if (astSingle) {
+        astSingle.teacherChat.push({
+          role: "teacher",
+          time: "刚刚",
+          nodeLabel: "单生批改",
+          text:
+            "请单独批改「" +
+            subSingle.name +
+            "（" +
+            (subSingle.studentNo || "") +
+            "）」的《" +
+            assignSingle.title +
+            "》提交并给出依据与建议分。"
+        });
+        var evidenceBullets = [
+          "- **AI 建议分：** **" +
+            suggScoreVal +
+            " 分**" +
+            (singleAssess && singleAssess.needsTeacherReview ? "（标为**需老师复核**）" : "（逻辑清晰，可直接采纳）"),
+          "- **源码核查：** " +
+            (codeAnc
+              ? "`" + codeAnc.filePath + ":" + codeAnc.startLine + "-" + codeAnc.endLine + "`（" + (codeAnc.note || "核心片段") + "）"
+              : "共提交 " + filesSingle.length + " 个文件（" + ((filesSingle[0] && filesSingle[0].path) || "源码文件") + "）"),
+          "- **过程对话：** " +
+            (turnsSingle > 0
+              ? (turnAnc ? turnAnc.label + "（" + (turnAnc.note || "关键追问") + "），" : "") +
+                "共 " +
+                turnsSingle +
+                " 轮 DSH 对话"
+              : "0 轮 DSH 过程对话（直接提交源码）"),
+          "- **评分依据：** " +
+            ((singleAssess && (singleAssess.scoreReason || singleAssess.summary)) || "按当前作业评分尺度完成评估")
+        ];
+        if (singleAssess && singleAssess.suggestedComment) {
+          evidenceBullets.push("- **建议评语：** " + singleAssess.suggestedComment);
+        }
+        astSingle.teacherChat.push({
+          role: "assistant",
+          time: "刚刚",
+          text:
+            "已完成 **" +
+            subSingle.name +
+            "**（" +
+            (subSingle.studentNo || "") +
+            "）的单生批改（不影响班级其余未批同学）：\n" +
+            evidenceBullets.join("\n"),
+          actions: [
+            {
+              label: "采纳 " + suggScoreVal + " 分并锁定",
+              action: "adopt-suggested-score",
+              attrs: { "data-student-id": subSingle.studentId }
+            },
+            {
+              label: "查看源码与定分 →",
+              action: "open-detail-modal",
+              attrs: { "data-student-id": subSingle.studentId },
+              secondary: true
+            }
+          ]
+        });
+      }
+      renderApp();
+      focusCourseAssistantPanel(false);
+      showToast("助教已完成「" + subSingle.name + "」的单生批改（建议 " + suggScoreVal + " 分）");
       return;
     }
 
@@ -10351,6 +11279,7 @@
       subAdopt.teacherGrade = adoptedScore;
       subAdopt.teacherComment = subAdopt.teacherComment || (assessAdopt && assessAdopt.suggestedComment) || "采纳 AI 建议分并完成评阅。";
       subAdopt.gradedStatus = "graded";
+      syncAssignmentGradeToDsh(assignAdopt);
       var adoptInfoAfter = getAssignmentLifecycleInfo(assignAdopt);
       renderApp();
       showToast(
@@ -10361,105 +11290,57 @@
       return;
     }
 
-    if (action === "apply-suggested-score") {
-      if (!state.modal || state.modal.type !== "detailModal") return;
-      var curAssignSc = getSelectedAssignment();
-      var curCourseSc = curAssignSc ? getCourse(curAssignSc.courseId) : null;
-      var curSubSc =
-        curAssignSc &&
-        (curAssignSc.submissions || []).find(function (s) {
-          return s.studentId === state.modal.studentId;
-        });
-      if (!curSubSc) return;
-      var assessSc = getOrDeriveAssessment(curSubSc, curAssignSc, curCourseSc);
-      var sInpSc = document.getElementById("grade-score-input");
-      if (sInpSc && assessSc && assessSc.suggestedScore !== undefined) {
-        sInpSc.value = assessSc.suggestedScore;
-        sInpSc.focus();
-      }
-      showToast("已采纳 AI 建议分（" + (assessSc ? assessSc.suggestedScore : "") + " 分），可继续微调后保存");
-      return;
-    }
-
-    if (action === "apply-suggested-comment") {
-      if (!state.modal || state.modal.type !== "detailModal") return;
-      var curAssignSug = getSelectedAssignment();
-      var curCourseSug = curAssignSug ? getCourse(curAssignSug.courseId) : null;
-      var curSubSug =
-        curAssignSug &&
-        (curAssignSug.submissions || []).find(function (s) {
-          return s.studentId === state.modal.studentId;
-        });
-      if (!curSubSug) return;
-      var assessSug = getOrDeriveAssessment(curSubSug, curAssignSug, curCourseSug);
-      var cInpSug = document.getElementById("grade-comment-input");
-      if (cInpSug) {
-        cInpSug.value = (assessSug && assessSug.suggestedComment) || "";
-        cInpSug.focus();
-      }
-      showToast("已填入个性化评语参考，可继续微调后保存");
-      return;
-    }
-
-    if (action === "modal-raw-tab") {
-      if (state.modal && state.modal.type === "detailModal") {
-        var rTab = target.getAttribute("data-raw-tab");
-        state.modalRawTab = rTab === "turns" ? "turns" : "code";
-        renderModalsOnly();
-      }
-      return;
-    }
-
-    if (action === "save-grade" || action === "save-grade-and-next") {
-      if (!state.modal || state.modal.type !== "detailModal") return;
+    if (action === "inline-save-grade" || action === "inline-save-grade-next") {
       var curAssign = getSelectedAssignment();
+      var curCourse = curAssign ? getCourse(curAssign.courseId) : getCourse(state.selectedCourseId);
       var curSub =
-        curAssign &&
-        (curAssign.submissions || []).find(function (s) {
-          return s.studentId === state.modal.studentId;
-        });
+        curAssign && state.reviewingStudentId
+          ? (curAssign.submissions || []).find(function (s) {
+              return s.studentId === state.reviewingStudentId;
+            })
+          : null;
       if (!curSub) return;
-      var sInp = document.getElementById("grade-score-input");
-      var cInp = document.getElementById("grade-comment-input");
+      var sInp = document.getElementById("inline-grade-score");
+      var cInp = document.getElementById("inline-grade-note");
       var parsed = Number(sInp ? sInp.value : "");
-      if (isNaN(parsed) || sInp.value.trim() === "" || parsed < 0 || parsed > 100) {
+      if (!sInp || sInp.value.trim() === "" || isNaN(parsed) || parsed < 0 || parsed > 100) {
         showToast("请输入 0~100 之间的有效分数");
+        if (sInp) sInp.focus();
         return;
       }
       curSub.teacherGrade = Math.round(parsed);
       curSub.teacherComment = cInp ? cInp.value.trim() : "";
       curSub.gradedStatus = "graded";
+      syncAssignmentGradeToDsh(curAssign);
       var gradeInfoAfter = getAssignmentLifecycleInfo(curAssign);
 
-      if (action === "save-grade-and-next") {
-        var allModalRows = buildUnifiedStudentRows(curAssign).all;
-        var curModalIdx = allModalRows.findIndex(function (r) {
-          return r.studentId === curSub.studentId;
-        });
-        var nextSubRow = allModalRows.find(function (r, idx) {
-          return idx > curModalIdx && !!r.sub;
-        });
-        if (nextSubRow) {
-          state.modal = {
-            type: "detailModal",
-            studentId: nextSubRow.studentId,
-            tab: "summary",
-            sessionFilter: "all",
-            fileIdx: 0
-          };
+      if (action === "inline-save-grade-next") {
+        var nextCtx = getInlineReviewNavContext(curAssign, curCourse, curSub.studentId);
+        var nextTargetRow =
+          nextCtx.navList.find(function (r, idx) {
+            return idx > nextCtx.curIdx && !!r.sub && r.sub.gradedStatus !== "graded";
+          }) ||
+          (!state.reviewOnlyNeedsReview && nextCtx.nextRow && nextCtx.nextRow.sub ? nextCtx.nextRow : null) ||
+          nextCtx.navList.find(function (r) {
+            return r.studentId !== curSub.studentId && !!r.sub && r.sub.gradedStatus !== "graded";
+          }) ||
+          null;
+
+        if (nextTargetRow) {
+          openInlineStudentReview(nextTargetRow.studentId, { preserveScope: true });
           renderApp();
           showToast(
             gradeInfoAfter.stage === "completed"
               ? "✓ 本次作业已全部完成定分，状态已更新为「已批完」"
-              : "已确认定分 " + curSub.name + "（" + curSub.teacherGrade + " 分，已归入作业成绩汇总），已跳转下一位：" + nextSubRow.name
+              : "已锁定 " + curSub.name + "（" + curSub.teacherGrade + " 分），已切至下一位：" + nextTargetRow.name
           );
         } else {
-          state.modal = null;
+          resetInlineReviewState();
           renderApp();
           showToast(
             gradeInfoAfter.stage === "completed"
               ? "✓ 本次作业已全部完成定分，状态已更新为「已批完」"
-              : "已确认定分 " + curSub.name + "（" + curSub.teacherGrade + " 分，已归入作业成绩汇总）"
+              : "已锁定 " + curSub.name + "（" + curSub.teacherGrade + " 分），已完成当前范围全部学生审阅"
           );
         }
         return;
@@ -10469,7 +11350,7 @@
       showToast(
         gradeInfoAfter.stage === "completed"
           ? "✓ 本次作业已全部完成定分，状态已更新为「已批完」"
-          : "已确认定分 " + curSub.name + "（" + curSub.teacherGrade + " 分，已归入作业成绩汇总）"
+          : "已锁定 " + curSub.name + "（" + curSub.teacherGrade + " 分，已记入教师端成绩册）"
       );
       return;
     }
@@ -10532,6 +11413,34 @@
       return;
     }
 
+    if (action === "dsh-toggle-join") {
+      state.dshJoinOpen = !state.dshJoinOpen;
+      renderApp();
+      if (state.dshJoinOpen) {
+        setTimeout(function () {
+          var jInp = document.getElementById("dsh-join-input");
+          if (jInp) jInp.focus();
+        }, 20);
+      }
+      return;
+    }
+
+    function renderKeepDshChatScroll() {
+      var chatBefore = document.getElementById("dsh-chat-stream");
+      var savedChatTop = chatBefore ? chatBefore.scrollTop : 0;
+      renderApp();
+      var chatAfter = document.getElementById("dsh-chat-stream");
+      if (chatAfter && savedChatTop > 0) {
+        chatAfter.scrollTop = savedChatTop;
+      }
+    }
+
+    if (action === "dsh-filter-wiki-file") {
+      state.dshWikiFileFilter = target.getAttribute("data-file-name") || "all";
+      renderKeepDshChatScroll();
+      return;
+    }
+
     if (action === "dsh-submit-join-code") {
       var joinInp = document.getElementById("dsh-join-input");
       handleJoinByCode(joinInp ? joinInp.value : state.dshJoinInput);
@@ -10543,12 +11452,23 @@
       return;
     }
 
+    if (action === "dsh-toggle-class-group") {
+      var toggleCid = target.getAttribute("data-course-id");
+      if (!toggleCid) return;
+      if (!state.dshCollapsedCourseIds) state.dshCollapsedCourseIds = {};
+      state.dshCollapsedCourseIds[toggleCid] = !state.dshCollapsedCourseIds[toggleCid];
+      renderApp();
+      return;
+    }
+
     if (action === "dsh-select-ws") {
       state.dshShowLogin = false;
       state.dshWorkspaceKey = target.getAttribute("data-ws-key");
       state.dshCodeFileIdx = 0;
       state.dshDraftAttach = false;
       state.dshDraftInput = "";
+      state.dshWikiFileFilter = "all";
+      state.dshHighlightedKpId = null;
       renderApp();
       return;
     }
@@ -10582,6 +11502,11 @@
 
     if (action === "dsh-reopen-session") {
       var rWs = getActiveDshWorkspace();
+      var rAssign = rWs && rWs.assignmentId ? findAssignmentById(rWs.assignmentId) : null;
+      if (rAssign && rAssign.status === "closed") {
+        showToast("本次作业已截止收交，当前为只读归档");
+        return;
+      }
       rWs.lifecycleStatus = "in_progress";
       rWs.badge = "进行中";
       var nextNumS = (rWs.sessions || []).length + 1;
@@ -10595,6 +11520,95 @@
       state.dshInspectorTab = "submit";
       renderApp();
       showToast("已重新打开新会话，完成后可点击更新提交");
+      return;
+    }
+
+    if (action === "dsh-set-qa-mode") {
+      var qaWsMode = getActiveDshWorkspace();
+      if (!qaWsMode || qaWsMode.mode !== "qa") return;
+      var nextQaMode = target.getAttribute("data-qa-mode") === "direct" ? "direct" : "guided";
+      qaWsMode.studentQaMode = nextQaMode;
+      renderKeepDshChatScroll();
+      showToast(nextQaMode === "direct" ? "已切换为「直接解答」（给出讲义精讲与参考示例）" : "已切换为「启发引导」（先给线索引导思考）");
+      return;
+    }
+
+    if (action === "dsh-reset-qa-thread") {
+      var qaWsReset = getActiveDshWorkspace();
+      if (!qaWsReset || qaWsReset.mode !== "qa") return;
+      var resetSess =
+        (qaWsReset.sessions || []).find(function (s) {
+          return s.sessionId === qaWsReset.activeSessionId;
+        }) || (qaWsReset.sessions && qaWsReset.sessions[0]);
+      if (resetSess) {
+        resetSess.turns = [];
+      }
+      state.dshHighlightedKpId = "";
+      state.dshDraftInput = "";
+      renderApp();
+      showToast("已开启新提问");
+      return;
+    }
+
+    if (action === "dsh-ask-about-kp") {
+      var kpIdAsk = target.getAttribute("data-kp-id");
+      var qaWsAsk = getActiveDshWorkspace();
+      if (!kpIdAsk || !qaWsAsk || qaWsAsk.mode !== "qa") return;
+      var askCourse = qaWsAsk.courseId ? getCourse(qaWsAsk.courseId) : null;
+      if (!askCourse) return;
+      var askKp = getCourseKnowledgePoints(askCourse).find(function (k) {
+        return k.id === kpIdAsk;
+      });
+      if (!askKp) return;
+      var askPrompt = "助教你好，请结合讲义帮我讲讲《" + askKp.title + "》的核心要点与容易踩坑的地方";
+      var askRes = buildDshQaReply(askCourse, qaWsAsk, askPrompt, askKp);
+      pushDshTurn(
+        qaWsAsk,
+        askPrompt,
+        askRes.reply,
+        [],
+        [qaWsAsk.model],
+        "课程答疑",
+        askRes.citedRefs,
+        { citedKpIds: askRes.citedKpIds, isOutOfScope: !!askRes.isOutOfScope, qaModeLabel: askRes.qaModeLabel }
+      );
+      state.dshHighlightedKpId = askKp.id;
+      renderApp();
+      var streamAsk = document.getElementById("dsh-chat-stream");
+      if (streamAsk) streamAsk.scrollTop = streamAsk.scrollHeight;
+      return;
+    }
+
+    if (action === "dsh-jump-wiki" || action === "dsh-view-wiki") {
+      var kpIdJump = target.getAttribute("data-kp-id");
+      var qaWsJump = getActiveDshWorkspace();
+      var jumpCourse = qaWsJump && qaWsJump.courseId ? getCourse(qaWsJump.courseId) : null;
+      if (!kpIdJump || !jumpCourse) return;
+      var jumpKp = getCourseKnowledgePoints(jumpCourse).find(function (k) {
+        return k.id === kpIdJump;
+      });
+      if (!jumpKp) return;
+      jumpKp.wikiViews = (jumpKp.wikiViews || 0) + 1;
+      jumpKp.viewCount = (jumpKp.viewCount || 0) + 1;
+      var stJump = (state.dshData && state.dshData.student) || (state.platformMeta && state.platformMeta.currentStudent);
+      if (stJump && stJump.studentNo) {
+        if (!jumpKp.extraViewsByNo) jumpKp.extraViewsByNo = {};
+        jumpKp.extraViewsByNo[stJump.studentNo] = (jumpKp.extraViewsByNo[stJump.studentNo] || 0) + 1;
+      }
+      state.dshHighlightedKpId = jumpKp.id;
+      if (action === "dsh-jump-wiki") {
+        state.dshWikiFileFilter = "all";
+      }
+      renderKeepDshChatScroll();
+      setTimeout(function () {
+        var cardEl = document.getElementById("dsh-wiki-kp-" + jumpKp.id);
+        if (cardEl && typeof cardEl.scrollIntoView === "function") {
+          cardEl.scrollIntoView({ block: "center", behavior: "smooth" });
+        }
+      }, 30);
+      if (action === "dsh-view-wiki") {
+        showToast("已查阅《" + jumpKp.title + "》（已同步至教师端学情统计）");
+      }
       return;
     }
 
@@ -10614,16 +11628,31 @@
       });
       if (!chip) return;
       var chipCourse = ws.courseId ? getCourse(ws.courseId) : null;
+      if (ws.mode === "qa") {
+        var qaChipRes = buildDshQaReply(chipCourse, ws, chip.prompt);
+        pushDshTurn(
+          ws,
+          chip.prompt,
+          qaChipRes.reply,
+          chip.attachments || [],
+          [ws.model],
+          "课程答疑",
+          qaChipRes.citedRefs,
+          { citedKpIds: qaChipRes.citedKpIds, isOutOfScope: qaChipRes.isOutOfScope, qaModeLabel: qaChipRes.qaModeLabel }
+        );
+        renderApp();
+        var streamQa = document.getElementById("dsh-chat-stream");
+        if (streamQa) streamQa.scrollTop = streamQa.scrollHeight;
+        return;
+      }
       var chipAst = chipCourse ? getCourseAssistant(chipCourse) : null;
-      var chipTutorMode = ws.tutorMode || (chipAst && chipAst.mode) || (ws.courseId === "c_se" ? "open_engineering" : "guided_tutor");
       var chipRefs = chip.citedRefs || [];
-      if (chipTutorMode === "guided_tutor" && chipRefs.length === 0 && chipAst) {
+      if (chipRefs.length === 0 && chipAst) {
         var cMat = chipAst.materials && chipAst.materials[0] ? chipAst.materials[0].name : "课程讲义课件";
         var cKp = chipAst.knowledgePoints && chipAst.knowledgePoints[0] ? chipAst.knowledgePoints[0].title : "核心知识点";
         chipRefs = [cMat, "二级知识点：" + cKp];
       }
-      var chipGuardrail = !!(chip.guardrailTriggered || chip.id === "chip_ask_full_code");
-      pushDshTurn(ws, chip.prompt, chip.mockReply, chip.attachments, [ws.model], "课堂交互", chipRefs, chipGuardrail);
+      pushDshTurn(ws, chip.prompt, chip.mockReply, chip.attachments, [ws.model], "课堂交互", chipRefs);
       renderApp();
       var stream = document.getElementById("dsh-chat-stream");
       if (stream) stream.scrollTop = stream.scrollHeight;
@@ -10642,51 +11671,35 @@
       }
       var sendCourse = activeWs.courseId ? getCourse(activeWs.courseId) : null;
       var sendAst = sendCourse ? getCourseAssistant(sendCourse) : null;
-      var sendTutorMode =
-        activeWs.tutorMode ||
-        (sendAst && sendAst.mode) ||
-        (activeWs.courseId === "c_se" ? "open_engineering" : "guided_tutor");
       var matRef = sendAst && sendAst.materials && sendAst.materials[0] ? sendAst.materials[0].name : "课程核心课件.pptx";
       var kpRef = sendAst && sendAst.knowledgePoints && sendAst.knowledgePoints[0] ? sendAst.knowledgePoints[0].title : "核心边界控制";
-      var askFullCode = !isQaTurn && sendTutorMode === "guided_tutor" && /完整代码|直接写给我|全部代码|直接给代码|直接给出完整/.test(txt);
 
       var reply = "";
       var sendRefs = [];
+      var qaMeta = null;
       if (isQaTurn) {
-        var matchedFaq = matchCourseFaqForQuestion(sendCourse, txt);
-        if (matchedFaq) {
-          reply = "[📌 课程 FAQ：" + matchedFaq.title + "] " + matchedFaq.rule;
-          sendRefs = ["课程 FAQ：" + matchedFaq.title];
-        } else {
-          reply =
-            "[7×24 课程答疑] 已结合《" +
-            matRef +
-            "》与本课置顶 FAQ 为你解答：建议遵循核心手写实现规范，先检查空边界与资源生命周期，并在自测中附带编译与运行断言记录。";
-          sendRefs = [matRef];
-        }
-      } else if (askFullCode) {
-        reply =
-          "[课程助教导学] 任课教师要求本实验不得直接提供完整代码。请对照《" +
-          matRef +
-          "》按三步拆解：1）先列出空输入、单元素与尾节点三类边界；2）画出指针或状态变量在释放前后的指向；3）自己写出核心循环后如遇报错，再贴报错行排查。";
-        sendRefs = [matRef, "二级知识点：" + kpRef];
-      } else if (sendTutorMode === "guided_tutor") {
+        var qaRes = buildDshQaReply(sendCourse, activeWs, txt);
+        reply = qaRes.reply;
+        sendRefs = qaRes.citedRefs;
+        qaMeta = { citedKpIds: qaRes.citedKpIds, isOutOfScope: qaRes.isOutOfScope, qaModeLabel: qaRes.qaModeLabel };
+      } else if (activeWs.courseId === "c_se") {
         reply =
           "[" +
           activeWs.model +
-          " · 课程助教导学] 结合《" +
-          matRef +
-          "》建议先校验边界条件再更新指针：释放或修改节点前先暂存后继引用，随后跑一组空表/单节点用例验证无泄漏。";
+          "] 建议按高并发冲突、事务回滚与重放幂等三类边界构造验证用例，并配合压测脚本核对数据库最终状态。";
         sendRefs = [matRef, "二级知识点：" + kpRef];
       } else {
         reply =
           "[" +
           activeWs.model +
-          "] 建议按高并发冲突、事务回滚与重放幂等三类边界构造验证用例，并配合压测脚本核对数据库最终状态。";
+          "] 结合《" +
+          matRef +
+          "》建议先校验空输入、单元素及尾节点等边界条件：释放或修改节点前先暂存后继引用，随后跑一组最小边界用例验证无泄漏。";
+        sendRefs = [matRef, "二级知识点：" + kpRef];
       }
 
       var atts = state.dshDraftAttach ? ["GDB_stack_trace.png"] : [];
-      pushDshTurn(activeWs, txt, reply, atts, [activeWs.model], isQaTurn ? "课程答疑" : "课堂交互", sendRefs, askFullCode);
+      pushDshTurn(activeWs, txt, reply, atts, [activeWs.model], isQaTurn ? "课程答疑" : "课堂交互", sendRefs, qaMeta);
       renderApp();
       var strm = document.getElementById("dsh-chat-stream");
       if (strm) strm.scrollTop = strm.scrollHeight;
@@ -10743,18 +11756,11 @@
       var wsCur = getActiveDshWorkspace();
       state.role = "teacher";
       state.teacherLoggedOut = false;
-      state.teacherView = "assignment";
       state.reportCollapsed = false;
       if (wsCur.courseId) state.selectedCourseId = wsCur.courseId;
       if (wsCur.assignmentId) state.selectedAssignmentId = wsCur.assignmentId;
       var stId = state.dshData.student.id;
-      state.modal = {
-        type: "detailModal",
-        studentId: stId,
-        tab: "summary",
-        sessionFilter: "all",
-        fileIdx: 0
-      };
+      openInlineStudentReview(stId);
       renderApp();
       return;
     }
@@ -10773,18 +11779,11 @@
       return;
     }
 
-    if (action === "change-course-class-filter") {
-      state.courseClassFilter = e.target.value || "all";
-      renderApp();
-      return;
-    }
-
     if (action === "change-assignment") {
       state.selectedAssignmentId = e.target.value;
+      resetInlineReviewState();
       state.modal = null;
       state.evalBucket = "all";
-      state.rubricEditorOpen = false;
-      state.taGradeFinetuneInput = "";
       state.detailQuickFilter = "all";
       state.topicFilter = "all";
       state.detailSearchQuery = "";
@@ -10820,11 +11819,6 @@
       return;
     }
 
-    if (e.target.id === "compose-kp-count") {
-      state.composeQuestionCount = Number(e.target.value) || 2;
-      return;
-    }
-
     if (action === "dsh-change-model") {
       var ws = getActiveDshWorkspace();
       ws.model = e.target.value;
@@ -10843,8 +11837,6 @@
       state.courseSearchQuery = e.target.value;
     } else if (e.target.id === "publish-search-input") {
       state.publishSearchQuery = e.target.value;
-    } else if (e.target.id === "qa-search-input") {
-      state.courseQaSearch = e.target.value;
     } else if (e.target.id === "gradebook-search-input") {
       state.gradebookSearch = e.target.value;
     } else if (e.target.id === "analytics-search-input") {
@@ -10857,17 +11849,6 @@
       getActiveDshWorkspace().summaryNote = e.target.value;
     } else if (e.target.id === "dsh-join-input") {
       state.dshJoinInput = e.target.value;
-    } else if (e.target.id === "ta-draft-focus-input") {
-      state.draftFocusNote = e.target.value;
-    } else if (e.target.id === "ta-finetune-draft-input") {
-      state.taDraftFinetuneInput = e.target.value;
-    } else if (e.target.id === "ta-quick-faq-input") {
-      state.taQuickFaqInput = e.target.value;
-    } else if (e.target.id === "ta-finetune-grade-input") {
-      state.taGradeFinetuneInput = e.target.value;
-    } else if (e.target.id === "ta-rubric-textarea") {
-      var rubTarget = getSelectedAssignment();
-      if (rubTarget) rubTarget.teacherRubricText = e.target.value;
     } else if (e.target.id === "assistant-chat-input") {
       state.assistantChatInput = e.target.value;
     }
@@ -10890,6 +11871,10 @@
       if (e.target.id === "dsh-join-input") {
         e.preventDefault();
         handleJoinByCode(e.target.value);
+      } else if (e.target.id === "dsh-sim-input" && !e.shiftKey) {
+        e.preventDefault();
+        var sendBtnDsh = document.querySelector('[data-action="dsh-send-turn"]');
+        if (sendBtnDsh) sendBtnDsh.click();
       } else if (e.target.id === "assistant-chat-input" && !e.shiftKey) {
         e.preventDefault();
         var sendBtnAst = document.querySelector('[data-action="assistant-send-msg"]');
@@ -10902,10 +11887,6 @@
         e.preventDefault();
         state.publishSearchQuery = e.target.value;
         renderApp();
-      } else if (e.target.id === "qa-search-input") {
-        e.preventDefault();
-        state.courseQaSearch = e.target.value;
-        renderApp();
       } else if (e.target.id === "gradebook-search-input") {
         e.preventDefault();
         state.gradebookSearch = e.target.value;
@@ -10914,9 +11895,6 @@
         e.preventDefault();
         state.analyticsSearch = e.target.value;
         renderApp();
-      } else if (e.target.id === "new-class-name-input") {
-        e.preventDefault();
-        handleAddParallelClass();
       }
     }
   });
