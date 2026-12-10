@@ -52,6 +52,7 @@ _RULES = {
         ("works", "feature"): "all",
         ("works", "unpublish"): "all",
         ("audit", "read"): "all",
+        ("assignments", "read_metadata"): "all",  # 平台管理员查看作业元数据（不含内容）
         ("profile", "read_self"): "self",
         ("onboarding", "read"): "self",
         ("keys", "rotate_self"): "self",
@@ -98,7 +99,15 @@ _RULES = {
         ("works", "feature"): "org",
         ("works", "unpublish"): "org",
         ("audit", "read"): "org",
+        ("assignments", "create"): "org",        # 教师创建作业
+        ("assignments", "read_any"): "org",      # 教师查看本组织所有作业
+        ("assignments", "update"): "org",        # 教师修改作业（限创建者或管理员）
+        ("assignments", "delete"): "org",        # 教师删除作业（限创建者或管理员）
+        ("assignments", "score"): "org",         # 教师对学生作业打分
+        ("assignments", "review"): "org",        # 教师审阅学生作业提交
         ("profile", "read_self"): "self",
+        ("assignments", "read_self"): "self",    # 学生查看分配给自己的作业
+        ("assignments", "submit"): "self",       # 学生提交作业尝试
         ("onboarding", "read"): "self",
         ("keys", "rotate_self"): "self",
         ("keys", "read_self"): "self",
