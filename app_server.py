@@ -51,6 +51,8 @@ ADMIN_USERNAME = os.environ.get("ADMIN_USERNAME")
 ADMIN_SESSION_SECONDS = 2 * 3600
 STATIC_FILES = {"/", "/index.html", "/overview.html", "/student-portal.html",
                 "/college-dashboard.html", "/school-ops.html", "/platform-admin.html",
+                "/coursework", "/coursework/", "/coursework/index.html",
+                "/coursework/styles.css", "/coursework/data.js", "/coursework/app.js",
                 "/tailwindcss.min.js",
                 "/admin", "/admin.html", "/teacher", "/teacher.html",
                 "/import", "/import.html", "/gallery", "/gallery.html", "/app.js", "/admin.js",
@@ -1661,6 +1663,13 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 return self._send(404, {"error": "未知接口"})
             if path not in STATIC_FILES:
                 return self._send(404, {"error": "未找到"})
+            if path == "/coursework":
+                self.send_response(302)
+                self.send_header("Location", "coursework/")
+                self.end_headers()
+                return
+            if path == "/coursework/":
+                self.path = "/coursework/index.html"
             if path == "/admin":
                 self.path = "/admin.html"
             if path == "/teacher":
