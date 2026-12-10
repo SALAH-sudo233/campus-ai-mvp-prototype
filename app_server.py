@@ -14,10 +14,12 @@ import time
 import urllib.parse
 
 import analytics
+import assignment_service
 import auth_otp_service
 import authz
 import config
 import importer
+import migrate
 import migrations
 import onboarding
 import org_service
@@ -55,6 +57,7 @@ STATIC_FILES = {"/", "/index.html", "/overview.html", "/student-portal.html",
                 "/admin", "/admin.html", "/teacher", "/teacher.html",
                 "/import", "/import.html", "/gallery", "/gallery.html", "/app.js", "/admin.js",
                 "/teacher.js", "/import.js", "/gallery.js", "/components.js", "/portal-api.js",
+                "/assignment-workbench.html",
                 "/styles.css", "/agent-tools.js", "/cli/campus-cli", "/skills/campus-platform/SKILL.md"}
 MAX_JSON_BODY = 65536
 MAX_IMPORT_BODY = importer.MAX_BYTES
@@ -71,6 +74,11 @@ def db():
 
 def setup():
     migrations.migrate(DB_PATH)
+    conn_migrate = db()
+    try:
+        migrate.migrate_assignments(conn_migrate)
+    finally:
+        conn_migrate.close()
     relay.init(RELAY_DB)
     if relay_telemetry and callable(getattr(relay_telemetry, "init_telemetry", None)):
         relay_telemetry.init_telemetry(RELAY_DB)
@@ -1179,6 +1187,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self._send(exc.status, {"error": exc.message, "reasonCode": exc.code})
         if isinstance(exc, rewards_service.RewardError):
             return self._send(exc.status, {"error": exc.message, "reasonCode": exc.code})
+        if isinstance(exc, assignment_service.AssignmentError):
+            return self._send(exc.status, {"error": exc.message})
         if isinstance(exc, ValueError):
             return self._send(400, {"error": str(exc)})
         raise exc
@@ -1300,6 +1310,31 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 return self._send(200, {"productName": config.PRODUCT_NAME, "pilotOrgId": config.PILOT_ORG["id"],
                                         "demoLoginEnabled": _demo_login_enabled(),
                                         "onboarding": onboarding.public_config()})
+            if path == "/api/assignments":
+                self._require_user()
+                return self._send(200, {"assignments": assignment_service.list_assignments()})
+            if path == "/api/assignment/artifact":
+                principal = self._require_user()
+                attempt_id = (query.get("attempt_id") or [""])[0]
+                rel_path = (query.get("path") or [""])[0]
+                content = assignment_service.get_artifact(principal["owner_ref"], attempt_id, rel_path)
+                return self._send(200, {"path": rel_path, "content": content})
+            match = re.fullmatch(r"/api/assignments/jobs/([a-z0-9-]{6,40})/artifact", path)
+            if match:
+                principal = self._require_user()
+                rel = (query.get("path") or [""])[0]
+                return self._send(200, {"path": rel,
+                                        "content": assignment_service.artifact_text(
+                                            principal["owner_ref"], match.group(1), rel)})
+            match = re.fullmatch(r"/api/assignments/jobs/([a-z0-9-]{6,40})", path)
+            if match:
+                principal = self._require_user()
+                return self._send(200, assignment_service.get_job(principal["owner_ref"], match.group(1)))
+            match = re.fullmatch(r"/api/assignments/([A-Za-z0-9_-]{1,32})", path)
+            if match:
+                self._require_user()
+                assignment = assignment_service._assignment(match.group(1))
+                return self._send(200, {"id": assignment["id"], "prompt": assignment["prompt"]})
             if path == "/api/me":
                 principal = self._require_user()
                 authz.require(principal, "profile", "read_self", owner_user_id=principal["user_id"])
@@ -1671,7 +1706,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 self.path = "/gallery.html"
             return super().do_GET()
         except (authz.AuthzError, importer.ImportError_, onboarding.OnboardingError, works_service.WorkError,
-                rewards_service.RewardError, ValueError) as exc:
+                rewards_service.RewardError, assignment_service.AssignmentError, ValueError) as exc:
             return self._error(exc)
 
     def do_DELETE(self):
@@ -1859,6 +1894,38 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     return self._send(*pat_service.create(conn, principal, data))
                 finally:
                     conn.close()
+            if path == "/api/assignment/start":
+                principal = self._require_user()
+                data = self._body()
+                assignment_id = str(data.get("assignment_id") or "").strip()
+                result = assignment_service.start_attempt(principal["owner_ref"], assignment_id)
+                return self._send(200, result)
+            if path == "/api/assignment/chat":
+                principal = self._require_user()
+                data = self._body()
+                attempt_id = str(data.get("attempt_id") or "").strip()
+                message = str(data.get("message") or "").strip()
+                result = assignment_service.chat(principal["owner_ref"], attempt_id, message)
+                return self._send(200, result)
+            if path == "/api/assignment/bundle":
+                principal = self._require_user()
+                data = self._body()
+                attempt_id = str(data.get("attempt_id") or "").strip()
+                result = assignment_service.generate_bundle(principal["owner_ref"], attempt_id)
+                return self._send(200, result)
+            if path == "/api/assignments/run":
+                principal = self._require_user()
+                data = self._body()
+                assignment_id = str(data.get("assignmentId") or "").strip()
+                prompt = str(data.get("prompt") or "")
+                job_id = str(data.get("jobId") or "").strip() or None
+                if job_id:
+                    existing = assignment_service._load_job(job_id)
+                    request_id = existing["request_id"]
+                else:
+                    request_id = "req-" + assignment_service.secrets_token()
+                return self._send(200, assignment_service.run_assignment(
+                    principal["owner_ref"], assignment_id, request_id, prompt, job_id))
             if path == "/api/orgs":
                 principal = self._require_admin()
                 authz.require(principal, "organizations", "create")
@@ -2343,7 +2410,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 return self._send(*do_reset())
             return self._send(404, {"error": "未知接口"})
         except (authz.AuthzError, importer.ImportError_, onboarding.OnboardingError, works_service.WorkError,
-                rewards_service.RewardError, ValueError) as exc:
+                rewards_service.RewardError, assignment_service.AssignmentError, ValueError) as exc:
             return self._error(exc)
 
 

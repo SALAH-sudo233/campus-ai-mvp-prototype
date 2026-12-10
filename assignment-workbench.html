@@ -1,0 +1,614 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>浣溪AI Lab · 学生作业工作台</title>
+  <script src="./tailwindcss.min.js"></script>
+  <script src="./portal-api.js"></script>
+  <style>
+    :root {
+      --bg-page: #FFFFFF;
+      --bg-surface: #FFFFFF;
+      --bg-subtle: #F7F9FD;
+      --ms-surface-hover: #F3F5FA;
+      --ms-surface-subtle: #EFF2F9;
+      --ms-primary-selected: #F1F1FD;
+      --border: #ECEDF1;
+      --ink: #27254C;
+      --muted: #8284A4;
+      --primary: #624AFF;
+      --primary-hover: #8A73FF;
+      --accent: #13C2C2;
+      --accent-soft: #E6FFFB;
+      --accent-ink: #006D75;
+      --coral: #FF4D4F;
+      --coral-soft: #FFF2F0;
+      --warn: #D48806;
+      --warn-soft: #FFFBE6;
+    }
+    html { scroll-behavior: smooth; }
+    body {
+      background:
+        radial-gradient(ellipse 44% 32% at 6% 4%, rgba(214, 206, 255, 0.30), transparent 72%),
+        radial-gradient(ellipse 38% 28% at 94% 6%, rgba(203, 246, 252, 0.28), transparent 70%),
+        var(--bg-page);
+      background-attachment: fixed;
+      color: var(--ink);
+      font-family: "PingFang SC", "Microsoft Yahei", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      margin: 0;
+    }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
+    .cpa-card {
+      background: var(--bg-surface);
+      border: 1px solid var(--border);
+      border-radius: 20px;
+      box-shadow: 0 2px 16px rgba(39, 37, 76, 0.04);
+    }
+    .topbar {
+      height: 68px;
+      background: #fff;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 max(24px, calc((100% - 1120px)/2));
+    }
+    .wordmark { display: flex; align-items: center; gap: 11px; font-weight: 700; }
+    .brand-mark {
+      width: 32px; height: 32px; border-radius: 9px;
+      background: linear-gradient(135deg, #536ff1, #8a6cf1);
+      color: #fff; font-size: 13px; font-weight: 800;
+      display: grid; place-items: center;
+    }
+    .user-menu { display: flex; align-items: center; gap: 11px; font-size: 13px; color: var(--muted); }
+    .content { max-width: 1120px; margin: auto; padding: 32px 24px; }
+    .chat-container {
+      display: flex;
+      flex-direction: column;
+      height: calc(100vh - 200px);
+      background: var(--bg-surface);
+      border: 1px solid var(--border);
+      border-radius: 20px;
+      overflow: hidden;
+    }
+    .chat-messages {
+      flex: 1;
+      overflow-y: auto;
+      padding: 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+    .message {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      max-width: 80%;
+    }
+    .message.user { align-self: flex-end; }
+    .message.agent { align-self: flex-start; }
+    .message-bubble {
+      padding: 12px 16px;
+      border-radius: 16px;
+      word-wrap: break-word;
+    }
+    .message.user .message-bubble {
+      background: linear-gradient(135deg, var(--primary), var(--primary-hover));
+      color: white;
+    }
+    .message.agent .message-bubble {
+      background: var(--bg-subtle);
+      border: 1px solid var(--border);
+      color: var(--ink);
+    }
+    .message-actions {
+      display: flex;
+      gap: 8px;
+      font-size: 11px;
+    }
+    .message-btn {
+      padding: 4px 10px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: white;
+      color: var(--muted);
+      cursor: pointer;
+      font-size: 11px;
+    }
+    .message-btn:hover { background: var(--ms-surface-hover); color: var(--primary); }
+    .thinking-box {
+      padding: 10px 14px;
+      background: var(--warn-soft);
+      border: 1px solid #f0dfa2;
+      border-radius: 12px;
+      font-size: 12px;
+      color: #8a5200;
+    }
+    .tool-call {
+      padding: 8px 12px;
+      background: var(--accent-soft);
+      border: 1px solid #b2e5e5;
+      border-radius: 10px;
+      font-size: 11px;
+      color: var(--accent-ink);
+      font-family: var(--mono);
+    }
+    .chat-input-area {
+      border-top: 1px solid var(--border);
+      padding: 16px 20px;
+      display: flex;
+      gap: 12px;
+      align-items: flex-end;
+    }
+    .chat-input {
+      flex: 1;
+      min-height: 44px;
+      max-height: 120px;
+      padding: 10px 14px;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      resize: vertical;
+      font-family: inherit;
+      font-size: 14px;
+    }
+    .chat-input:focus { outline: none; border-color: var(--primary); }
+    .send-btn, .file-btn, .bundle-btn {
+      padding: 10px 20px;
+      border-radius: 12px;
+      border: none;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .send-btn {
+      background: linear-gradient(90deg, #27254C 0%, #624AFF 100%);
+      color: white;
+    }
+    .send-btn:hover { opacity: 0.9; }
+    .send-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+    .file-btn, .bundle-btn {
+      background: white;
+      border: 1px solid var(--border);
+      color: var(--ink);
+    }
+    .file-btn:hover, .bundle-btn:hover { background: var(--ms-surface-hover); }
+    .hidden { display: none !important; }
+    .edit-textarea {
+      width: 100%;
+      min-height: 200px;
+      padding: 10px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      font-family: ui-monospace, monospace;
+      font-size: 13px;
+      resize: vertical;
+    }
+    .modal {
+      position: fixed;
+      inset: 0;
+      background: rgba(23, 35, 60, 0.4);
+      display: grid;
+      place-items: center;
+      z-index: 100;
+    }
+    .modal-box {
+      background: white;
+      width: min(90%, 600px);
+      max-height: 80vh;
+      border-radius: 20px;
+      padding: 24px;
+      overflow-y: auto;
+    }
+    .modal-title { font-size: 20px; font-weight: 700; margin-bottom: 16px; }
+    .close-btn {
+      padding: 8px 16px;
+      border-radius: 8px;
+      background: var(--bg-subtle);
+      border: 1px solid var(--border);
+      cursor: pointer;
+      margin-top: 12px;
+    }
+    .artifact-link {
+      color: var(--primary);
+      text-decoration: underline;
+      cursor: pointer;
+    }
+    .artifact-link:hover { color: var(--primary-hover); }
+    .rendered-content h1, .rendered-content h2, .rendered-content h3 {
+      font-weight: 700;
+      margin: 16px 0 8px;
+    }
+    .rendered-content h1 { font-size: 24px; }
+    .rendered-content h2 { font-size: 20px; }
+    .rendered-content h3 { font-size: 16px; }
+    .rendered-content p { margin: 8px 0; line-height: 1.6; }
+    .rendered-content ul, .rendered-content ol { margin: 8px 0; padding-left: 24px; }
+    .rendered-content li { margin: 4px 0; }
+    .rendered-content code {
+      background: var(--bg-subtle);
+      padding: 2px 6px;
+      border-radius: 4px;
+      font-family: ui-monospace, monospace;
+      font-size: 13px;
+    }
+    .rendered-content pre {
+      background: var(--bg-subtle);
+      padding: 12px;
+      border-radius: 8px;
+      overflow-x: auto;
+      margin: 8px 0;
+    }
+    .rendered-content pre code {
+      background: none;
+      padding: 0;
+    }
+    .rendered-content strong { font-weight: 700; }
+    .rendered-content em { font-style: italic; }
+    .rendered-content a { color: var(--primary); text-decoration: underline; }
+  </style>
+</head>
+<body>
+  <div class="topbar">
+    <div class="wordmark">
+      <div class="brand-mark">浣</div>
+      <span>浣溪AI Lab · 作业工作台</span>
+    </div>
+    <div class="user-menu">
+      <span id="userName">学生</span>
+      <button class="close-btn" onclick="logout()">退出</button>
+    </div>
+  </div>
+
+  <div class="content">
+    <div id="authGate" class="hidden">
+      <div class="cpa-card" style="max-width: 400px; margin: 60px auto; padding: 32px;">
+        <h2 style="margin: 0 0 20px; font-size: 24px;">学生登录</h2>
+        <input id="authStudentId" placeholder="学号" style="width: 100%; padding: 10px; border: 1px solid var(--border); border-radius: 8px; margin-bottom: 12px;" />
+        <button onclick="demoLogin()" style="width: 100%; padding: 12px; background: var(--primary); color: white; border: none; border-radius: 8px; font-weight: 600; cursor: pointer;">进入工作台</button>
+      </div>
+    </div>
+
+    <div id="mainArea" class="hidden">
+      <div style="margin-bottom: 20px;">
+        <h2 id="assignmentTitle" style="margin: 0 0 8px; font-size: 24px;">作业题目</h2>
+        <div id="assignmentPrompt" style="color: var(--muted); line-height: 1.6; white-space: pre-wrap;"></div>
+      </div>
+
+      <div class="chat-container">
+        <div class="chat-messages" id="chatMessages"></div>
+        <div class="chat-input-area">
+          <input type="file" id="fileInput" class="hidden" multiple accept=".md,.txt,.csv,.json,.yaml,.yml,.py,.js,.java,.cpp,.c,.go,.rs" />
+          <button class="file-btn" onclick="$('fileInput').click()">导入文件</button>
+          <textarea id="chatInput" class="chat-input" placeholder="输入你的问题或想法..."></textarea>
+          <button class="send-btn" id="sendBtn" onclick="sendMessage()">发送</button>
+          <button class="bundle-btn" onclick="generateBundle()">产出作业包</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="editModal" class="modal hidden">
+    <div class="modal-box">
+      <div class="modal-title">编辑内容</div>
+      <textarea id="editTextarea" class="edit-textarea"></textarea>
+      <button class="send-btn" style="margin-top: 12px;" onclick="saveEdit()">保存</button>
+      <button class="close-btn" onclick="closeEditModal()">取消</button>
+    </div>
+  </div>
+
+  <div id="artifactModal" class="modal hidden">
+    <div class="modal-box">
+      <div class="modal-title" id="artifactTitle">文件产物</div>
+      <pre id="artifactContent" style="background: var(--bg-subtle); padding: 12px; border-radius: 8px; overflow-x: auto; white-space: pre-wrap; word-wrap: break-word;"></pre>
+      <button class="close-btn" onclick="closeArtifactModal()">关闭</button>
+    </div>
+  </div>
+
+  <script>
+    var $ = function(id) { return document.getElementById(id); };
+    var state = {
+      assignment: null,
+      attemptId: null,
+      messages: [],
+      artifacts: [],
+      currentEditIndex: null
+    };
+
+    function esc(text) {
+      var div = document.createElement('div');
+      div.textContent = text;
+      return div.innerHTML;
+    }
+
+    function renderMarkdown(text) {
+      if (!text) return '';
+      
+      // 转义 HTML 防止 XSS
+      var escaped = text
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#039;');
+      
+      var html = escaped;
+      
+      // 代码块（三个反引号）
+      html = html.replace(/```([^`]+)```/g, '<pre><code>$1</code></pre>');
+      
+      // 标题
+      html = html.replace(/^### (.+)$/gm, '<h3>$1</h3>');
+      html = html.replace(/^## (.+)$/gm, '<h2>$1</h2>');
+      html = html.replace(/^# (.+)$/gm, '<h1>$1</h1>');
+      
+      // 粗体
+      html = html.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+      
+      // 斜体
+      html = html.replace(/\*([^*]+)\*/g, '<em>$1</em>');
+      
+      // 行内代码
+      html = html.replace(/`([^`]+)`/g, '<code>$1</code>');
+      
+      // 链接
+      html = html.replace(/\[([^\]]+)\]\(([^)]+)\)/g, '<a href="$2" target="_blank">$1</a>');
+      
+      // 无序列表
+      html = html.replace(/^- (.+)$/gm, '<li>$1</li>');
+      html = html.replace(/(<li>.*<\/li>\n?)+/g, '<ul>$&</ul>');
+      
+      // 段落
+      html = html.split('\n\n').map(function(para) {
+        if (para.match(/^<[hpu]/)) return para;
+        return '<p>' + para.replace(/\n/g, '<br>') + '</p>';
+      }).join('\n');
+      
+      return html;
+    }
+
+    function addMessage(role, content, options) {
+      options = options || {};
+      var msg = {
+        role: role,
+        content: content,
+        timestamp: Date.now(),
+        editable: options.editable || false,
+        thinking: options.thinking || false,
+        toolCall: options.toolCall || false,
+        artifacts: options.artifacts || []
+      };
+      state.messages.push(msg);
+      renderMessages();
+      scrollToBottom();
+    }
+
+    function renderMessages() {
+      var html = state.messages.map(function(msg, idx) {
+        var classes = 'message ' + msg.role;
+        var bubble = '';
+        
+        if (msg.thinking) {
+          bubble = '<div class="thinking-box">🤔 思考中...</div>';
+        } else if (msg.toolCall) {
+          bubble = '<div class="tool-call">' + esc(msg.content) + '</div>';
+        } else {
+          var rendered = msg.role === 'agent' ? 
+            '<div class="rendered-content">' + renderMarkdown(msg.content) + '</div>' :
+            esc(msg.content);
+          bubble = '<div class="message-bubble">' + rendered + '</div>';
+        }
+        
+        var actions = '';
+        if (msg.editable && msg.role === 'agent') {
+          actions = '<div class="message-actions"><button class="message-btn" onclick="editMessage(' + idx + ')">编辑</button></div>';
+        }
+        
+        var artifactsHtml = '';
+        if (msg.artifacts && msg.artifacts.length > 0) {
+          artifactsHtml = '<div style="margin-top: 8px; font-size: 12px;">📎 ' + 
+            msg.artifacts.map(function(a) {
+              return '<span class="artifact-link" onclick="viewArtifact(\'' + esc(a) + '\')">' + esc(a) + '</span>';
+            }).join(', ') + '</div>';
+        }
+        
+        return '<div class="' + classes + '">' + bubble + actions + artifactsHtml + '</div>';
+      }).join('');
+      
+      $('chatMessages').innerHTML = html;
+    }
+
+    function scrollToBottom() {
+      var container = $('chatMessages');
+      container.scrollTop = container.scrollHeight;
+    }
+
+    function editMessage(index) {
+      state.currentEditIndex = index;
+      $('editTextarea').value = state.messages[index].content;
+      $('editModal').classList.remove('hidden');
+    }
+
+    function saveEdit() {
+      if (state.currentEditIndex !== null) {
+        state.messages[state.currentEditIndex].content = $('editTextarea').value;
+        renderMessages();
+      }
+      closeEditModal();
+    }
+
+    function closeEditModal() {
+      $('editModal').classList.add('hidden');
+      state.currentEditIndex = null;
+    }
+
+    function viewArtifact(path) {
+      if (!state.attemptId) return;
+      api.request('/api/assignment/artifact?attempt_id=' + state.attemptId + '&path=' + encodeURIComponent(path))
+        .then(function(data) {
+          $('artifactTitle').textContent = path;
+          $('artifactContent').textContent = data.content;
+          $('artifactModal').classList.remove('hidden');
+        })
+        .catch(function(err) {
+          alert('读取文件失败: ' + (err.message || '未知错误'));
+        });
+    }
+
+    function closeArtifactModal() {
+      $('artifactModal').classList.add('hidden');
+    }
+
+    function sendMessage() {
+      var input = $('chatInput');
+      var text = input.value.trim();
+      if (!text || !state.attemptId) return;
+      
+      addMessage('user', text);
+      input.value = '';
+      $('sendBtn').disabled = true;
+      
+      addMessage('agent', '', { thinking: true });
+      
+      api.request('/api/assignment/chat', {
+        method: 'POST',
+        body: JSON.stringify({
+          attempt_id: state.attemptId,
+          message: text
+        })
+      })
+        .then(function(data) {
+          // 移除 thinking 消息
+          state.messages = state.messages.filter(function(m) { return !m.thinking; });
+          
+          if (data.response) {
+            addMessage('agent', data.response, {
+              editable: true,
+              artifacts: data.artifacts || []
+            });
+          }
+          
+          if (data.artifacts && data.artifacts.length > 0) {
+            state.artifacts = data.artifacts;
+          }
+          
+          $('sendBtn').disabled = false;
+        })
+        .catch(function(err) {
+          state.messages = state.messages.filter(function(m) { return !m.thinking; });
+          addMessage('agent', '执行出错: ' + (err.message || '未知错误'));
+          $('sendBtn').disabled = false;
+        });
+    }
+
+    function generateBundle() {
+      if (!state.attemptId) return;
+      
+      $('sendBtn').disabled = true;
+      addMessage('agent', '正在产出作业包...', { thinking: true });
+      
+      api.request('/api/assignment/bundle', {
+        method: 'POST',
+        body: JSON.stringify({ attempt_id: state.attemptId })
+      })
+        .then(function(data) {
+          state.messages = state.messages.filter(function(m) { return !m.thinking; });
+          
+          var summary = '✅ 作业包已生成\n\n' +
+            '📦 包含文件: ' + (data.artifact_count || 0) + ' 个\n' +
+            '🔑 SHA256: ' + (data.bundle_sha256 || '').slice(0, 16) + '...\n' +
+            '⏱️ 用时: ' + (data.elapsed_ms || 0) + ' ms';
+          
+          addMessage('agent', summary);
+          $('sendBtn').disabled = false;
+        })
+        .catch(function(err) {
+          state.messages = state.messages.filter(function(m) { return !m.thinking; });
+          addMessage('agent', '作业包产出失败: ' + (err.message || '未知错误'));
+          $('sendBtn').disabled = false;
+        });
+    }
+
+    $('fileInput').addEventListener('change', function(e) {
+      var files = Array.from(e.target.files);
+      if (files.length === 0) return;
+      
+      files.forEach(function(file) {
+        if (file.size > 1048576) {
+          alert('文件 ' + file.name + ' 超过 1MB 限制');
+          return;
+        }
+        
+        var reader = new FileReader();
+        reader.onload = function(evt) {
+          var content = evt.target.result;
+          addMessage('user', '📎 导入文件: ' + file.name + '\n\n' + content.slice(0, 500) + (content.length > 500 ? '...' : ''));
+        };
+        reader.readAsText(file);
+      });
+      
+      e.target.value = '';
+    });
+
+    $('chatInput').addEventListener('keydown', function(e) {
+      if (e.key === 'Enter' && !e.shiftKey) {
+        e.preventDefault();
+        sendMessage();
+      }
+    });
+
+    function demoLogin() {
+      var studentId = $('authStudentId').value.trim();
+      if (!studentId) {
+        alert('请输入学号');
+        return;
+      }
+      api.setToken('demo-token-' + studentId);
+      $('userName').textContent = studentId;
+      loadWorkbench();
+    }
+
+    function logout() {
+      api.setToken('');
+      location.reload();
+    }
+
+    function loadWorkbench() {
+      $('authGate').classList.add('hidden');
+      $('mainArea').classList.remove('hidden');
+      
+      api.request('/api/assignments')
+        .then(function(data) {
+          if (!data.assignments || data.assignments.length === 0) {
+            alert('没有可用的作业');
+            return;
+          }
+          
+          var assignment = data.assignments[0];
+          state.assignment = assignment;
+          
+          $('assignmentTitle').textContent = assignment.title;
+          $('assignmentPrompt').textContent = assignment.prompt;
+          
+          return api.request('/api/assignment/start', {
+            method: 'POST',
+            body: JSON.stringify({ assignment_id: assignment.id })
+          });
+        })
+        .then(function(data) {
+          state.attemptId = data.attempt_id;
+          addMessage('agent', '欢迎！我会帮你完成这个作业。你可以随时提问、导入文件，或让我执行任务。', { editable: false });
+        })
+        .catch(function(err) {
+          alert('加载失败: ' + (err.message || '未知错误'));
+        });
+    }
+
+    if (api.getToken()) {
+      loadWorkbench();
+    } else {
+      $('authGate').classList.remove('hidden');
+    }
+  </script>
+</body>
+</html>

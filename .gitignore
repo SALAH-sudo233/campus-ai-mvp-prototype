@@ -6,3 +6,6 @@ __pycache__/
 *.bak-before-relay
 *.bak-*
 admin-password.txt
+
+# 作业工作台运行时产物
+assignment-jobs/

@@ -69,3 +69,112 @@ def main(argv=None):
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
+
+# P1 作业工作台数据库 schema（校园行任务）
+def migrate_assignments(conn):
+    """幂等创建作业域 6 张表，适配 SQLite 并为 PG 迁移预留空间。
+    
+    设计约束：
+    - 主键用 TEXT 随机 ID（asg_/att_/bnd_ 前缀 + 16 hex），不用 INTEGER AUTOINCREMENT
+    - 时间戳列统一命名 *_at，存整数秒（CAST(strftime('%s','now') AS INTEGER)）
+    - 状态列用 TEXT CHECK IN (...)，不用枚举类型
+    - 外键约束写注释说明关系，SQLite 默认不强制但迁移 PG 时会开启
+    """
+    
+    # 1. assignments - 作业定义
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS assignments (
+            id TEXT PRIMARY KEY,
+            org_id TEXT NOT NULL,  -- FK: organizations(id)
+            title TEXT NOT NULL,
+            description TEXT NOT NULL DEFAULT '',
+            rubric_config TEXT NOT NULL DEFAULT '{}',  -- JSON: 判分配置（自动命令/模型判/文件判/人工判的组合）
+            due_at INTEGER,  -- 截止时间，整数秒时间戳，NULL 表示无截止
+            created_by TEXT NOT NULL,  -- FK: users(id)，作业创建者
+            created_at INTEGER NOT NULL  -- 整数秒时间戳
+        )
+    """)
+    
+    # 2. assignment_rubrics - 判分项
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS assignment_rubrics (
+            id TEXT PRIMARY KEY,
+            assignment_id TEXT NOT NULL,  -- FK: assignments(id)
+            item_type TEXT NOT NULL CHECK (item_type IN ('auto_command', 'model_judge', 'file_check', 'manual')),
+            item_config TEXT NOT NULL DEFAULT '{}',  -- JSON: 判分项配置
+            weight REAL NOT NULL DEFAULT 1.0,  -- 权重，用于计算总分
+            auto_check_command TEXT,  -- 自动判分的命令模板，可调用模型或命令，依据来自作业包要素
+            created_at INTEGER NOT NULL
+        )
+    """)
+    
+    # 3. assignment_attempts - 学生作业尝试
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS assignment_attempts (
+            id TEXT PRIMARY KEY,
+            assignment_id TEXT NOT NULL,  -- FK: assignments(id)
+            owner_ref TEXT NOT NULL,  -- FK: students(owner_ref)，学生标识
+            attempt_number INTEGER NOT NULL DEFAULT 1,  -- 同一学生对同一作业的第几次尝试
+            started_at INTEGER NOT NULL,  -- 开始时间，整数秒时间戳
+            submitted_at INTEGER,  -- 提交时间，NULL 表示未提交
+            status TEXT NOT NULL CHECK (status IN ('in_progress', 'submitted', 'scored', 'returned')),
+            UNIQUE (assignment_id, owner_ref, attempt_number)
+        )
+    """)
+    
+    # 4. assignment_bundles - 作业包
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS assignment_bundles (
+            id TEXT PRIMARY KEY,
+            attempt_id TEXT NOT NULL UNIQUE,  -- FK: assignment_attempts(id)，一个尝试对应一个作业包
+            manifest_sha256 TEXT NOT NULL,  -- 作业包清单文件 SHA256
+            prompt_journal_sha256 TEXT,  -- 提示词日志文件 SHA256
+            trace_sha256 TEXT,  -- 追踪日志文件 SHA256
+            artifacts_sha256 TEXT,  -- 产出文件 SHA256
+            bundle_path TEXT NOT NULL,  -- 作业包文件存服务端目录，库只存路径与 sha256
+            created_at INTEGER NOT NULL
+        )
+    """)
+    
+    # 5. assignment_scores - 评分记录
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS assignment_scores (
+            id TEXT PRIMARY KEY,
+            attempt_id TEXT NOT NULL,  -- FK: assignment_attempts(id)
+            rubric_id TEXT NOT NULL,  -- FK: assignment_rubrics(id)
+            score REAL NOT NULL,  -- 该项得分
+            max_score REAL NOT NULL,  -- 该项满分
+            auto_result TEXT,  -- JSON: 自动判分的原始输出（命令 stdout / 模型响应）
+            manual_override INTEGER NOT NULL DEFAULT 0,  -- 0/1，教师是否手工改过这项分数
+            scored_by TEXT,  -- FK: users(id)，打分者（自动判分时为 NULL，人工判分时为教师 user_id）
+            scored_at INTEGER NOT NULL,  -- 打分时间，整数秒时间戳
+            UNIQUE (attempt_id, rubric_id)  -- 一个尝试的每个判分项只有一条评分记录
+        )
+    """)
+    
+    # 6. assignment_reviews - 教师审阅
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS assignment_reviews (
+            id TEXT PRIMARY KEY,
+            attempt_id TEXT NOT NULL,  -- FK: assignment_attempts(id)
+            reviewer_id TEXT NOT NULL,  -- FK: users(id)，审阅教师
+            status TEXT NOT NULL CHECK (status IN ('pending', 'approved', 'returned', 'archived')),
+            comments TEXT NOT NULL DEFAULT '',  -- 教师审阅意见
+            reviewed_at INTEGER NOT NULL,  -- 审阅时间，整数秒时间戳
+            UNIQUE (attempt_id, reviewer_id)  -- 一个尝试的每个审阅者只有一条审阅记录
+        )
+    """)
+    
+    # 创建索引提升查询性能
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_assignments_org ON assignments(org_id)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_assignments_created_by ON assignments(created_by)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_rubrics_assignment ON assignment_rubrics(assignment_id)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_attempts_assignment ON assignment_attempts(assignment_id)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_attempts_owner ON assignment_attempts(owner_ref)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_attempts_status ON assignment_attempts(status)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_bundles_attempt ON assignment_bundles(attempt_id)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_scores_attempt ON assignment_scores(attempt_id)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_scores_rubric ON assignment_scores(rubric_id)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_reviews_attempt ON assignment_reviews(attempt_id)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_reviews_reviewer ON assignment_reviews(reviewer_id)")
