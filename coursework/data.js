@@ -48,13 +48,13 @@
     "platformName": "创作平台 · 课内教学",
     "pilotTag": "高校课堂试点",
     "brandPoweredBy": "Powered by 浣溪 Labs",
-    "rewardTokenRule": "完成并提交课内实验后，自动触发校外端 +10,000 Token 学习激励",
+    "rewardTokenRule": "完成并提交课内实验后，可手动领取 +10,000 Token 实验完成激励（发放至个人可用余额）",
     "schoolName": "华中科技大学",
     "collegeName": "计算机与软件学院",
     "term": "2026 秋季学期",
-    "extraPlatformName": "校园行校外端平台",
+    "extraPlatformName": "平台算力中心",
     "extraPlatformUrl": "#extra-token-portal",
-    "boundaryNotice": "个人 Token 额度来自校外端平台；学生使用定制版 DSH 输入班级码加入对应班级、参与助教答疑并完成实验提交。",
+    "boundaryNotice": "个人 Token 额度可结合平台认领与本班课内分配使用；学生在学生端实验工作台输入班级码加入对应班级、参与助教答疑并完成实验提交。",
     "currentTeacher": {
       "id": "t1",
       "name": "周明哲 副教授",
@@ -87,7 +87,7 @@
     {
       "id": "tpl_code_only",
       "label": "纯看代码质量 · 不参考对话过程",
-      "text": "100% 按提交源码功能完整性、边界用例与内存规范打分，完全不参考 DSH 对话轮数，0 对话不扣分也不标记复核。"
+      "text": "100% 按提交源码功能完整性、边界用例与内存规范打分，完全不参考 实验对话轮数，0 对话不扣分也不标记复核。"
     }
   ];
 
@@ -116,7 +116,7 @@
       "linkedStudentCount": 8,
       "teacherName": "周明哲 副教授",
       "studentDshJoined": true,
-      "inviteText": "请同学们打开定制版 DSH，输入班级码 CS102A 加入本班，即可自动同步本班全部作业。",
+      "inviteText": "请同学们打开学生端实验工作台，输入班级码 CS102A 加入本班，即可自动同步本班全部作业。",
       "assistant": {
         "name": "C++ 课程助教",
         "materials": [
@@ -183,7 +183,7 @@
           {
             "id": "pp_cpp_outline",
             "label": "生成 10 分钟课堂讲评提纲",
-            "prompt": "汇总最近学生在 DSH 做题时问得最多、错得最多的卡点，生成一份下节课前 10 分钟的讲评提纲。",
+            "prompt": "汇总最近学生在 实验工作台做题时问得最多、错得最多的卡点，生成一份下节课前 10 分钟的讲评提纲。",
             "effectType": "lecture_outline",
             "reply": "## 下节课 10 分钟讲评提纲\n1. **3 分钟纠偏「先 delete 再读 next」野指针（实验 5 高发卡点）**：\n```cpp\n// 错误写法：delete cur 后再读 cur->next 触发 use-after-free\n// 正确写法：Node* nxt = cur->next; delete cur; cur = nxt;\n```\n2. **4 分钟对比「只置 head_ = nullptr」与「逐节点释放」**：现场用 ASan 复现泄漏报错，打破“程序没崩就是没问题”的误区。\n3. **3 分钟抽问零过程与残缺样本**：点名孙嘉豪讲解自由链表内存池 `deallocate`，抽查吴天佑空表删除与析构代码。"
           }
@@ -219,7 +219,7 @@
           {
             "id": "qp_cpp_kb_doc",
             "label": "汇总课设规范与环境文档",
-            "prompt": "汇总《C++ 实验环境与课程规范说明.md》中关于 ASan 检测与第三方库边界的核心规则。",
+            "prompt": "汇总《C++ 实验环境与课程规范说明.md》中关于 ASan 检测与外部开源库边界的核心规则。",
             "effectType": "qa_summary"
           }
         ]
@@ -230,56 +230,80 @@
           "name": "林知夏",
           "className": "计科 2501 班",
           "joinedAt": "2026-09-08 10:12",
-          "submittedTasksCount": 2
+          "submittedTasksCount": 2,
+          "allocatedTokens": 10000000,
+          "usedTokens": 1450000,
+          "claimStatus": "claimed"
         },
         {
           "studentNo": "2025001033",
           "name": "周子昂",
           "className": "计科 2501 班",
           "joinedAt": "2026-09-08 10:15",
-          "submittedTasksCount": 4
+          "submittedTasksCount": 4,
+          "allocatedTokens": 10000000,
+          "usedTokens": 1920000,
+          "claimStatus": "claimed"
         },
         {
           "studentNo": "2025001057",
           "name": "郑浩宇",
           "className": "计科 2501 班",
           "joinedAt": "2026-09-08 11:04",
-          "submittedTasksCount": 3
+          "submittedTasksCount": 3,
+          "allocatedTokens": 10000000,
+          "usedTokens": 2680000,
+          "claimStatus": "claimed"
         },
         {
           "studentNo": "2025001074",
           "name": "吴天佑",
           "className": "计科 2501 班",
           "joinedAt": "2026-09-08 14:21",
-          "submittedTasksCount": 3
+          "submittedTasksCount": 3,
+          "allocatedTokens": 10000000,
+          "usedTokens": 780000,
+          "claimStatus": "claimed"
         },
         {
           "studentNo": "2025001089",
           "name": "孙嘉豪",
           "className": "计科 2501 班",
           "joinedAt": "2026-09-09 09:30",
-          "submittedTasksCount": 3
+          "submittedTasksCount": 3,
+          "allocatedTokens": 10000000,
+          "usedTokens": 120000,
+          "claimStatus": "claimed"
         },
         {
           "studentNo": "2025001098",
           "name": "何雨菲",
           "className": "计科 2501 班",
           "joinedAt": "2026-09-10 08:20",
-          "submittedTasksCount": 3
+          "submittedTasksCount": 3,
+          "allocatedTokens": 10000000,
+          "usedTokens": 1140000,
+          "claimStatus": "claimed"
         },
         {
           "studentNo": "2025001104",
           "name": "谢明轩",
           "className": "计科 2501 班",
           "joinedAt": "2026-09-10 19:05",
-          "submittedTasksCount": 1
+          "submittedTasksCount": 1,
+          "allocatedTokens": 10000000,
+          "usedTokens": 860000,
+          "claimStatus": "claimed"
         },
         {
           "studentNo": "2025001092",
           "name": "陈俊杰",
           "className": "计科 2501 班",
           "joinedAt": "2026-09-09 16:45",
-          "submittedTasksCount": 0
+          "submittedTasksCount": 0,
+          "allocatedTokens": 10000000,
+          "usedTokens": 420000,
+          "claimStatus": "claimed"
         }
       ],
       "rosterWhitelist": [
@@ -287,61 +311,91 @@
           "studentNo": "2025001018",
           "name": "林知夏",
           "className": "计科 2501 班",
-          "source": "教务名单导入"
+          "source": "教务名单导入",
+          "allocatedTokens": 10000000,
+          "usedTokens": 1450000,
+          "claimStatus": "claimed"
         },
         {
           "studentNo": "2025001033",
           "name": "周子昂",
           "className": "计科 2501 班",
-          "source": "教务名单导入"
+          "source": "教务名单导入",
+          "allocatedTokens": 10000000,
+          "usedTokens": 1920000,
+          "claimStatus": "claimed"
         },
         {
           "studentNo": "2025001057",
           "name": "郑浩宇",
           "className": "计科 2501 班",
-          "source": "教务名单导入"
+          "source": "教务名单导入",
+          "allocatedTokens": 10000000,
+          "usedTokens": 2680000,
+          "claimStatus": "claimed"
         },
         {
           "studentNo": "2025001074",
           "name": "吴天佑",
           "className": "计科 2501 班",
-          "source": "教务名单导入"
+          "source": "教务名单导入",
+          "allocatedTokens": 10000000,
+          "usedTokens": 780000,
+          "claimStatus": "claimed"
         },
         {
           "studentNo": "2025001089",
           "name": "孙嘉豪",
           "className": "计科 2501 班",
-          "source": "教务名单导入"
+          "source": "教务名单导入",
+          "allocatedTokens": 10000000,
+          "usedTokens": 120000,
+          "claimStatus": "claimed"
         },
         {
           "studentNo": "2025001098",
           "name": "何雨菲",
           "className": "计科 2501 班",
-          "source": "教务名单导入"
+          "source": "教务名单导入",
+          "allocatedTokens": 10000000,
+          "usedTokens": 1140000,
+          "claimStatus": "claimed"
         },
         {
           "studentNo": "2025001104",
           "name": "谢明轩",
           "className": "计科 2501 班",
-          "source": "教务名单导入"
+          "source": "教务名单导入",
+          "allocatedTokens": 10000000,
+          "usedTokens": 860000,
+          "claimStatus": "claimed"
         },
         {
           "studentNo": "2025001092",
           "name": "陈俊杰",
           "className": "计科 2501 班",
-          "source": "教务名单导入"
+          "source": "教务名单导入",
+          "allocatedTokens": 10000000,
+          "usedTokens": 420000,
+          "claimStatus": "claimed"
         },
         {
           "studentNo": "2025001109",
           "name": "赵一鸣",
           "className": "计科 2501 班",
-          "source": "教务名单导入"
+          "source": "教务名单导入",
+          "allocatedTokens": 10000000,
+          "usedTokens": 0,
+          "claimStatus": "pending_claim"
         },
         {
           "studentNo": "2025001116",
           "name": "孟子涵",
           "className": "计科 2501 班",
-          "source": "教务名单导入"
+          "source": "教务名单导入",
+          "allocatedTokens": 10000000,
+          "usedTokens": 0,
+          "claimStatus": "pending_claim"
         }
       ],
       "knowledgePoints": [
@@ -455,7 +509,7 @@
         {
           "id": "kp_cpp_6",
           "chapter": "实验环境与工程规范",
-          "title": "ASan 内存检测环境与第三方库边界说明",
+          "title": "ASan 内存检测环境与外部开源库边界说明",
           "sourceMaterial": "C++ 实验环境与课程规范说明.md",
           "wikiSummary": "提交前须开启 -fsanitize=address 确保零内存泄漏（Windows 可用 WSL2 替代，macOS 可用 Clang）；课设允许用 JSON/文件流读取配置，但核心数据结构与算法必须手写实现。",
           "viewCount": 112,
@@ -470,7 +524,13 @@
             "### 题目 2：课设配置加载与手写图结构边界\n使用 JSON/文件流解析校园地图节点坐标后，手写邻接表 `EdgeNode*` 链表完成最短路计算。"
           ]
         }
-      ]
+      ],
+      "classTokenPool": {
+        "totalQuota": 300000000,
+        "perStudentStandard": 10000000,
+        "perLabRef": 500000,
+        "sourceLabel": "平台核定配额"
+      }
     },
     {
       "id": "c_cpp_b",
@@ -496,7 +556,7 @@
       "linkedStudentCount": 4,
       "teacherName": "周明哲 副教授",
       "studentDshJoined": false,
-      "inviteText": "请同学们打开定制版 DSH，输入班级码 CS102B 加入本班，即可自动同步本班全部作业。",
+      "inviteText": "请同学们打开学生端实验工作台，输入班级码 CS102B 加入本班，即可自动同步本班全部作业。",
       "assistant": {
         "name": "C++ 课程助教",
         "materials": [
@@ -563,7 +623,7 @@
           {
             "id": "pp_cppb_outline",
             "label": "生成 10 分钟课堂讲评提纲",
-            "prompt": "汇总计科 2502 班最近在 DSH 做题时暴露的高频卡点，生成一份下节课前 10 分钟的讲评提纲。",
+            "prompt": "汇总计科 2502 班最近在 实验工作台做题时暴露的高频卡点，生成一份下节课前 10 分钟的讲评提纲。",
             "effectType": "lecture_outline",
             "reply": "## 计科 2502 班 10 分钟讲评提纲\n1. **5 分钟演练「断链前暂存 next」与空链表判空**：结合周四上机现场发现的循环释放越界问题逐行演示。\n2. **3 分钟演示 ASan 内存泄漏定位**：强调仅将头指针置空不会释放堆上节点。\n3. **2 分钟抽查边界用例**：抽问单节点按值删除与末尾节点回退逻辑。"
           }
@@ -599,7 +659,7 @@
           {
             "id": "qp_cppb_kb_doc",
             "label": "汇总课设规范与环境文档",
-            "prompt": "汇总《C++ 实验环境与课程规范说明.md》中关于 ASan 检测与第三方库边界的核心规则。",
+            "prompt": "汇总《C++ 实验环境与课程规范说明.md》中关于 ASan 检测与外部开源库边界的核心规则。",
             "effectType": "qa_summary"
           }
         ]
@@ -610,28 +670,40 @@
           "name": "王思远",
           "className": "计科 2502 班",
           "joinedAt": "2026-09-09 09:10",
-          "submittedTasksCount": 2
+          "submittedTasksCount": 2,
+          "allocatedTokens": 10000000,
+          "usedTokens": 420000,
+          "claimStatus": "claimed"
         },
         {
           "studentNo": "2025001208",
           "name": "许若曦",
           "className": "计科 2502 班",
           "joinedAt": "2026-09-09 09:22",
-          "submittedTasksCount": 1
+          "submittedTasksCount": 1,
+          "allocatedTokens": 10000000,
+          "usedTokens": 840000,
+          "claimStatus": "claimed"
         },
         {
           "studentNo": "2025001215",
           "name": "刘子墨",
           "className": "计科 2502 班",
           "joinedAt": "2026-09-09 10:05",
-          "submittedTasksCount": 2
+          "submittedTasksCount": 2,
+          "allocatedTokens": 10000000,
+          "usedTokens": 1260000,
+          "claimStatus": "claimed"
         },
         {
           "studentNo": "2025001224",
           "name": "周致远",
           "className": "计科 2502 班",
           "joinedAt": "2026-09-10 14:15",
-          "submittedTasksCount": 1
+          "submittedTasksCount": 1,
+          "allocatedTokens": 10000000,
+          "usedTokens": 1680000,
+          "claimStatus": "claimed"
         }
       ],
       "rosterWhitelist": [
@@ -639,31 +711,46 @@
           "studentNo": "2025001201",
           "name": "王思远",
           "className": "计科 2502 班",
-          "source": "教务名单导入"
+          "source": "教务名单导入",
+          "allocatedTokens": 10000000,
+          "usedTokens": 380000,
+          "claimStatus": "claimed"
         },
         {
           "studentNo": "2025001208",
           "name": "许若曦",
           "className": "计科 2502 班",
-          "source": "教务名单导入"
+          "source": "教务名单导入",
+          "allocatedTokens": 10000000,
+          "usedTokens": 760000,
+          "claimStatus": "claimed"
         },
         {
           "studentNo": "2025001215",
           "name": "刘子墨",
           "className": "计科 2502 班",
-          "source": "教务名单导入"
+          "source": "教务名单导入",
+          "allocatedTokens": 10000000,
+          "usedTokens": 1140000,
+          "claimStatus": "claimed"
         },
         {
           "studentNo": "2025001224",
           "name": "周致远",
           "className": "计科 2502 班",
-          "source": "教务名单导入"
+          "source": "教务名单导入",
+          "allocatedTokens": 10000000,
+          "usedTokens": 1520000,
+          "claimStatus": "claimed"
         },
         {
           "studentNo": "2025001231",
           "name": "高雅琳",
           "className": "计科 2502 班",
-          "source": "教务名单导入"
+          "source": "教务名单导入",
+          "allocatedTokens": 10000000,
+          "usedTokens": 0,
+          "claimStatus": "pending_claim"
         }
       ],
       "knowledgePoints": [
@@ -773,7 +860,7 @@
         {
           "id": "kp_cppb_6",
           "chapter": "实验环境与工程规范",
-          "title": "ASan 内存检测环境与第三方库边界说明",
+          "title": "ASan 内存检测环境与外部开源库边界说明",
           "sourceMaterial": "C++ 实验环境与课程规范说明.md",
           "wikiSummary": "提交前须开启 -fsanitize=address 确保零内存泄漏（Windows 可用 WSL2 替代，macOS 可用 Clang）；课设允许用 JSON/文件流读取配置，但核心数据结构与算法必须手写实现。",
           "viewCount": 46,
@@ -788,7 +875,13 @@
             "### 题目 2：课设配置加载与手写图结构边界\n使用 JSON/文件流解析校园地图节点坐标后，手写邻接表 `EdgeNode*` 链表完成最短路计算。"
           ]
         }
-      ]
+      ],
+      "classTokenPool": {
+        "totalQuota": 300000000,
+        "perStudentStandard": 10000000,
+        "perLabRef": 500000,
+        "sourceLabel": "平台核定配额"
+      }
     },
     {
       "id": "c_se",
@@ -814,7 +907,7 @@
       "linkedStudentCount": 8,
       "teacherName": "周明哲 副教授",
       "studentDshJoined": true,
-      "inviteText": "请同学们打开定制版 DSH，输入班级码 SE201A 加入本班，即可自动同步本班全部作业。",
+      "inviteText": "请同学们打开学生端实验工作台，输入班级码 SE201A 加入本班，即可自动同步本班全部作业。",
       "assistant": {
         "name": "软件工程课程助教",
         "materials": [
@@ -874,7 +967,7 @@
           {
             "id": "pp_se_outline",
             "label": "生成 10 分钟课堂讲评提纲",
-            "prompt": "汇总最近学生在 DSH 做题时问得最多、错得最多的卡点，生成一份下节课前 10 分钟的讲评提纲。",
+            "prompt": "汇总最近学生在 实验工作台做题时问得最多、错得最多的卡点，生成一份下节课前 10 分钟的讲评提纲。",
             "effectType": "lecture_outline",
             "reply": "## 下节课 10 分钟讲评提纲\n1. **4 分钟拆解「IntegrityError 后不回滚继续查库」误区**：\n```python\n# 错误：扣减先 commit，写订单失败再手工 stock + 1（服务崩溃必丢库存）\n# 正确：单事务 with conn 包裹，IntegrityError 回滚后再查首笔订单\n```\n2. **3 分钟演示统一锁序防死锁**：全链路约定先锁 `events` 再插 `orders`。\n3. **3 分钟讲清压测要点**：使用 `threading.Barrier(50)` 替代固定 `sleep`，确保真正打满并发冲突。"
           }
@@ -921,56 +1014,80 @@
           "name": "张明远",
           "className": "软工 2401 班",
           "joinedAt": "2026-09-07 09:05",
-          "submittedTasksCount": 2
+          "submittedTasksCount": 2,
+          "allocatedTokens": 10000000,
+          "usedTokens": 2350000,
+          "claimStatus": "claimed"
         },
         {
           "studentNo": "2024001019",
           "name": "李思涵",
           "className": "软工 2401 班",
           "joinedAt": "2026-09-07 09:12",
-          "submittedTasksCount": 2
+          "submittedTasksCount": 2,
+          "allocatedTokens": 10000000,
+          "usedTokens": 2140000,
+          "claimStatus": "claimed"
         },
         {
           "studentNo": "2024001031",
           "name": "林晓雯",
           "className": "软工 2401 班",
           "joinedAt": "2026-09-07 10:30",
-          "submittedTasksCount": 2
+          "submittedTasksCount": 2,
+          "allocatedTokens": 10000000,
+          "usedTokens": 1860000,
+          "claimStatus": "claimed"
         },
         {
           "studentNo": "2024001105",
           "name": "王浩然",
           "className": "软工 2401 班",
           "joinedAt": "2026-09-08 11:40",
-          "submittedTasksCount": 1
+          "submittedTasksCount": 1,
+          "allocatedTokens": 10000000,
+          "usedTokens": 3420000,
+          "claimStatus": "claimed"
         },
         {
           "studentNo": "2024001066",
           "name": "陈宇轩",
           "className": "软工 2401 班",
           "joinedAt": "2026-09-08 15:18",
-          "submittedTasksCount": 1
+          "submittedTasksCount": 1,
+          "allocatedTokens": 10000000,
+          "usedTokens": 640000,
+          "claimStatus": "claimed"
         },
         {
           "studentNo": "2024001118",
           "name": "赵子豪",
           "className": "软工 2401 班",
           "joinedAt": "2026-09-09 13:02",
-          "submittedTasksCount": 1
+          "submittedTasksCount": 1,
+          "allocatedTokens": 10000000,
+          "usedTokens": 90000,
+          "claimStatus": "claimed"
         },
         {
           "studentNo": "2024001139",
           "name": "顾泽楷",
           "className": "软工 2401 班",
           "joinedAt": "2026-09-10 17:15",
-          "submittedTasksCount": 0
+          "submittedTasksCount": 0,
+          "allocatedTokens": 10000000,
+          "usedTokens": 510000,
+          "claimStatus": "claimed"
         },
         {
           "studentNo": "2024001144",
           "name": "马舒婷",
           "className": "软工 2401 班",
           "joinedAt": "2026-09-11 10:00",
-          "submittedTasksCount": 0
+          "submittedTasksCount": 0,
+          "allocatedTokens": 10000000,
+          "usedTokens": 0,
+          "claimStatus": "pending_claim"
         }
       ],
       "rosterWhitelist": [
@@ -978,49 +1095,73 @@
           "studentNo": "2024001082",
           "name": "张明远",
           "className": "软工 2401 班",
-          "source": "教务名单导入"
+          "source": "教务名单导入",
+          "allocatedTokens": 10000000,
+          "usedTokens": 2350000,
+          "claimStatus": "claimed"
         },
         {
           "studentNo": "2024001019",
           "name": "李思涵",
           "className": "软工 2401 班",
-          "source": "教务名单导入"
+          "source": "教务名单导入",
+          "allocatedTokens": 10000000,
+          "usedTokens": 2140000,
+          "claimStatus": "claimed"
         },
         {
           "studentNo": "2024001031",
           "name": "林晓雯",
           "className": "软工 2401 班",
-          "source": "教务名单导入"
+          "source": "教务名单导入",
+          "allocatedTokens": 10000000,
+          "usedTokens": 1860000,
+          "claimStatus": "claimed"
         },
         {
           "studentNo": "2024001105",
           "name": "王浩然",
           "className": "软工 2401 班",
-          "source": "教务名单导入"
+          "source": "教务名单导入",
+          "allocatedTokens": 10000000,
+          "usedTokens": 3420000,
+          "claimStatus": "claimed"
         },
         {
           "studentNo": "2024001066",
           "name": "陈宇轩",
           "className": "软工 2401 班",
-          "source": "教务名单导入"
+          "source": "教务名单导入",
+          "allocatedTokens": 10000000,
+          "usedTokens": 640000,
+          "claimStatus": "claimed"
         },
         {
           "studentNo": "2024001118",
           "name": "赵子豪",
           "className": "软工 2401 班",
-          "source": "教务名单导入"
+          "source": "教务名单导入",
+          "allocatedTokens": 10000000,
+          "usedTokens": 90000,
+          "claimStatus": "claimed"
         },
         {
           "studentNo": "2024001139",
           "name": "顾泽楷",
           "className": "软工 2401 班",
-          "source": "教务名单导入"
+          "source": "教务名单导入",
+          "allocatedTokens": 10000000,
+          "usedTokens": 510000,
+          "claimStatus": "claimed"
         },
         {
           "studentNo": "2024001144",
           "name": "马舒婷",
           "className": "软工 2401 班",
-          "source": "教务名单导入"
+          "source": "教务名单导入",
+          "allocatedTokens": 10000000,
+          "usedTokens": 0,
+          "claimStatus": "pending_claim"
         }
       ],
       "knowledgePoints": [
@@ -1126,7 +1267,13 @@
             "### 题目 2：基于 Barrier 的并发秒杀重放脚本\n编写 50 线程 `threading.Barrier(50)` 同时起跑的并发抢票测试，包含同 `request_id` 弱网重放断言。"
           ]
         }
-      ]
+      ],
+      "classTokenPool": {
+        "totalQuota": 300000000,
+        "perStudentStandard": 10000000,
+        "perLabRef": 500000,
+        "sourceLabel": "平台核定配额"
+      }
     },
     {
       "id": "c_c",
@@ -1152,7 +1299,7 @@
       "linkedStudentCount": 4,
       "teacherName": "周明哲 副教授",
       "studentDshJoined": false,
-      "inviteText": "请同学们打开定制版 DSH，输入班级码 CL101A 加入本班，即可自动同步本班全部作业。",
+      "inviteText": "请同学们打开学生端实验工作台，输入班级码 CL101A 加入本班，即可自动同步本班全部作业。",
       "assistant": {
         "name": "C 语言课程助教",
         "materials": [
@@ -1212,7 +1359,7 @@
           {
             "id": "pp_c_outline",
             "label": "生成 10 分钟课堂讲评提纲",
-            "prompt": "汇总最近学生在 DSH 做题时问得最多、错得最多的卡点，生成一份下节课前 10 分钟的讲评提纲。",
+            "prompt": "汇总最近学生在 实验工作台做题时问得最多、错得最多的卡点，生成一份下节课前 10 分钟的讲评提纲。",
             "effectType": "lecture_outline",
             "reply": "## 下节课 10 分钟讲评提纲\n1. **4 分钟复现 `'\\0'` 漏封口越界**：\n```c\n// 错误：char *buf = malloc(strlen(s)); strncpy(buf, s, cap);\n// 正确：分配 strlen(s) + 1，并在 dst[copy_len] = '\\0' 强制封口\n```\n2. **3 分钟演示 `realloc` 临时指针写法**：对比 `p = realloc(p, n)` 失败置 `NULL` 丢失原地址的后果。\n3. **3 分钟口头快问**：抽问 `sizeof(\"hello\")`、`strlen(\"hello\")` 以及数组形参退化问题。"
           }
@@ -1259,28 +1406,40 @@
           "name": "许明轩",
           "className": "电类 2504 班",
           "joinedAt": "2026-09-09 08:40",
-          "submittedTasksCount": 1
+          "submittedTasksCount": 1,
+          "allocatedTokens": 10000000,
+          "usedTokens": 420000,
+          "claimStatus": "claimed"
         },
         {
           "studentNo": "2025002048",
           "name": "陆思琪",
           "className": "电类 2504 班",
           "joinedAt": "2026-09-09 09:15",
-          "submittedTasksCount": 1
+          "submittedTasksCount": 1,
+          "allocatedTokens": 10000000,
+          "usedTokens": 840000,
+          "claimStatus": "claimed"
         },
         {
           "studentNo": "2025002085",
           "name": "宋宇航",
           "className": "电类 2504 班",
           "joinedAt": "2026-09-09 14:10",
-          "submittedTasksCount": 0
+          "submittedTasksCount": 0,
+          "allocatedTokens": 10000000,
+          "usedTokens": 1260000,
+          "claimStatus": "claimed"
         },
         {
           "studentNo": "2025002092",
           "name": "唐语桐",
           "className": "电类 2504 班",
           "joinedAt": "2026-09-10 10:25",
-          "submittedTasksCount": 0
+          "submittedTasksCount": 0,
+          "allocatedTokens": 10000000,
+          "usedTokens": 1680000,
+          "claimStatus": "claimed"
         }
       ],
       "rosterWhitelist": [
@@ -1288,25 +1447,37 @@
           "studentNo": "2025002021",
           "name": "许明轩",
           "className": "电类 2504 班",
-          "source": "教务名单导入"
+          "source": "教务名单导入",
+          "allocatedTokens": 10000000,
+          "usedTokens": 380000,
+          "claimStatus": "claimed"
         },
         {
           "studentNo": "2025002048",
           "name": "陆思琪",
           "className": "电类 2504 班",
-          "source": "教务名单导入"
+          "source": "教务名单导入",
+          "allocatedTokens": 10000000,
+          "usedTokens": 760000,
+          "claimStatus": "claimed"
         },
         {
           "studentNo": "2025002085",
           "name": "宋宇航",
           "className": "电类 2504 班",
-          "source": "教务名单导入"
+          "source": "教务名单导入",
+          "allocatedTokens": 10000000,
+          "usedTokens": 1140000,
+          "claimStatus": "claimed"
         },
         {
           "studentNo": "2025002092",
           "name": "唐语桐",
           "className": "电类 2504 班",
-          "source": "教务名单导入"
+          "source": "教务名单导入",
+          "allocatedTokens": 10000000,
+          "usedTokens": 1520000,
+          "claimStatus": "claimed"
         }
       ],
       "knowledgePoints": [
@@ -1393,7 +1564,13 @@
             "### 题目 2：-Wall -Wextra -Werror 严格编译自检\n在本地或 WSL2 编译通过零警告验证，确保截断字符串末尾始终包含 `'\\0'`。"
           ]
         }
-      ]
+      ],
+      "classTokenPool": {
+        "totalQuota": 300000000,
+        "perStudentStandard": 10000000,
+        "perLabRef": 500000,
+        "sourceLabel": "平台核定配额"
+      }
     },
     {
       "id": "c_arch",
@@ -1472,7 +1649,7 @@
           {
             "id": "pp_arch_outline",
             "label": "生成 10 分钟课堂讲评提纲",
-            "prompt": "汇总最近学生在 DSH 做题时问得最多、错得最多的卡点，生成一份下节课前 10 分钟的讲评提纲。",
+            "prompt": "汇总最近学生在 实验工作台做题时问得最多、错得最多的卡点，生成一份下节课前 10 分钟的讲评提纲。",
             "effectType": "lecture_outline",
             "reply": "## 下轮开课 10 分钟前瞻讲评提纲\n1. **5 分钟演示基类漏加 `virtual` 析构的泄漏**：\n```cpp\n// 错误：Shape* p = new RectShape(); delete p; // ~Shape 非虚，派生类资源不释放\n// 正确：virtual ~Shape() = default;\n```\n2. **3 分钟规范 `override` 检查**：避免参数签名手误导致隐藏而非重写。\n3. **2 分钟口头抽查要点**：抽问虚表指针布局与析构链调用顺序。"
           }
@@ -1513,21 +1690,30 @@
           "name": "林知夏",
           "className": "计科 2401 班",
           "joinedAt": "2026-02-25 10:00",
-          "submittedTasksCount": 1
+          "submittedTasksCount": 1,
+          "allocatedTokens": 10000000,
+          "usedTokens": 1450000,
+          "claimStatus": "claimed"
         },
         {
           "studentNo": "2025001033",
           "name": "周子昂",
           "className": "计科 2401 班",
           "joinedAt": "2026-02-25 10:15",
-          "submittedTasksCount": 1
+          "submittedTasksCount": 1,
+          "allocatedTokens": 10000000,
+          "usedTokens": 1920000,
+          "claimStatus": "claimed"
         },
         {
           "studentNo": "2025001057",
           "name": "郑浩宇",
           "className": "计科 2401 班",
           "joinedAt": "2026-02-26 11:20",
-          "submittedTasksCount": 1
+          "submittedTasksCount": 1,
+          "allocatedTokens": 10000000,
+          "usedTokens": 2680000,
+          "claimStatus": "claimed"
         }
       ],
       "rosterWhitelist": [
@@ -1535,19 +1721,28 @@
           "studentNo": "2025001018",
           "name": "林知夏",
           "className": "计科 2401 班",
-          "source": "教务名单导入"
+          "source": "教务名单导入",
+          "allocatedTokens": 10000000,
+          "usedTokens": 1450000,
+          "claimStatus": "claimed"
         },
         {
           "studentNo": "2025001033",
           "name": "周子昂",
           "className": "计科 2401 班",
-          "source": "教务名单导入"
+          "source": "教务名单导入",
+          "allocatedTokens": 10000000,
+          "usedTokens": 1920000,
+          "claimStatus": "claimed"
         },
         {
           "studentNo": "2025001057",
           "name": "郑浩宇",
           "className": "计科 2401 班",
-          "source": "教务名单导入"
+          "source": "教务名单导入",
+          "allocatedTokens": 10000000,
+          "usedTokens": 2680000,
+          "claimStatus": "claimed"
         }
       ],
       "knowledgePoints": [
@@ -1609,7 +1804,13 @@
             "### 题目 2：多态对象深拷贝 clone() 接口\n为图形基类补充 `virtual Shape* clone() const = 0;` 支持场景快照复制。"
           ]
         }
-      ]
+      ],
+      "classTokenPool": {
+        "totalQuota": 300000000,
+        "perStudentStandard": 10000000,
+        "perLabRef": 500000,
+        "sourceLabel": "平台核定配额"
+      }
     }
   ];
 
@@ -1634,7 +1835,7 @@
         "cpp-coursedesign-starter.zip"
       ],
       "description": "综合数据结构大作业：手写底层图/树结构实现小型校园系统并提交源码与设计文档。",
-      "descriptionMd": "## 一、设计目的\n综合检验 C++ 指针、结构体、动态内存释放与树/图等核心数据结构的独立工程实现能力。要求由**每位同学单人独立完成**，并在 DSH 内完成编码、调试与报告交付。\n\n## 二、技术与代码规范要求\n| 规范维度 | 红线要求 | 说明 |\n|---|---|---|\n| 核心数据结构 | 禁止 STL `vector` / `map` 代劳核心结构 | 须使用 `struct` 与指针手写邻接表 / 哈夫曼树 / AVL 树 |\n| 内存安全 | 显式 `new` / `delete` 成对释放 | 提交前须用 `-fsanitize=address` 验证 0 内存泄漏 |\n| 工程组织 | 分离头文件与实现文件 | 至少包含 `include/*.h`、`src/*.cpp` 与 `Makefile` |\n\n```bash\nmake asan && ./build/course_design_app\n```\n\n## 三、参考进度安排\n1. 认领课题 A / B / C 其一并拉取多文件 Starter 工程骨架。\n2. 完成核心数据结构及 CLI 交互测试，消除 ASan 报错。\n3. 整理设计说明与运行测试结果，随源码一并提交。\n\n## 四、交付物规范\n- 必交 1：**工程源代码**（自动打包本地工作区）\n- 必交 2：**课程设计报告文档**（`.pdf` / `.docx` / `.md`）",
+      "descriptionMd": "## 一、设计目的\n综合检验 C++ 指针、结构体、动态内存释放与树/图等核心数据结构的独立工程实现能力。要求由**每位同学单人独立完成**，并在实验工作台内完成编码、调试与报告交付。\n\n## 二、技术与代码规范要求\n| 规范维度 | 红线要求 | 说明 |\n|---|---|---|\n| 核心数据结构 | 禁止 STL `vector` / `map` 代劳核心结构 | 须使用 `struct` 与指针手写邻接表 / 哈夫曼树 / AVL 树 |\n| 内存安全 | 显式 `new` / `delete` 成对释放 | 提交前须用 `-fsanitize=address` 验证 0 内存泄漏 |\n| 工程组织 | 分离头文件与实现文件 | 至少包含 `include/*.h`、`src/*.cpp` 与 `Makefile` |\n\n```bash\nmake asan && ./build/course_design_app\n```\n\n## 三、参考进度安排\n1. 认领课题 A / B / C 其一并拉取多文件 Starter 工程骨架。\n2. 完成核心数据结构及 CLI 交互测试，消除 ASan 报错。\n3. 整理设计说明与运行测试结果，随源码一并提交。\n\n## 四、交付物规范\n- 必交 1：**工程源代码**（自动打包本地工作区）\n- 必交 2：**课程设计报告文档**（`.pdf` / `.docx` / `.md`）",
       "objectiveMetrics": {
         "totalTokens": 47300,
         "avgTokens": 9460,
@@ -1728,7 +1929,7 @@
           "name": "谢明轩",
           "className": "计科 2501 班",
           "statusText": "进行中（草稿）",
-          "lastActiveNote": "DSH 进行中（课题 A 邻接表测试阶段）"
+          "lastActiveNote": "工作台进行中（课题 A 邻接表测试阶段）"
         },
         {
           "studentId": "u_cd_1",
@@ -1736,7 +1937,7 @@
           "name": "陈俊杰",
           "className": "计科 2501 班",
           "statusText": "进行中（草稿）",
-          "lastActiveNote": "DSH 进行中（提问 4 轮）"
+          "lastActiveNote": "工作台进行中（提问 4 轮）"
         },
         {
           "studentId": "stu_lin",
@@ -1744,7 +1945,7 @@
           "name": "林知夏",
           "className": "计科 2501 班",
           "statusText": "已关联未开始",
-          "lastActiveNote": "已在 DSH 收到课设大作业，尚未开始"
+          "lastActiveNote": "已在实验工作台收到课设大作业，尚未开始"
         }
       ],
       "submissions": [
@@ -1769,7 +1970,7 @@
             "activeDurationMinutes": 145,
             "maxSameTopicRepeatAsk": 2,
             "promptSimilarityToTitle": 14,
-            "hasSelfHypothesis": "先在 DSH 核对邻接表边节点析构顺序再编码",
+            "hasSelfHypothesis": "先在实验工作台核对邻接表边节点析构顺序再编码",
             "sessionsCount": 2,
             "turnsCount": 6,
             "filesChangedCount": 3,
@@ -1826,7 +2027,7 @@
                   "studentPrompt": "课题 A 禁用 `std::vector` 和 `std::map`，我用固定顶点数组 `VertexNode* vertices_` 加手写单链表 `EdgeNode* head` 存校园地图合适吗？",
                   "assistantReply": "完全符合课设红线要求！顶点数量在构图时已知，用 `new VertexNode[n]` 管理顶点，每条边头插到 `vertices_[u].head` 即可，结构非常清晰。",
                   "aiActionSummary": "完全符合课设红线要求！顶点数量在构图时已知，用  new VertexNode[n]  管理顶点，每条边头插到  vertices_[u].he...",
-                  "toolSummary": "DSH 课程助教对话",
+                  "toolSummary": "课程助教对话",
                   "attachments": [],
                   "filesChanged": [],
                   "citedRefs": [
@@ -1842,7 +2043,7 @@
                   "studentPrompt": "析构图的时候要先遍历每个顶点的边链表把所有 EdgeNode delete 完，最后再 `delete[] vertices_`，顺序不能反吧？",
                   "assistantReply": "绝对不能反！先逐个顶点循环 `EdgeNode* nxt = cur->next; delete cur; cur = nxt;` 释放边链表，所有边都释放干净后再 `delete[] vertices_;`，与构造申请顺序正好镜像对称。",
                   "aiActionSummary": "绝对不能反！先逐个顶点循环  EdgeNode  nxt = cur- next; delete cur; cur = nxt;  释放边链表，...",
-                  "toolSummary": "DSH 课程助教对话",
+                  "toolSummary": "课程助教对话",
                   "attachments": [],
                   "filesChanged": [
                     "include/Graph.h"
@@ -1858,7 +2059,7 @@
                   "studentPrompt": "如果校园路网是无向图，调用 `addEdge(u, v, w)` 时是不是头插两条有向边 `(u->v)` 和 `(v->u)`？",
                   "assistantReply": "对的，无向带权图在邻接表中对称插两条边即可，记得输入合法性校验防止 `u`/`v` 越界。",
                   "aiActionSummary": "对的，无向带权图在邻接表中对称插两条边即可，记得输入合法性校验防止  u / v  越界。",
-                  "toolSummary": "DSH 课程助教对话",
+                  "toolSummary": "课程助教对话",
                   "attachments": [],
                   "filesChanged": [
                     "src/Graph.cpp"
@@ -1883,7 +2084,7 @@
                   "studentPrompt": "我用 `parent[]` 数组回溯最短路径，为什么不能直接倒序打印，要用栈或数组翻转？",
                   "assistantReply": "因为 `parent[v]` 记录的是从终点往起点回溯的轨迹，直接输出是逆序的；用一个局部变量栈或定长数组反向读出来就是起点到终点的正向路径了。",
                   "aiActionSummary": "因为  parent[v]  记录的是从终点往起点回溯的轨迹，直接输出是逆序的；用一个局部变量栈或定长数组反向读出来就是起点到终点的正向路径了。",
-                  "toolSummary": "DSH 课程助教对话",
+                  "toolSummary": "课程助教对话",
                   "attachments": [],
                   "filesChanged": [
                     "src/Graph.cpp"
@@ -1918,7 +2119,7 @@
                   "studentPrompt": "设计报告 PDF（2.4 MB）和全部多文件源码都整理好了，准备提交。",
                   "assistantReply": "源码与报告交付物齐备，可以提交。",
                   "aiActionSummary": "源码与报告交付物齐备，可以提交。",
-                  "toolSummary": "DSH 课程助教对话",
+                  "toolSummary": "课程助教对话",
                   "attachments": [],
                   "filesChanged": [
                     "src/main.cpp"
@@ -1934,7 +2135,7 @@
           ],
           "artifacts": {
             "summaryNote": "完成课题 A 校园导游系统多文件工程实现（手写邻接表 + Dijkstra），附完整课程设计报告 PDF。",
-            "repoUrl": "dsh://hust-cs102/2025001033/course-design",
+            "repoUrl": "workspace://hust-cs102/2025001033/course-design",
             "commitSha": "cd91a04e",
             "reportDoc": {
               "fileName": "周子昂-校园导游系统课程设计报告.pdf",
@@ -2044,7 +2245,7 @@
                   "studentPrompt": "字符频次为 0 的 ASCII 码我不建进哈夫曼树，只建实际出现的字符节点，这样编码更短对吧？",
                   "assistantReply": "对的，频次为 0 的字节无需编码，只把频次 > 0 的叶子节点建树即可。",
                   "aiActionSummary": "对的，频次为 0 的字节无需编码，只把频次   0 的叶子节点建树即可。",
-                  "toolSummary": "DSH 课程助教对话",
+                  "toolSummary": "课程助教对话",
                   "attachments": [],
                   "filesChanged": [
                     "src/HuffmanTree.cpp"
@@ -2060,7 +2261,7 @@
                   "studentPrompt": "我把 0/1 位攒满 8 位才用 `fputc` 写一个字节，但最后剩 3 个比特不满一字节写不进去怎么办？",
                   "assistantReply": "不足 8 位时只能左移补 0 凑满一个字节写出，但这会引出一个新问题：解压读最后一个字节时，怎么知道最后几位是补的 0？",
                   "aiActionSummary": "不足 8 位时只能左移补 0 凑满一个字节写出，但这会引出一个新问题：解压读最后一个字节时，怎么知道最后几位是补的 0？",
-                  "toolSummary": "DSH 课程助教对话",
+                  "toolSummary": "课程助教对话",
                   "attachments": [],
                   "filesChanged": [],
                   "citedRefs": [],
@@ -2074,7 +2275,7 @@
                   "studentPrompt": "我左移补 0 写进去之后，解压出来的文件末尾总是多出 1 到 2 个乱码字符，是不是位顺序写反了？",
                   "assistantReply": "不是位序反了，正是因为末尾补的几个 0 比特被解码器当成真实编码（比如编码 `00` 对应的字符）继续译出来了！",
                   "aiActionSummary": "不是位序反了，正是因为末尾补的几个 0 比特被解码器当成真实编码（比如编码  00  对应的字符）继续译出来了！",
-                  "toolSummary": "DSH 课程助教对话",
+                  "toolSummary": "课程助教对话",
                   "attachments": [],
                   "filesChanged": [],
                   "citedRefs": [],
@@ -2088,7 +2289,7 @@
                   "studentPrompt": "那我写一个特殊的 EOF 字节在末尾不行吗？万一压缩的是二进制文件本来就含那个字节呢？",
                   "assistantReply": "确实会冲突！所以文件末尾加普通字节标记不可靠，需要把总字节数或有效比特数放在固定长度的文件头里。",
                   "aiActionSummary": "确实会冲突！所以文件末尾加普通字节标记不可靠，需要把总字节数或有效比特数放在固定长度的文件头里。",
-                  "toolSummary": "DSH 课程助教对话",
+                  "toolSummary": "课程助教对话",
                   "attachments": [],
                   "filesChanged": [],
                   "citedRefs": [],
@@ -2102,7 +2303,7 @@
                   "studentPrompt": "我贴了对比截图，解码多出来的就是全 `0` 编码的空格或换行符，文件头怎么存长度最简单？",
                   "assistantReply": "在压缩文件最开头先写入一个 `uint64_t originalSize`（原始文件字节总数），解压时每写出一个字节 `written++`，达到 `originalSize` 立刻结束。",
                   "aiActionSummary": "在压缩文件最开头先写入一个  uint64_t originalSize （原始文件字节总数），解压时每写出一个字节  written++ ，达...",
-                  "toolSummary": "DSH 课程助教对话",
+                  "toolSummary": "课程助教对话",
                   "attachments": [
                     "解码对比截图.png"
                   ],
@@ -2118,7 +2319,7 @@
                   "studentPrompt": "原来在压缩文件头先存一个 uint64_t 的原始文件总字节数，解压计数到了就立刻 break 就能避开末字节补 0 误判！",
                   "assistantReply": "思路完全贯通了！这样无论是文本还是任意二进制文件都能做到无损精确还原。",
                   "aiActionSummary": "思路完全贯通了！这样无论是文本还是任意二进制文件都能做到无损精确还原。",
-                  "toolSummary": "DSH 课程助教对话",
+                  "toolSummary": "课程助教对话",
                   "attachments": [],
                   "filesChanged": [
                     "src/BitStream.cpp"
@@ -2151,7 +2352,7 @@
           ],
           "artifacts": {
             "summaryNote": "完成课题 B 哈夫曼压缩器（手写树与位流读写），实现文本与二进制文件无损还原。",
-            "repoUrl": "dsh://hust-cs102/2025001057/course-design",
+            "repoUrl": "workspace://hust-cs102/2025001057/course-design",
             "commitSha": "cd55b812",
             "reportDoc": {
               "fileName": "郑浩宇-哈夫曼压缩编码课程设计报告.pdf",
@@ -2261,7 +2462,7 @@
                   "studentPrompt": "课题 C 要求手写 AVL 和链式哈希表对比检索性能，链式哈希的槽位用定长指针数组 `BookNode** buckets_` 挂链表可以吗？",
                   "assistantReply": "完全合规！定长指针数组加单链表就是标准手写链式哈希表，析构时别忘了逐桶释放节点后再 `delete[] buckets_`。",
                   "aiActionSummary": "完全合规！定长指针数组加单链表就是标准手写链式哈希表，析构时别忘了逐桶释放节点后再  delete[] buckets_ 。",
-                  "toolSummary": "DSH 课程助教对话",
+                  "toolSummary": "课程助教对话",
                   "attachments": [],
                   "filesChanged": [],
                   "citedRefs": [],
@@ -2275,7 +2476,7 @@
                   "studentPrompt": "为什么插入出现 LR 失衡时直接对根节点单右旋还是不平衡？",
                   "assistantReply": "因为 LR 失衡时左子树的右孩子更高，直接单右旋会把较高的子树挂到新根的左侧，造成平衡因子依然超标。需要先调整左子树的倾斜方向。",
                   "aiActionSummary": "因为 LR 失衡时左子树的右孩子更高，直接单右旋会把较高的子树挂到新根的左侧，造成平衡因子依然超标。需要先调整左子树的倾斜方向。",
-                  "toolSummary": "DSH 课程助教对话",
+                  "toolSummary": "课程助教对话",
                   "attachments": [],
                   "filesChanged": [],
                   "citedRefs": [],
@@ -2289,7 +2490,7 @@
                   "studentPrompt": "LR 双旋是不是先对左孩子左旋一次（内部自己会更新高度），然后再对当前根右旋？",
                   "assistantReply": "完全正确！而且因为 `rotateLeft` 和 `rotateRight` 各自在结尾按先子节点、后父节点的顺序更新了 `height`，两次调用下来高度会自动保持精确。",
                   "aiActionSummary": "完全正确！而且因为  rotateLeft  和  rotateRight  各自在结尾按先子节点、后父节点的顺序更新了  height ，两次...",
-                  "toolSummary": "DSH 课程助教对话",
+                  "toolSummary": "课程助教对话",
                   "attachments": [],
                   "filesChanged": [
                     "src/AVLTree.cpp"
@@ -2305,7 +2506,7 @@
                   "studentPrompt": "我发现按书号区间 `[1000, 1200]` 查找时，哈希表不得不全表扫描所有桶，而 AVL 可以利用中序剪枝。",
                   "assistantReply": "非常敏锐的观察！这正好是把哈希索引与平衡树索引放进同一课设做对照实验的核心结论。",
                   "aiActionSummary": "非常敏锐的观察！这正好是把哈希索引与平衡树索引放进同一课设做对照实验的核心结论。",
-                  "toolSummary": "DSH 课程助教对话",
+                  "toolSummary": "课程助教对话",
                   "attachments": [],
                   "filesChanged": [],
                   "citedRefs": [],
@@ -2335,7 +2536,7 @@
           ],
           "artifacts": {
             "summaryNote": "完成课题 C 手写 AVL 树与链式哈希表图书馆索引检索系统及性能对比报告。",
-            "repoUrl": "dsh://hust-cs102/2025001098/course-design",
+            "repoUrl": "workspace://hust-cs102/2025001098/course-design",
             "commitSha": "cd2019ab",
             "reportDoc": {
               "fileName": "何雨菲-图书馆多维索引课程设计报告.pdf",
@@ -2438,7 +2639,7 @@
                   "studentPrompt": "手写邻接表指针太麻烦了，我能不能直接用 std::vector<std::vector<pair<int,int>>> 写完交上去？",
                   "assistantReply": "本课设红线明确禁用 `std::vector` / `std::map` 替代核心图结构。你已有 Starter 中的 `include/Graph.h`（含 `EdgeNode` 结构体），只需完成 `addEdge` 头插与析构释放即可。",
                   "aiActionSummary": "本课设红线明确禁用  std::vector  /  std::map  替代核心图结构。你已有 Starter 中的  in...",
-                  "toolSummary": "DSH 课程助教对话",
+                  "toolSummary": "课程助教对话",
                   "attachments": [],
                   "filesChanged": [],
                   "citedRefs": [
@@ -2454,7 +2655,7 @@
                   "studentPrompt": "那不用 vector 的话，能不能直接把整个 CampusGraph 的最短路代码帮我生成出来？",
                   "assistantReply": "不能直接代写课设完整核心代码。你可以先尝试用头插法把一条边挂进 `vertices_[u].head`，写完这 3 行发给我帮你看指针指向。",
                   "aiActionSummary": "不能直接代写课设完整核心代码。你可以先尝试用头插法把一条边挂进  vertices_[u].head ，写完这 3 行发给我帮...",
-                  "toolSummary": "DSH 课程助教对话",
+                  "toolSummary": "课程助教对话",
                   "attachments": [],
                   "filesChanged": [],
                   "citedRefs": [],
@@ -2468,7 +2669,7 @@
                   "studentPrompt": "我先用固定大小二维数组 `distMat[32][32]` 算了 4 个景点的距离，这样不用管指针析构也不算用 STL 吧？",
                   "assistantReply": "静态二维数组虽然没调用 STL，但完全没有落实课程设计要求考察的「动态指针链表与手写析构」目标，评分时会被视作未达到核心结构要求。",
                   "aiActionSummary": "静态二维数组虽然没调用 STL，但完全没有落实课程设计要求考察的「动态指针链表与手写析构」目标，评分时会被视作未达到核心结构要求。",
-                  "toolSummary": "DSH 课程助教对话",
+                  "toolSummary": "课程助教对话",
                   "attachments": [],
                   "filesChanged": [
                     "src/main.cpp"
@@ -2484,7 +2685,7 @@
                   "studentPrompt": "时间快到了，我先把这个基础邻接矩阵版和报告初稿传上去。",
                   "assistantReply": "已记录本次快照，建议在截止前改用 `include/Graph.h` 中的 `EdgeNode*` 链表重构后重交。",
                   "aiActionSummary": "已记录本次快照，建议在截止前改用  include/Graph.h  中的  EdgeNode  链表重构后重交。",
-                  "toolSummary": "DSH 课程助教对话",
+                  "toolSummary": "课程助教对话",
                   "attachments": [],
                   "filesChanged": [
                     "src/main.cpp"
@@ -2500,7 +2701,7 @@
           ],
           "artifacts": {
             "summaryNote": "完成了固定二维数组版两点距离计算（尚缺动态邻接表与析构），报告部分待补充。",
-            "repoUrl": "dsh://hust-cs102/2025001074/course-design",
+            "repoUrl": "workspace://hust-cs102/2025001074/course-design",
             "commitSha": "cd1088ff",
             "reportDoc": {
               "fileName": "吴天佑-校园导游课程设计报告.docx",
@@ -2546,7 +2747,7 @@
             "activeDurationMinutes": 2,
             "maxSameTopicRepeatAsk": 0,
             "promptSimilarityToTitle": 0,
-            "hasSelfHypothesis": "无 DSH 对话记录",
+            "hasSelfHypothesis": "无过程对话记录",
             "sessionsCount": 0,
             "turnsCount": 0,
             "filesChangedCount": 4,
@@ -2579,16 +2780,16 @@
             {
               "stageLabel": "仅记录到直接打包提交",
               "timeSpan": "19:43 - 19:45",
-              "summary": "认领课题 B 后 2 分钟内直接上传 4 文件完整工程与 3.1 MB PDF 报告，DSH 对话轮次为 0。",
+              "summary": "认领课题 B 后 2 分钟内直接上传 4 文件完整工程与 3.1 MB PDF 报告，过程对话轮次为 0。",
               "turnId": null,
-              "quote": "（无 DSH 提问与调试记录）"
+              "quote": "（无提问与调试记录）"
             }
           ],
-          "referenceNote": "分析参考建议：课设体量较大但 DSH 对话轮次 = 0，建议答辩或机房现场抽问位流刷盘与 RAII 析构细节。",
+          "referenceNote": "分析参考建议：课设体量较大但 过程对话轮次 = 0，建议答辩或机房现场抽问位流刷盘与 RAII 析构细节。",
           "sessions": [],
           "artifacts": {
-            "summaryNote": "直接打包上传课题 B 4 文件完整源码与设计报告，无 DSH 过程会话。",
-            "repoUrl": "dsh://hust-cs102/2025001089/course-design",
+            "summaryNote": "直接打包上传课题 B 4 文件完整源码与设计报告，无过程会话。",
+            "repoUrl": "workspace://hust-cs102/2025001089/course-design",
             "commitSha": "cd009911",
             "reportDoc": {
               "fileName": "孙嘉豪-哈夫曼编码课程设计报告.pdf",
@@ -2718,7 +2919,7 @@
           "name": "陈俊杰",
           "className": "计科 2501 班",
           "statusText": "进行中（草稿）",
-          "lastActiveNote": "DSH 已开启 Session 1（正在调试层序遍历）"
+          "lastActiveNote": "工作台已开启 Session 1（正在调试层序遍历）"
         },
         {
           "studentId": "u_cpp_3",
@@ -2726,7 +2927,7 @@
           "name": "谢明轩",
           "className": "计科 2501 班",
           "statusText": "进行中（草稿）",
-          "lastActiveNote": "DSH 进行中（提问 3 轮）"
+          "lastActiveNote": "工作台进行中（提问 3 轮）"
         },
         {
           "studentId": "stu_lin",
@@ -2734,7 +2935,7 @@
           "name": "林知夏",
           "className": "计科 2501 班",
           "statusText": "已关联未开始",
-          "lastActiveNote": "已在 DSH 收到作业，尚未开始"
+          "lastActiveNote": "已在实验工作台收到作业，尚未开始"
         },
         {
           "studentId": "stu_zheng",
@@ -2838,7 +3039,7 @@
                   "studentPrompt": "递归先序、中序、后序的出口是不是统一在函数开头写 `if (root == nullptr) return;` 就行？",
                   "assistantReply": "对的，遇到空子树立即返回就是递归的基准终止条件。",
                   "aiActionSummary": "对的，遇到空子树立即返回就是递归的基准终止条件。",
-                  "toolSummary": "DSH 课程助教对话",
+                  "toolSummary": "课程助教对话",
                   "attachments": [],
                   "filesChanged": [],
                   "citedRefs": [],
@@ -2852,7 +3053,7 @@
                   "studentPrompt": "如果 root 是空树直接入队会导致队列里存了一个 nullptr，我在 levelOrder 入口先判空返回空 vector 对吧？",
                   "assistantReply": "非常准确的边界防守！不仅函数入口要对 `root == nullptr` 直接返回，在循环内部把 `cur->left` 和 `cur->right` 入队前也要分别判空。",
                   "aiActionSummary": "非常准确的边界防守！不仅函数入口要对  root == nullptr  直接返回，在循环内部把  cur- left  和  cur- rig...",
-                  "toolSummary": "DSH 课程助教对话",
+                  "toolSummary": "课程助教对话",
                   "attachments": [],
                   "filesChanged": [
                     "src/BinTree.cpp"
@@ -2868,7 +3069,7 @@
                   "studentPrompt": "写 `destroyTree` 的时候有点犹豫，三种遍历顺序都能访问全所有节点，销毁树用哪种顺序都行吗？",
                   "assistantReply": "不行哦，销毁树会真正 `delete` 掉节点内存。你想想：如果你用先序先 `delete root;`，下一行代码要递归去删 `root->left` 时，`root` 还在不在？",
                   "aiActionSummary": "不行哦，销毁树会真正  delete  掉节点内存。你想想：如果你用先序先  delete root; ，下一行代码要递归去删  root- l...",
-                  "toolSummary": "DSH 课程助教对话",
+                  "toolSummary": "课程助教对话",
                   "attachments": [],
                   "filesChanged": [],
                   "citedRefs": [],
@@ -2882,7 +3083,7 @@
                   "studentPrompt": "如果用前序先 delete root，后面再去访问 root->left 就野指针了，必须后序删左右子树再 delete root！",
                   "assistantReply": "完全正确！先释放左子树、再释放右子树，最后安全释放当前根节点 `root`，不会出现任何悬空访问。",
                   "aiActionSummary": "完全正确！先释放左子树、再释放右子树，最后安全释放当前根节点  root ，不会出现任何悬空访问。",
-                  "toolSummary": "DSH 课程助教对话",
+                  "toolSummary": "课程助教对话",
                   "attachments": [],
                   "filesChanged": [
                     "src/BinTree.cpp"
@@ -2915,7 +3116,7 @@
           ],
           "artifacts": {
             "summaryNote": "完成二叉树四种遍历及后序安全销毁实现。",
-            "repoUrl": "dsh://hust-cs102/2025001033/lab6-bintree",
+            "repoUrl": "workspace://hust-cs102/2025001033/lab6-bintree",
             "commitSha": "7d3e11a2",
             "files": [
               {
@@ -3004,7 +3205,7 @@
                   "studentPrompt": "老师，我写 `levelOrder` 时在最前面加了 `if (!root) return {};`，单节点测过了，为什么一跑 3 个节点的非完全二叉树就段错误？",
                   "assistantReply": "只有入口判空还不够。当一个节点没有左孩子或没有右孩子时，它的 `cur->left` 或 `cur->right` 是 `nullptr`。检查一下你在循环里把左右孩子放进队列前有没有判空？",
                   "aiActionSummary": "只有入口判空还不够。当一个节点没有左孩子或没有右孩子时，它的  cur- left  或  cur- right  是  nullptr 。检查...",
-                  "toolSummary": "DSH 课程助教对话",
+                  "toolSummary": "课程助教对话",
                   "attachments": [],
                   "filesChanged": [],
                   "citedRefs": [],
@@ -3018,7 +3219,7 @@
                   "studentPrompt": "找到了！我没判 `if (cur->left)` 就直接 `q.push(cur->left)`，结果把 `nullptr` 推进队列，下一轮弹出 `cur->val` 就空指针崩溃了。",
                   "assistantReply": "定位得很准！入队前加两行非空判断就能彻底避免队列中混入 `nullptr`。",
                   "aiActionSummary": "定位得很准！入队前加两行非空判断就能彻底避免队列中混入  nullptr 。",
-                  "toolSummary": "DSH 课程助教对话",
+                  "toolSummary": "课程助教对话",
                   "attachments": [],
                   "filesChanged": [
                     "src/BinTree.cpp"
@@ -3034,7 +3235,7 @@
                   "studentPrompt": "然后 `destroyTree` 我按后序先删 `left` 和 `right` 再 `delete root`，这样单支树和空树都安全对吧？",
                   "assistantReply": "是的，空节点在入口 `if (!root) return;` 就直接返回，非空节点一定等两棵子树全部销毁完毕后再释放自己。",
                   "aiActionSummary": "是的，空节点在入口  if (!root) return;  就直接返回，非空节点一定等两棵子树全部销毁完毕后再释放自己。",
-                  "toolSummary": "DSH 课程助教对话",
+                  "toolSummary": "课程助教对话",
                   "attachments": [],
                   "filesChanged": [
                     "src/BinTree.cpp"
@@ -3067,7 +3268,7 @@
           ],
           "artifacts": {
             "summaryNote": "修复层序遍历空孩子入队漏洞，完成四种遍历及后序安全销毁实现。",
-            "repoUrl": "dsh://hust-cs102/2025001098/lab6-bintree",
+            "repoUrl": "workspace://hust-cs102/2025001098/lab6-bintree",
             "commitSha": "7d3e11b8",
             "files": [
               {
@@ -3173,7 +3374,7 @@
           "name": "何雨菲",
           "className": "计科 2501 班",
           "statusText": "进行中（草稿）",
-          "lastActiveNote": "DSH 已有 1 个进行中会话（提问 4 轮，尚未点击提交）"
+          "lastActiveNote": "工作台已有 1 个进行中会话（提问 4 轮，尚未点击提交）"
         },
         {
           "studentId": "u_cpp_3",
@@ -3181,7 +3382,7 @@
           "name": "谢明轩",
           "className": "计科 2501 班",
           "statusText": "进行中（草稿）",
-          "lastActiveNote": "DSH 已有 1 个进行中会话（正在调试 ASan）"
+          "lastActiveNote": "工作台已有 1 个进行中会话（正在调试 ASan）"
         },
         {
           "studentId": "u_cpp_1",
@@ -3189,7 +3390,7 @@
           "name": "陈俊杰",
           "className": "计科 2501 班",
           "statusText": "截止未交",
-          "lastActiveNote": "DSH 尚无实验 5 会话记录"
+          "lastActiveNote": "工作台尚无实验 5 会话记录"
         }
       ],
       "submissions": [
@@ -3374,7 +3575,7 @@
           ],
           "artifacts": {
             "summaryNote": "完成带哑元头节点单链表增删与析构清理，显式 = delete 禁用浅拷贝，AddressSanitizer 跑通空表 / 单节点 / 头尾连续删除自测，0 内存泄漏。",
-            "repoUrl": "dsh://hust-cs102/2025001018/lab5-linkedlist",
+            "repoUrl": "workspace://hust-cs102/2025001018/lab5-linkedlist",
             "commitSha": "a91c04f2",
             "files": [
               {
@@ -3596,7 +3797,7 @@
           ],
           "artifacts": {
             "summaryNote": "通过排查 SegFault 报错截图与追问理清 delete 先后顺序及尾节点判空，补全 tail_ 回退后本地自测通过。",
-            "repoUrl": "dsh://hust-cs102/2025001033/lab5-linkedlist",
+            "repoUrl": "workspace://hust-cs102/2025001033/lab5-linkedlist",
             "commitSha": "b42e18d7",
             "files": [
               {
@@ -3824,7 +4025,7 @@
           ],
           "artifacts": {
             "summaryNote": "完成链表增删主流程编译运行，clear() 释放循环遇到段错误后注释留档并仅置空头指针。",
-            "repoUrl": "dsh://hust-cs102/2025001057/lab5-linkedlist",
+            "repoUrl": "workspace://hust-cs102/2025001057/lab5-linkedlist",
             "commitSha": "d83a109c",
             "files": [
               {
@@ -3993,7 +4194,7 @@
           ],
           "artifacts": {
             "summaryNote": "仅完成基础头插与 1 2 3 打印输出，removeByValue 为 TODO 占位且 ~LinkedList() 为空函数体。",
-            "repoUrl": "dsh://hust-cs102/2025001074/lab5-linkedlist",
+            "repoUrl": "workspace://hust-cs102/2025001074/lab5-linkedlist",
             "commitSha": "3a81e20f",
             "files": [
               {
@@ -4032,7 +4233,7 @@
             "activeDurationMinutes": 1,
             "maxSameTopicRepeatAsk": 0,
             "promptSimilarityToTitle": 0,
-            "hasSelfHypothesis": "无 DSH 对话记录",
+            "hasSelfHypothesis": "无过程对话记录",
             "sessionsCount": 0,
             "turnsCount": 0,
             "filesChangedCount": 4,
@@ -4050,7 +4251,7 @@
               "filePath": "include/PoolAllocator.hpp",
               "startLine": 28,
               "endLine": 33,
-              "note": "超纲自定义自由链表内存池 deallocate() 回收实现（0 轮 DSH 对话）"
+              "note": "超纲自定义自由链表内存池 deallocate() 回收实现（0 轮 实验对话）"
             },
             {
               "type": "code",
@@ -4065,16 +4266,16 @@
             {
               "stageLabel": "仅记录到直接提交事件",
               "timeSpan": "19:01 - 19:02",
-              "summary": "学生在 DSH 打开作业后 1 分钟内直接打包提交 4 个文件完整工程（含自定义内存池、侵入式链表、基准测试与 CMakeLists.txt），中间无任何 AI 提问或调试会话记录。",
+              "summary": "学生在实验工作台打开作业后 1 分钟内直接打包提交 4 个文件完整工程（含自定义内存池、侵入式链表、基准测试与 CMakeLists.txt），中间无任何 AI 提问或调试会话记录。",
               "turnId": null,
-              "quote": "（无 DSH 对话记录；提交代码中出现大一未讲授的 PoolAllocator 自由链表内存池与 Node** 二级指针写法）"
+              "quote": "（无过程对话记录；提交代码中出现大一未讲授的 PoolAllocator 自由链表内存池与 Node** 二级指针写法）"
             }
           ],
-          "referenceNote": "分析参考建议：该生 DSH 对话轮次 = 0、Token = 0，但 1 分钟内直接提交了包含自由链表内存池模板、侵入式链表与 CMake 构建的 4 文件超纲工程。建议按代码质量评分并标注【需老师复核】，课后口头抽问其源码细节。",
+          "referenceNote": "分析参考建议：该生 过程对话轮次 = 0、Token = 0，但 1 分钟内直接提交了包含自由链表内存池模板、侵入式链表与 CMake 构建的 4 文件超纲工程。建议按代码质量评分并标注【需老师复核】，课后口头抽问其源码细节。",
           "sessions": [],
           "artifacts": {
-            "summaryNote": "1 分钟内打包提交 4 文件自定义内存池与侵入式链表工程（含 CMakeLists.txt），无 DSH 过程会话记录。",
-            "repoUrl": "dsh://hust-cs102/2025001089/lab5-linkedlist",
+            "summaryNote": "1 分钟内打包提交 4 文件自定义内存池与侵入式链表工程（含 CMakeLists.txt），无过程会话记录。",
+            "repoUrl": "workspace://hust-cs102/2025001089/lab5-linkedlist",
             "commitSha": "00ff9921",
             "files": [
               {
@@ -4257,7 +4458,7 @@
                   "studentPrompt": "默认拷贝构造函数只做指针浅拷贝，两个对象析构时会 double free，所以我自己写了深拷贝分配新数组。",
                   "assistantReply": "完全正确！记住“三/五法则”：只要类里自己管了堆指针并写了 `~DynArray()`，就必须自定义拷贝构造和赋值运算符，给新对象单独 `new int[other.cap_]` 并拷贝元素。",
                   "aiActionSummary": "完全正确！记住“三/五法则”：只要类里自己管了堆指针并写了  ~DynArray() ，就必须自定义拷贝构造和赋值运算符，给新对象单独  new...",
-                  "toolSummary": "DSH 课程助教对话",
+                  "toolSummary": "课程助教对话",
                   "attachments": [],
                   "filesChanged": [
                     "src/DynArray.cpp"
@@ -4275,7 +4476,7 @@
                   "studentPrompt": "那赋值运算符 `operator=` 第一行加上 `if (this == &other) return *this;` 就够防止自赋值了吧？",
                   "assistantReply": "这一行是防止自赋值自毁的必备前提！不过除了防自赋值，还要再考虑一下：如果 `other` 的容量很大，后面 `new` 分配失败怎么办？",
                   "aiActionSummary": "这一行是防止自赋值自毁的必备前提！不过除了防自赋值，还要再考虑一下：如果  other  的容量很大，后面  new  分配失败怎么办？",
-                  "toolSummary": "DSH 课程助教对话",
+                  "toolSummary": "课程助教对话",
                   "attachments": [],
                   "filesChanged": [],
                   "citedRefs": [
@@ -4291,7 +4492,7 @@
                   "studentPrompt": "如果先 delete[] data_ 再 new，万一 new 抛 bad_alloc 原对象就坏了；我先申请新缓冲 `int* newBuf = new int[other.cap_];` 拷贝完再释放旧内存更安全。",
                   "assistantReply": "这正是强异常安全（Strong Exception Guarantee）的标准写法！就算 `new` 抛出 `std::bad_alloc`，`this->data_` 依然完好无损。顺便注意 `other.cap_ == 0` 时赋 `nullptr` 即可。",
                   "aiActionSummary": "这正是强异常安全（Strong Exception Guarantee）的标准写法！就算  new  抛出  std::bad_alloc ， ...",
-                  "toolSummary": "DSH 课程助教对话",
+                  "toolSummary": "课程助教对话",
                   "attachments": [],
                   "filesChanged": [
                     "src/DynArray.cpp"
@@ -4326,7 +4527,7 @@
           ],
           "artifacts": {
             "summaryNote": "完成深拷贝构造、异常安全赋值运算符及越界保护，ASan 验证无内存错误。",
-            "repoUrl": "dsh://hust-cs102/2025001018/lab4-dynarray",
+            "repoUrl": "workspace://hust-cs102/2025001018/lab4-dynarray",
             "commitSha": "f41289b0",
             "files": [
               {
@@ -4415,7 +4616,7 @@
                   "studentPrompt": "拷贝构造函数里如果直接写 data_ = other.data_ 就会和原对象共享同一块堆数组，析构两次必崩对吧？",
                   "assistantReply": "是的！两个对象析构时会先后对同一地址执行 `delete[]`，触发经典的 `double free`。深拷贝必须重新 `new` 一块独立空间并逐个复制元素。",
                   "aiActionSummary": "是的！两个对象析构时会先后对同一地址执行  delete[] ，触发经典的  double free 。深拷贝必须重新  new  一块独立空间...",
-                  "toolSummary": "DSH 课程助教对话",
+                  "toolSummary": "课程助教对话",
                   "attachments": [],
                   "filesChanged": [],
                   "citedRefs": [
@@ -4431,7 +4632,7 @@
                   "studentPrompt": "拷贝构造函数里我按 `other.cap_` 申请数组而不是 `other.size_`，这样拷贝后容量也和原对象一致，没问题吧？",
                   "assistantReply": "很合理！按 `other.cap_` 分配可以保留原对象的预留容量，减少后续立即 `pushBack` 时的重分配，循环复制时记得上限写 `i < size_` 即可。",
                   "aiActionSummary": "很合理！按  other.cap_  分配可以保留原对象的预留容量，减少后续立即  pushBack  时的重分配，循环复制时记得上限写  i ...",
-                  "toolSummary": "DSH 课程助教对话",
+                  "toolSummary": "课程助教对话",
                   "attachments": [],
                   "filesChanged": [
                     "src/DynArray.cpp"
@@ -4447,7 +4648,7 @@
                   "studentPrompt": "`operator=` 里我先判 `this == &other` 再先申请 `newBuf`、释放旧 `data_`，最后 `return *this;`，这样和深拷贝构造一样安全了吧？",
                   "assistantReply": "安全一致！既有自赋值防护又有异常安全保证。",
                   "aiActionSummary": "安全一致！既有自赋值防护又有异常安全保证。",
-                  "toolSummary": "DSH 课程助教对话",
+                  "toolSummary": "课程助教对话",
                   "attachments": [],
                   "filesChanged": [
                     "src/DynArray.cpp"
@@ -4480,7 +4681,7 @@
           ],
           "artifacts": {
             "summaryNote": "完成深拷贝构造函数、赋值运算符及下标越界检查。",
-            "repoUrl": "dsh://hust-cs102/2025001033/lab4-dynarray",
+            "repoUrl": "workspace://hust-cs102/2025001033/lab4-dynarray",
             "commitSha": "f41289b1",
             "files": [
               {
@@ -4569,7 +4770,7 @@
                   "studentPrompt": "我的 `operator=` 写了深拷贝，普通 `b = a;` 正常，为什么一测 `a = a;` 就报错？",
                   "assistantReply": "当 `a = a` 发生时，`this` 和 `&other` 指向同一个对象。如果你的第一行没有跳过自赋值，就会先把自己内部的 `data_` 给 `delete[]` 掉，接着又去读已经被释放的 `other.data_`！",
                   "aiActionSummary": "当  a = a  发生时， this  和  &other  指向同一个对象。如果你的第一行没有跳过自赋值，就会先把自己内部的  data_ ...",
-                  "toolSummary": "DSH 课程助教对话",
+                  "toolSummary": "课程助教对话",
                   "attachments": [],
                   "filesChanged": [],
                   "citedRefs": [
@@ -4585,7 +4786,7 @@
                   "studentPrompt": "那是不是因为 `other` 是 `const DynArray&`，传自己进来的时候地址和 `this` 一样？",
                   "assistantReply": "对的！引用就是别名，传 `a = a` 时 `&other == this`。所以在函数入口必须先写判断拦截掉自己赋给自己。",
                   "aiActionSummary": "对的！引用就是别名，传  a = a  时  &other == this 。所以在函数入口必须先写判断拦截掉自己赋给自己。",
-                  "toolSummary": "DSH 课程助教对话",
+                  "toolSummary": "课程助教对话",
                   "attachments": [],
                   "filesChanged": [],
                   "citedRefs": [],
@@ -4599,7 +4800,7 @@
                   "studentPrompt": "arr = arr 自己赋给自己时为什么会触发 ASan heap-use-after-free？是不是因为我先写了 `delete[] data_;`？",
                   "assistantReply": "正是这句导致的！把 `if (this == &other) return *this;` 放到 `operator=` 第一行就可以直接短路返回，不再误删自身数组。",
                   "aiActionSummary": "正是这句导致的！把  if (this == &other) return  this;  放到  operator=  第一行就可以直接短路返...",
-                  "toolSummary": "DSH 课程助教对话",
+                  "toolSummary": "课程助教对话",
                   "attachments": [],
                   "filesChanged": [
                     "src/DynArray.cpp"
@@ -4615,7 +4816,7 @@
                   "studentPrompt": "加上 `if (this == &other) return *this;` 之后，现在 `delete[] data_; data_ = new int[other.cap_];` 跑通了！",
                   "assistantReply": "自赋值崩溃已经消除了。进一步提醒：如果把 `new int[...]` 提前到 `delete[] data_` 之前，连内存不足异常也能一起防住。",
                   "aiActionSummary": "自赋值崩溃已经消除了。进一步提醒：如果把  new int[...]  提前到  delete[] data_  之前，连内存不足异常也能一起防...",
-                  "toolSummary": "DSH 课程助教对话",
+                  "toolSummary": "课程助教对话",
                   "attachments": [],
                   "filesChanged": [
                     "src/DynArray.cpp"
@@ -4648,7 +4849,7 @@
           ],
           "artifacts": {
             "summaryNote": "补齐自赋值判等与基本越界检查，消除 ASan 报错。",
-            "repoUrl": "dsh://hust-cs102/2025001057/lab4-dynarray",
+            "repoUrl": "workspace://hust-cs102/2025001057/lab4-dynarray",
             "commitSha": "f41289b2",
             "files": [
               {
@@ -4737,7 +4938,7 @@
                   "studentPrompt": "按值传入 DynArray 形参时为什么会调用拷贝构造函数而不是赋值运算符？",
                   "assistantReply": "因为形参是一个正在被创建的新对象，凡是“从无到有初始化一个新对象”（包括 `DynArray b = a;` 和按值传参）都走拷贝构造函数；只有两个都已经存在的对象执行 `b = a;` 时才走 `operator=`。",
                   "aiActionSummary": "因为形参是一个正在被创建的新对象，凡是“从无到有初始化一个新对象”（包括  DynArray b = a;  和按值传参）都走拷贝构造函数；只有...",
-                  "toolSummary": "DSH 课程助教对话",
+                  "toolSummary": "课程助教对话",
                   "attachments": [],
                   "filesChanged": [],
                   "citedRefs": [
@@ -4753,7 +4954,7 @@
                   "studentPrompt": "那我在 `at(std::size_t idx)` 里判断 `if (idx >= size_) throw std::out_of_range(...)`，负下标传进来会怎么样？",
                   "assistantReply": "`std::size_t` 是无符号类型，负数实参隐式转换后会变成极大的正整数，因此 `idx >= size_` 也会直接拦截并抛异常；不过注意在调用方还是尽量避免负数传参。",
                   "aiActionSummary": "std::size_t  是无符号类型，负数实参隐式转换后会变成极大的正整数，因此  idx  = size_  也会直接拦截并抛异常；不过注意...",
-                  "toolSummary": "DSH 课程助教对话",
+                  "toolSummary": "课程助教对话",
                   "attachments": [],
                   "filesChanged": [
                     "src/DynArray.cpp"
@@ -4769,7 +4970,7 @@
                   "studentPrompt": "我按课件把 `operator=` 也加上了 `if (this == &other)` 和先申请新数组，这样拷贝与赋值就齐了吧？",
                   "assistantReply": "核心的深拷贝构造、赋值运算符和析构 `delete[]` 已经完整对称了，再运行一组扩容后拷贝的测试验证一下即可。",
                   "aiActionSummary": "核心的深拷贝构造、赋值运算符和析构  delete[]  已经完整对称了，再运行一组扩容后拷贝的测试验证一下即可。",
-                  "toolSummary": "DSH 课程助教对话",
+                  "toolSummary": "课程助教对话",
                   "attachments": [],
                   "filesChanged": [
                     "src/DynArray.cpp"
@@ -4785,7 +4986,7 @@
                   "studentPrompt": "常规测试和越界抛异常都过了，我先交这一版。",
                   "assistantReply": "好的，建议后续有空再补一组连续扩容边界测试。",
                   "aiActionSummary": "好的，建议后续有空再补一组连续扩容边界测试。",
-                  "toolSummary": "DSH 课程助教对话",
+                  "toolSummary": "课程助教对话",
                   "attachments": [],
                   "filesChanged": [
                     "include/DynArray.h",
@@ -4802,7 +5003,7 @@
           ],
           "artifacts": {
             "summaryNote": "完成 DynArray 深拷贝构造、赋值运算符及下标越界校验。",
-            "repoUrl": "dsh://hust-cs102/2025001074/lab4-dynarray",
+            "repoUrl": "workspace://hust-cs102/2025001074/lab4-dynarray",
             "commitSha": "f41289b3",
             "files": [
               {
@@ -4891,7 +5092,7 @@
                   "studentPrompt": "我不想在 `operator=` 里把深拷贝循环写两遍，能不能直接复用了拷贝构造函数？",
                   "assistantReply": "当然可以！这正是经典的 **copy-and-swap** 惯用法：复用拷贝构造函数生成临时副本，再交换指针与大小，让临时副本析构自动带走旧内存。",
                   "aiActionSummary": "当然可以！这正是经典的  copy-and-swap  惯用法：复用拷贝构造函数生成临时副本，再交换指针与大小，让临时副本析构自动带走旧内存。...",
-                  "toolSummary": "DSH 课程助教对话",
+                  "toolSummary": "课程助教对话",
                   "attachments": [],
                   "filesChanged": [],
                   "citedRefs": [
@@ -4907,7 +5108,7 @@
                   "studentPrompt": "在 `operator=(const DynArray& other)` 里面写 `DynArray tmp(other); std::swap(data_, tmp.data_); std::swap(size_, tmp.size_); std::swap(cap_, tmp.cap_); return *this;`，这样是不是天然防自赋值和异常安全？",
                   "assistantReply": "完全正确！`tmp(other)` 若抛异常不会动到 `*this`，而自赋值时 `tmp` 会先完整复制一份再交换释放旧块，语义无懈可击。",
                   "aiActionSummary": "完全正确！ tmp(other)  若抛异常不会动到  this ，而自赋值时  tmp  会先完整复制一份再交换释放旧块，语义无懈可击。",
-                  "toolSummary": "DSH 课程助教对话",
+                  "toolSummary": "课程助教对话",
                   "attachments": [],
                   "filesChanged": [
                     "src/DynArray.cpp"
@@ -4940,7 +5141,7 @@
           ],
           "artifacts": {
             "summaryNote": "采用 copy-and-swap 完成动态数组赋值并跑通 ASan 自测。",
-            "repoUrl": "dsh://hust-cs102/2025001089/lab4-dynarray",
+            "repoUrl": "workspace://hust-cs102/2025001089/lab4-dynarray",
             "commitSha": "f41289b4",
             "files": [
               {
@@ -5029,7 +5230,7 @@
                   "studentPrompt": "我先列了 4 组边界用例：空数组拷贝、单元素扩容、自赋值、越界抛异常，准备边写边测。",
                   "assistantReply": "测试驱动的习惯非常好！先把空数组和自赋值边界列出来，能避免漏掉极端情况。",
                   "aiActionSummary": "测试驱动的习惯非常好！先把空数组和自赋值边界列出来，能避免漏掉极端情况。",
-                  "toolSummary": "DSH 课程助教对话",
+                  "toolSummary": "课程助教对话",
                   "attachments": [],
                   "filesChanged": [],
                   "citedRefs": [],
@@ -5043,7 +5244,7 @@
                   "studentPrompt": "如果原 DynArray 的 cap_ == 0 且 data_ == nullptr，深拷贝构造函数直接跳过 new 保留 nullptr 更安全对吧？",
                   "assistantReply": "完全正确！置为 `nullptr` 后，后续 `delete[] nullptr` 在 C++ 中也是标准空操作，还能避免 `new int[0]` 的语义混乱。",
                   "aiActionSummary": "完全正确！置为  nullptr  后，后续  delete[] nullptr  在 C++ 中也是标准空操作，还能避免  new int[0...",
-                  "toolSummary": "DSH 课程助教对话",
+                  "toolSummary": "课程助教对话",
                   "attachments": [],
                   "filesChanged": [
                     "src/DynArray.cpp"
@@ -5059,7 +5260,7 @@
                   "studentPrompt": "赋值运算符我也加了 `other.cap_ > 0 ? new int[other.cap_] : nullptr` 和先申后删，这样空数组互相赋值也没问题了吧？",
                   "assistantReply": "是的，`other.cap_ == 0` 的空对象互相赋值、或非空对象赋为空对象都会干净释放旧缓冲并置空 `data_`。",
                   "aiActionSummary": "是的， other.cap_ == 0  的空对象互相赋值、或非空对象赋为空对象都会干净释放旧缓冲并置空  data_ 。",
-                  "toolSummary": "DSH 课程助教对话",
+                  "toolSummary": "课程助教对话",
                   "attachments": [],
                   "filesChanged": [
                     "src/DynArray.cpp"
@@ -5092,7 +5293,7 @@
           ],
           "artifacts": {
             "summaryNote": "完成深拷贝构造（含 cap==0 边界）与异常安全赋值测试。",
-            "repoUrl": "dsh://hust-cs102/2025001098/lab4-dynarray",
+            "repoUrl": "workspace://hust-cs102/2025001098/lab4-dynarray",
             "commitSha": "f41289b5",
             "files": [
               {
@@ -5181,7 +5382,7 @@
                   "studentPrompt": "我写好深拷贝和析构后，普通编译运行没崩，但一开 `-fsanitize=address` 就报错退出了，这是不是内存泄漏？",
                   "assistantReply": "不一定只是泄漏，先看 ASan 打印的红色错误类型标题：如果是 `alloc-dealloc-mismatch`，往往是申请和释放运算符没配对。你把报错第一行和析构函数贴给我看看？",
                   "aiActionSummary": "不一定只是泄漏，先看 ASan 打印的红色错误类型标题：如果是  alloc-dealloc-mismatch ，往往是申请和释放运算符没配对。...",
-                  "toolSummary": "DSH 课程助教对话",
+                  "toolSummary": "课程助教对话",
                   "attachments": [],
                   "filesChanged": [],
                   "citedRefs": [],
@@ -5195,7 +5396,7 @@
                   "studentPrompt": "ASan 报 `alloc-dealloc-mismatch (operator new [] vs operator delete)`，是因为析构里我写成了 `delete data_;` 少了 `[]` 对吧？",
                   "assistantReply": "定位非常精准！用 `new int[...]` 申请的动态数组必须配对使用 `delete[] data_;`，否则在 C++ 中属于未定义行为（尤其是数组释放器不会按数组元信息正确回收）。",
                   "aiActionSummary": "定位非常精准！用  new int[...]  申请的动态数组必须配对使用  delete[] data_; ，否则在 C++ 中属于未定义行为...",
-                  "toolSummary": "DSH 课程助教对话",
+                  "toolSummary": "课程助教对话",
                   "attachments": [],
                   "filesChanged": [
                     "src/DynArray.cpp"
@@ -5211,7 +5412,7 @@
                   "studentPrompt": "把析构和 `reserve` 里的 `delete` 全改成 `delete[]` 之后，ASan 绿了！",
                   "assistantReply": "很好，`new[]` 配 `delete[]`、`new` 配 `delete` 是必须严格成对遵守的规则。",
                   "aiActionSummary": "很好， new[]  配  delete[] 、 new  配  delete  是必须严格成对遵守的规则。",
-                  "toolSummary": "DSH 课程助教对话",
+                  "toolSummary": "课程助教对话",
                   "attachments": [],
                   "filesChanged": [
                     "src/DynArray.cpp"
@@ -5244,7 +5445,7 @@
           ],
           "artifacts": {
             "summaryNote": "修复 delete[] 匹配告警并完成全部深拷贝与越界测试。",
-            "repoUrl": "dsh://hust-cs102/2025001104/lab4-dynarray",
+            "repoUrl": "workspace://hust-cs102/2025001104/lab4-dynarray",
             "commitSha": "f41289b6",
             "files": [
               {
@@ -5349,7 +5550,7 @@
           "name": "顾泽楷",
           "className": "软工 2401 班",
           "statusText": "进行中（草稿）",
-          "lastActiveNote": "DSH 已有 2 个进行中会话（待跑并发压测）"
+          "lastActiveNote": "工作台已有 2 个进行中会话（待跑并发压测）"
         },
         {
           "studentId": "u_se_2",
@@ -5502,7 +5703,7 @@
                   "studentPrompt": "并发测试如果只用 `ThreadPoolExecutor` 循环提交任务，先提交的线程跑完了后面的还没启动，怎么保证 50 个线程同毫秒抢跑？",
                   "assistantReply": "可以在每个工作线程内部先调用 `barrier.wait()`（初始化 `threading.Barrier(50)`），让全部 50 个线程在起跑线对齐后再同时冲入 `grab_ticket`。",
                   "aiActionSummary": "可以在每个工作线程内部先调用  barrier.wait() （初始化  threading.Barrier(50) ），让全部 50 个线程在...",
-                  "toolSummary": "DSH 课程助教对话",
+                  "toolSummary": "课程助教对话",
                   "attachments": [],
                   "filesChanged": [],
                   "citedRefs": [],
@@ -5532,7 +5733,7 @@
           ],
           "artifacts": {
             "summaryNote": "完成基于条件原子扣减与联合唯一幂等键的秒杀抢票核心服务，通过 50 线程 Barrier 并发压测及重放幂等校验。",
-            "repoUrl": "dsh://hust-se308/2024001082/lab3-seckill",
+            "repoUrl": "workspace://hust-se308/2024001082/lab3-seckill",
             "commitSha": "8f3c91a4",
             "files": [
               {
@@ -5635,7 +5836,7 @@
                   "studentPrompt": "并发压测时偶尔报 `deadlock detected` 或锁等待超时，明明两条 SQL 都在 `with conn:` 里为什么会互相卡死？",
                   "assistantReply": "并发事务并不一定只卡在单条语句上，更常见的是两个事务持有资源顺序相反形成环路等待。建议打开数据库锁等待日志看看两个并发事务分别先锁了哪张表。",
                   "aiActionSummary": "并发事务并不一定只卡在单条语句上，更常见的是两个事务持有资源顺序相反形成环路等待。建议打开数据库锁等待日志看看两个并发事务分别先锁了哪张表。",
-                  "toolSummary": "DSH 课程助教对话",
+                  "toolSummary": "课程助教对话",
                   "attachments": [],
                   "filesChanged": [],
                   "citedRefs": [],
@@ -5667,7 +5868,7 @@
                   "studentPrompt": "我改成用 `version` 字段做 CAS 乐观锁：`WHERE id=? AND version=? AND stock>0`，如果并发冲突返回 `rowcount == 0`，重试几次合适？",
                   "assistantReply": "一般设置有限重试 `for attempt in range(3)` 并区分「已售罄（`stock <= 0`）」与「版本冲突（`rowcount == 0`）」，避免售罄后空转浪费算力。",
                   "aiActionSummary": "一般设置有限重试  for attempt in range(3)  并区分「已售罄（ stock <= 0 ）」与「版本冲突（ rowcoun...",
-                  "toolSummary": "DSH 课程助教对话",
+                  "toolSummary": "课程助教对话",
                   "attachments": [],
                   "filesChanged": [
                     "app/seckill.py"
@@ -5683,7 +5884,7 @@
                   "studentPrompt": "重放时直接返回已有记录是不是比抛 409 更符合前端超时重试预期？",
                   "assistantReply": "是的，客户端弱网超时重发同一 `request_id` 期望拿到第一次下单的结果（幂等语义），回查并返回 `{'ok': True, 'order_id': ..., 'idempotent_hit': True}` 最合理。",
                   "aiActionSummary": "是的，客户端弱网超时重发同一  request_id  期望拿到第一次下单的结果（幂等语义），回查并返回  {'ok': True, 'orde...",
-                  "toolSummary": "DSH 课程助教对话",
+                  "toolSummary": "课程助教对话",
                   "attachments": [],
                   "filesChanged": [
                     "app/seckill.py"
@@ -5715,7 +5916,7 @@
           ],
           "artifacts": {
             "summaryNote": "使用 CAS 乐观锁与统一资源加锁顺序完成抢票服务。",
-            "repoUrl": "dsh://hust-se308/2024001019/lab3-seckill",
+            "repoUrl": "workspace://hust-se308/2024001019/lab3-seckill",
             "commitSha": "4c10be72",
             "files": [
               {
@@ -5811,7 +6012,7 @@
                   "studentPrompt": "我在一个事务里先 `UPDATE` 扣库存再 `INSERT` 订单，并发的时候老报 `UNIQUE constraint failed` 怎么处理？",
                   "assistantReply": "把 `INSERT` 放进 `try ... except IntegrityError:` 捕获冲突，触发冲突时回滚当前事务再回查首笔订单即可。",
                   "aiActionSummary": "把  INSERT  放进  try ... except IntegrityError:  捕获冲突，触发冲突时回滚当前事务再回查首笔订单即可...",
-                  "toolSummary": "DSH 课程助教对话",
+                  "toolSummary": "课程助教对话",
                   "attachments": [],
                   "filesChanged": [],
                   "citedRefs": [],
@@ -5825,7 +6026,7 @@
                   "studentPrompt": "我加了 `try ... except IntegrityError:` 之后，为什么在 `except` 里继续 `SELECT` 还是报事务状态错误？",
                   "assistantReply": "因为异常发生时你的事务正处于失败中止态（aborted），如果还没退出事务块做 `rollback()` 就直接发下一条 `SELECT`，数据库会拒绝执行。",
                   "aiActionSummary": "因为异常发生时你的事务正处于失败中止态（aborted），如果还没退出事务块做  rollback()  就直接发下一条  SELECT ，数据...",
-                  "toolSummary": "DSH 课程助教对话",
+                  "toolSummary": "课程助教对话",
                   "attachments": [],
                   "filesChanged": [],
                   "citedRefs": [],
@@ -5853,7 +6054,7 @@
                   "studentPrompt": "可我不想改外层缩进，如果我每写完一条 SQL 就 `conn.commit()` 一次，是不是就不会卡在异常事务里了？",
                   "assistantReply": "千万注意：把「扣减库存」和「写入订单」拆成两次独立的 `commit()` 会破坏原子性——一旦扣库存提交成功、后面写订单前进程崩溃或异常，库存就永久少扣了。",
                   "aiActionSummary": "千万注意：把「扣减库存」和「写入订单」拆成两次独立的  commit()  会破坏原子性——一旦扣库存提交成功、后面写订单前进程崩溃或异常，库存...",
-                  "toolSummary": "DSH 课程助教对话",
+                  "toolSummary": "课程助教对话",
                   "attachments": [],
                   "filesChanged": [],
                   "citedRefs": [],
@@ -5883,7 +6084,7 @@
                   "studentPrompt": "基础抢票脚本能跑通不报错了，先交这一版。",
                   "assistantReply": "已保存当前版本，教师复核时可能会重点关注双 `commit()` 补偿的并发隐患。",
                   "aiActionSummary": "已保存当前版本，教师复核时可能会重点关注双  commit()  补偿的并发隐患。",
-                  "toolSummary": "DSH 课程助教对话",
+                  "toolSummary": "课程助教对话",
                   "attachments": [],
                   "filesChanged": [
                     "schema.sql",
@@ -5900,7 +6101,7 @@
           ],
           "artifacts": {
             "summaryNote": "通过两次 commit + 异常补偿跑通主流程，存在并发竞态隐患。",
-            "repoUrl": "dsh://hust-se308/2024001105/lab3-seckill",
+            "repoUrl": "workspace://hust-se308/2024001105/lab3-seckill",
             "commitSha": "e9a4112c",
             "files": [
               {
@@ -6022,7 +6223,7 @@
                   "studentPrompt": "能跑出结果不报错就行了，加上几行注释我直接交了。",
                   "assistantReply": "已记录当前代码快照（缺少数据库唯一约束与 `threading.Barrier` 并发压测），建议补充并发测试后再提交。",
                   "aiActionSummary": "已记录当前代码快照（缺少数据库唯一约束与  threading.Barrier  并发压测），建议补充并发测试后再提交。",
-                  "toolSummary": "DSH 课程助教对话",
+                  "toolSummary": "课程助教对话",
                   "attachments": [],
                   "filesChanged": [
                     "app/seckill.py"
@@ -6038,7 +6239,7 @@
           ],
           "artifacts": {
             "summaryNote": "简易实现，内存字典去重，缺少唯一约束与并发压测。",
-            "repoUrl": "dsh://hust-se308/2024001066/lab3-seckill",
+            "repoUrl": "workspace://hust-se308/2024001066/lab3-seckill",
             "commitSha": "11b7f20a",
             "files": [
               {
@@ -6077,7 +6278,7 @@
             "activeDurationMinutes": 1,
             "maxSameTopicRepeatAsk": 0,
             "promptSimilarityToTitle": 0,
-            "hasSelfHypothesis": "无 DSH 对话记录",
+            "hasSelfHypothesis": "无过程对话记录",
             "sessionsCount": 0,
             "turnsCount": 0,
             "filesChangedCount": 3,
@@ -6102,16 +6303,16 @@
             {
               "stageLabel": "仅记录到直接提交事件",
               "timeSpan": "13:00 - 13:01",
-              "summary": "打开作业后 1 分钟内一次性提交 3 个企业级封装文件，DSH 对话记录为 0。",
+              "summary": "打开作业后 1 分钟内一次性提交 3 个企业级封装文件，实验对话记录为 0。",
               "turnId": null,
-              "quote": "（无 DSH 交互记录）"
+              "quote": "（无交互记录）"
             }
           ],
           "referenceNote": "分析参考建议：无过程对话与调试记录却直接提交含 Redis Lua 分布式锁的成品工程，建议安排面询核实代码理解度。",
           "sessions": [],
           "artifacts": {
             "summaryNote": "1 分钟内打包提交 3 文件企业级成品代码（含 Redis 分布式锁封装）。",
-            "repoUrl": "dsh://hust-se308/2024001118/lab3-seckill",
+            "repoUrl": "workspace://hust-se308/2024001118/lab3-seckill",
             "commitSha": "00dead99",
             "files": [
               {
@@ -6214,7 +6415,7 @@
                   "studentPrompt": "常规幂等只记录下单成功的订单号，但如果某张票刚好卖完，客户端带同一 `request_id` 重试怎么防止之后刚好有人退票被意外抢走？",
                   "assistantReply": "这个问题切中了幂等终态建模的关键！把 `request_id` 的结果当成一次状态机落盘，无论是成功还是失败终态都需要记录下来。",
                   "aiActionSummary": "这个问题切中了幂等终态建模的关键！把  request_id  的结果当成一次状态机落盘，无论是成功还是失败终态都需要记录下来。",
-                  "toolSummary": "DSH 课程助教对话",
+                  "toolSummary": "课程助教对话",
                   "attachments": [],
                   "filesChanged": [],
                   "citedRefs": [],
@@ -6244,7 +6445,7 @@
                   "studentPrompt": "如果在写 `idempotency_records` 时因为并发相同 `request_id` 冲突了怎么办？",
                   "assistantReply": "与 `orders` 一样，捕获 `IntegrityError` 退出当前事务块让其回滚，然后从 `idempotency_records` 回查既有终态返回即可。",
                   "aiActionSummary": "与  orders  一样，捕获  IntegrityError  退出当前事务块让其回滚，然后从  idempotency_records  ...",
-                  "toolSummary": "DSH 课程助教对话",
+                  "toolSummary": "课程助教对话",
                   "attachments": [],
                   "filesChanged": [
                     "app/seckill.py"
@@ -6276,7 +6477,7 @@
                   "studentPrompt": "全部测试绿色通过，整理好 3 个文件准备提交。",
                   "assistantReply": "状态机与终态幂等表设计完整严谨，并发测试全部通过，可以提交。",
                   "aiActionSummary": "状态机与终态幂等表设计完整严谨，并发测试全部通过，可以提交。",
-                  "toolSummary": "DSH 课程助教对话",
+                  "toolSummary": "课程助教对话",
                   "attachments": [],
                   "filesChanged": [
                     "app/seckill.py"
@@ -6292,7 +6493,7 @@
           ],
           "artifacts": {
             "summaryNote": "单 SQL 原子扣减 + 终态幂等表实现，覆盖售罄重放边界。",
-            "repoUrl": "dsh://hust-se308/2024001031/lab3-seckill",
+            "repoUrl": "workspace://hust-se308/2024001031/lab3-seckill",
             "commitSha": "7a29c01d",
             "files": [
               {
@@ -6396,7 +6597,7 @@
           "name": "顾泽楷",
           "className": "软工 2401 班",
           "statusText": "进行中（草稿）",
-          "lastActiveNote": "已在 DSH 开启实验 4 工作区"
+          "lastActiveNote": "已在实验工作台开启实验 4 工作区"
         },
         {
           "studentId": "u_se_4_2",
@@ -6404,7 +6605,7 @@
           "name": "张明远",
           "className": "软工 2401 班",
           "statusText": "进行中（草稿）",
-          "lastActiveNote": "DSH 正在调试 Redis + Lua 令牌补充逻辑"
+          "lastActiveNote": "实验工作台 正在调试 Redis + Lua 令牌补充逻辑"
         },
         {
           "studentId": "u_se_4_3",
@@ -6412,7 +6613,7 @@
           "name": "李思涵",
           "className": "软工 2401 班",
           "statusText": "已关联未开始",
-          "lastActiveNote": "已在 DSH 收到实验 4，尚未开始"
+          "lastActiveNote": "已在实验工作台收到实验 4，尚未开始"
         },
         {
           "studentId": "u_se_4_4",
@@ -6420,7 +6621,7 @@
           "name": "林晓雯",
           "className": "软工 2401 班",
           "statusText": "已关联未开始",
-          "lastActiveNote": "已在 DSH 收到实验 4，尚未开始"
+          "lastActiveNote": "已在实验工作台收到实验 4，尚未开始"
         },
         {
           "studentId": "u_se_4_5",
@@ -6532,7 +6733,7 @@
           "name": "唐语桐",
           "className": "电类 2504 班",
           "statusText": "进行中（草稿）",
-          "lastActiveNote": "DSH 已有 1 个调试会话（未提交）"
+          "lastActiveNote": "工作台已有 1 个调试会话（未提交）"
         },
         {
           "studentId": "u_c_1",
@@ -6540,7 +6741,7 @@
           "name": "宋宇航",
           "className": "电类 2504 班",
           "statusText": "已关联未开始",
-          "lastActiveNote": "DSH 尚无实验 6 会话记录"
+          "lastActiveNote": "工作台尚无实验 6 会话记录"
         }
       ],
       "submissions": [
@@ -6620,7 +6821,7 @@
                   "studentPrompt": "如果调用方传 `dst_cap == 0` 给 `safe_str_copy`，直接写 `dst[dst_cap - 1]` 会发生 `size_t` 下溢越界吧？",
                   "assistantReply": "完全正确！`size_t` 是无符号整数，`0 - 1` 会回绕成一个天文数字。所以在入口第一行必须先判断 `if (dst == NULL || src == NULL || dst_cap == 0) return -1;`。",
                   "aiActionSummary": "完全正确！ size_t  是无符号整数， 0 - 1  会回绕成一个天文数字。所以在入口第一行必须先判断  if (dst == NULL |...",
-                  "toolSummary": "DSH 课程助教对话",
+                  "toolSummary": "课程助教对话",
                   "attachments": [],
                   "filesChanged": [],
                   "citedRefs": [
@@ -6636,7 +6837,7 @@
                   "studentPrompt": "我查课件看到 `strncpy` 源串超长时不会自动补 `'\\0'`，所以我自己封装了一个 `safe_str_copy` 用 `memcpy` 拷贝并用 `dst[copy_len] = '\\0'` 强制末尾封口。",
                   "assistantReply": "避开 `strncpy` 经典陷阱非常到位！当源串长度 `n >= dst_cap` 时返回 `1` 提示发生截断，正常返回 `0`，接口语义也很清晰。",
                   "aiActionSummary": "避开  strncpy  经典陷阱非常到位！当源串长度  n  = dst_cap  时返回  1  提示发生截断，正常返回  0 ，接口语义也...",
-                  "toolSummary": "DSH 课程助教对话",
+                  "toolSummary": "课程助教对话",
                   "attachments": [],
                   "filesChanged": [
                     "src/strbuf.c"
@@ -6654,7 +6855,7 @@
                   "studentPrompt": "写动态扩容时不能直接写 `sb->data = realloc(sb->data, new_cap)`，万一扩容失败返回 `NULL` 原来的块就丢了！",
                   "assistantReply": "非常扎实！必须用临时指针 `char *tmp = (char *)realloc(sb->data, new_cap);` 先接管返回值，确认 `tmp != NULL` 后再更新 `sb->data = tmp;`。",
                   "aiActionSummary": "非常扎实！必须用临时指针  char  tmp = (char  )realloc(sb- data, new_cap);  先接管返回值，确认...",
-                  "toolSummary": "DSH 课程助教对话",
+                  "toolSummary": "课程助教对话",
                   "attachments": [],
                   "filesChanged": [
                     "src/strbuf.c"
@@ -6670,7 +6871,7 @@
                   "studentPrompt": "我还补了 `dup_safe`，先算 `strlen(s)` 再 `malloc(len + 1)` 拷完末尾填 `'\\0'`。",
                   "assistantReply": "注意检查 `s == NULL` 与 `malloc` 返回 `NULL` 的保护，逻辑很稳健。",
                   "aiActionSummary": "注意检查  s == NULL  与  malloc  返回  NULL  的保护，逻辑很稳健。",
-                  "toolSummary": "DSH 课程助教对话",
+                  "toolSummary": "课程助教对话",
                   "attachments": [],
                   "filesChanged": [
                     "src/strbuf.c"
@@ -6703,7 +6904,7 @@
           ],
           "artifacts": {
             "summaryNote": "完成 C 安全字符串拷贝与安全扩容封装，-Werror 与 ASan 自测无越界与泄漏。",
-            "repoUrl": "dsh://hust-cs101/2025002021/lab6-strbuf",
+            "repoUrl": "workspace://hust-cs101/2025002021/lab6-strbuf",
             "commitSha": "c19a44b1",
             "files": [
               {
@@ -6799,7 +7000,7 @@
                   "studentPrompt": "为什么我用 `malloc(strlen(s))` 复制完字符串后，`printf` 打印末尾总是带乱码甚至偶发越界崩溃？",
                   "assistantReply": "`strlen(s)` 统计的是有效字符数，**不包含**末尾占 1 字节的 `'\\0'`。先用 GDB 跑一遍看看越界具体停在哪一行？",
                   "aiActionSummary": "strlen(s)  统计的是有效字符数， 不包含 末尾占 1 字节的  '\\0' 。先用 GDB 跑一遍看看越界具体停在哪一行？",
-                  "toolSummary": "DSH 课程助教对话",
+                  "toolSummary": "课程助教对话",
                   "attachments": [],
                   "filesChanged": [],
                   "citedRefs": [
@@ -6833,7 +7034,7 @@
                   "studentPrompt": "另外 `strncpy(dst, src, dst_cap - 1)` 遇到长字符串时也不会自动填 `'\\0'` 对吧？",
                   "assistantReply": "对的，只要源串长度大于等于限长，`strncpy` 就不会补 `'\\0'`，因此拷贝结束后必须手动补 `dst[copy_len] = '\\0';`。",
                   "aiActionSummary": "对的，只要源串长度大于等于限长， strncpy  就不会补  '\\0' ，因此拷贝结束后必须手动补  dst[copy_len] = '\\0'...",
-                  "toolSummary": "DSH 课程助教对话",
+                  "toolSummary": "课程助教对话",
                   "attachments": [],
                   "filesChanged": [],
                   "citedRefs": [],
@@ -6847,7 +7048,7 @@
                   "studentPrompt": "加上 `dst[copy_len] = '\\0'` 后再跑乱码和栈溢出警告全没了。",
                   "assistantReply": "边界封口已经干净修复！记得把 `dup_safe` 里的 `len + 1` 也一并复测一遍。",
                   "aiActionSummary": "边界封口已经干净修复！记得把  dup_safe  里的  len + 1  也一并复测一遍。",
-                  "toolSummary": "DSH 课程助教对话",
+                  "toolSummary": "课程助教对话",
                   "attachments": [],
                   "filesChanged": [
                     "src/strbuf.c"
@@ -6880,7 +7081,7 @@
           ],
           "artifacts": {
             "summaryNote": "通过 GDB 堆栈定位修复 malloc(strlen + 1) 与 strncpy 封口越界问题。",
-            "repoUrl": "dsh://hust-cs101/2025002048/lab6-strbuf",
+            "repoUrl": "workspace://hust-cs101/2025002048/lab6-strbuf",
             "commitSha": "e21b7a09",
             "files": [
               {
@@ -7024,7 +7225,7 @@
                   "studentPrompt": "通过 `Shape*` 释放派生类 `RectShape` 时，只要基类写了 `virtual ~Shape() = default;` 就能触发完整析构链对吧？",
                   "assistantReply": "完全正确！基类析构加了 `virtual` 后，通过基类指针 `delete` 会动态派发到派生类析构函数，再自动逆序调用基类析构。",
                   "aiActionSummary": "完全正确！基类析构加了  virtual  后，通过基类指针  delete  会动态派发到派生类析构函数，再自动逆序调用基类析构。",
-                  "toolSummary": "DSH 课程助教对话",
+                  "toolSummary": "课程助教对话",
                   "attachments": [],
                   "filesChanged": [
                     "include/Shape.h"
@@ -7042,7 +7243,7 @@
                   "studentPrompt": "`draw()` 和 `serialize()` 我都声明成了 `const` 纯虚函数，派生类也加了 `override`。",
                   "assistantReply": "规范合理！`override` 能在编译期拦截签名漏写 `const` 等隐蔽错误。",
                   "aiActionSummary": "规范合理！ override  能在编译期拦截签名漏写  const  等隐蔽错误。",
-                  "toolSummary": "DSH 课程助教对话",
+                  "toolSummary": "课程助教对话",
                   "attachments": [],
                   "filesChanged": [],
                   "citedRefs": [],
@@ -7056,7 +7257,7 @@
                   "studentPrompt": "如果序列化加载时读到损坏行，我先把已创建的对象全 `delete` 再返回错误码，不会漏掉吧？",
                   "assistantReply": "异常安全意识很强，清完已分配局部对象再返回能保证零泄漏。",
                   "aiActionSummary": "异常安全意识很强，清完已分配局部对象再返回能保证零泄漏。",
-                  "toolSummary": "DSH 课程助教对话",
+                  "toolSummary": "课程助教对话",
                   "attachments": [],
                   "filesChanged": [
                     "src/ShapeEditor.cpp"
@@ -7086,7 +7287,7 @@
           ],
           "artifacts": {
             "summaryNote": "完成抽象基类、多态绘制与虚析构 ASan 零泄漏验证。",
-            "repoUrl": "dsh://hust-cs109/2025001018/oop-final",
+            "repoUrl": "workspace://hust-cs109/2025001018/oop-final",
             "commitSha": "arch0018",
             "files": [
               {
@@ -7175,7 +7376,7 @@
                   "studentPrompt": "派生类重写 `serialize()` 时加上 `override` 可以在签名少写了 `const` 时直接编译报错对吧？",
                   "assistantReply": "是的，`override` 会让编译器校验基类是否存在完全同签名的虚函数，防止无意中变成名称隐藏。",
                   "aiActionSummary": "是的， override  会让编译器校验基类是否存在完全同签名的虚函数，防止无意中变成名称隐藏。",
-                  "toolSummary": "DSH 课程助教对话",
+                  "toolSummary": "课程助教对话",
                   "attachments": [],
                   "filesChanged": [
                     "include/Shape.h"
@@ -7191,7 +7392,7 @@
                   "studentPrompt": "`Shape` 基类析构加上 `virtual` 后，我用 `std::vector<Shape*>` 存图形指针统一 `delete` 安全吗？",
                   "assistantReply": "只要确保没有拷贝该指针容器且全部来自 `new`，遍历 `delete` 后清零容器就安全；如果改用智能指针会更省心。",
                   "aiActionSummary": "只要确保没有拷贝该指针容器且全部来自  new ，遍历  delete  后清零容器就安全；如果改用智能指针会更省心。",
-                  "toolSummary": "DSH 课程助教对话",
+                  "toolSummary": "课程助教对话",
                   "attachments": [],
                   "filesChanged": [],
                   "citedRefs": [],
@@ -7205,7 +7406,7 @@
                   "studentPrompt": "`serialize()` 导出文本格式用冒号分隔各属性，加载再拆字段还原，这样扩展新图形只要在工厂里加一个分支就行吧？",
                   "assistantReply": "扩展性很好，工厂模式配合纯虚序列化接口能保持主流程稳定。",
                   "aiActionSummary": "扩展性很好，工厂模式配合纯虚序列化接口能保持主流程稳定。",
-                  "toolSummary": "DSH 课程助教对话",
+                  "toolSummary": "课程助教对话",
                   "attachments": [],
                   "filesChanged": [
                     "src/ShapeEditor.cpp"
@@ -7235,7 +7436,7 @@
           ],
           "artifacts": {
             "summaryNote": "完成多态图形编辑器原型及序列化保存测试。",
-            "repoUrl": "dsh://hust-cs109/2025001033/oop-final",
+            "repoUrl": "workspace://hust-cs109/2025001033/oop-final",
             "commitSha": "arch0033",
             "files": [
               {
@@ -7324,7 +7525,7 @@
                   "studentPrompt": "我写了 `~Shape() = default;`，为什么运行结束 ASan 还是提示 `RectShape` 里的 `label_` 字符串泄漏了？",
                   "assistantReply": "当通过基类指针 `Shape* s` 调用 `delete s;` 时，如果基类析构函数前面没有 `virtual`，编译器只会做静态绑定，只调 `~Shape()` 而跳过派生类析构。",
                   "aiActionSummary": "当通过基类指针  Shape  s  调用  delete s;  时，如果基类析构函数前面没有  virtual ，编译器只会做静态绑定，只调...",
-                  "toolSummary": "DSH 课程助教对话",
+                  "toolSummary": "课程助教对话",
                   "attachments": [],
                   "filesChanged": [],
                   "citedRefs": [
@@ -7340,7 +7541,7 @@
                   "studentPrompt": "ASan 显示派生类里成员没释放，原来基类析构必须写成 `virtual ~Shape() = default;` 才会走虚表动态绑定啊！",
                   "assistantReply": "正是如此！加上 `virtual` 后，通过 `Shape*` 删除才能触发完整的“先派生、后基类”析构链。",
                   "aiActionSummary": "正是如此！加上  virtual  后，通过  Shape  删除才能触发完整的“先派生、后基类”析构链。",
-                  "toolSummary": "DSH 课程助教对话",
+                  "toolSummary": "课程助教对话",
                   "attachments": [],
                   "filesChanged": [
                     "include/Shape.h"
@@ -7370,7 +7571,7 @@
                   "studentPrompt": "基本绘制和序列化测试通过，交卷啦。",
                   "assistantReply": "好的，基础功能与虚析构均已就绪。",
                   "aiActionSummary": "好的，基础功能与虚析构均已就绪。",
-                  "toolSummary": "DSH 课程助教对话",
+                  "toolSummary": "课程助教对话",
                   "attachments": [],
                   "filesChanged": [
                     "src/ShapeEditor.cpp"
@@ -7386,7 +7587,7 @@
           ],
           "artifacts": {
             "summaryNote": "补齐基类 virtual ~Shape() 消除 ASan 内存泄漏。",
-            "repoUrl": "dsh://hust-cs109/2025001057/oop-final",
+            "repoUrl": "workspace://hust-cs109/2025001057/oop-final",
             "commitSha": "arch0057",
             "files": [
               {
@@ -7440,7 +7641,7 @@
         "highRepeatCount": 0,
         "zeroOrMinimalTraceCount": 0
       },
-      "objectiveReportSummary": "本实验为教学计划草稿，尚未向学生端 DSH 开放；正式发布后将同步至本班学生端 DSH。",
+      "objectiveReportSummary": "本实验为教学计划草稿，尚未向学生端 开放；正式发布后将同步至本班学生端。",
       "topicClusters": [],
       "behaviorDistribution": {
         "self_decompose": 0,
@@ -7449,7 +7650,7 @@
         "minimal_or_zero_trace": 0
       },
       "teachingSuggestions": [
-        "确认截止时间与 Starter 骨架后，点击「发布开放 →」即可同步至本班学生端 DSH。"
+        "确认截止时间与 Starter 骨架后，点击「发布开放 →」即可同步至本班学生端。"
       ],
       "unsubmittedStudents": [],
       "submissions": []
@@ -7486,7 +7687,7 @@
         "highRepeatCount": 0,
         "zeroOrMinimalTraceCount": 0
       },
-      "objectiveReportSummary": "本实验为教学计划草稿，尚未向学生端 DSH 开放；正式发布后将同步至本班学生端 DSH。",
+      "objectiveReportSummary": "本实验为教学计划草稿，尚未向学生端 开放；正式发布后将同步至本班学生端。",
       "topicClusters": [],
       "behaviorDistribution": {
         "self_decompose": 0,
@@ -7568,7 +7769,7 @@
           "name": "周致远",
           "className": "计科 2502 班",
           "statusText": "进行中（草稿）",
-          "lastActiveNote": "DSH 已有 1 个会话（正在排查 clear() ASan 报错）"
+          "lastActiveNote": "工作台已有 1 个会话（正在排查 clear() ASan 报错）"
         },
         {
           "studentId": "u_cppb_2",
@@ -7656,7 +7857,7 @@
                   "studentPrompt": "我准备用带 `dummyHead_` 和 `tail_` 的单链表实现 `pushBack` 和 `removeByValue`，这样空表初始时让 `tail_ = dummyHead_` 就行吧？",
                   "assistantReply": "是的！初始化 `dummyHead_ = new Node(0)` 后令 `tail_ = dummyHead_`，这样哪怕空表执行 `pushBack` 也能直接通过 `tail_->next = node;` 统一完成。",
                   "aiActionSummary": "是的！初始化  dummyHead_ = new Node(0)  后令  tail_ = dummyHead_ ，这样哪怕空表执行  push...",
-                  "toolSummary": "DSH 课程助教对话",
+                  "toolSummary": "课程助教对话",
                   "attachments": [],
                   "filesChanged": [],
                   "citedRefs": [],
@@ -7670,7 +7871,7 @@
                   "studentPrompt": "如果链表只有 1 个节点被删掉，prev 正好是 dummyHead_，这时 tail_ 必须指回 dummyHead_ 对吧？",
                   "assistantReply": "思路完全正确！只要满足 `if (victim == tail_) tail_ = prev;`，在单节点被删时 `prev` 就是 `dummyHead_`，`tail_` 自然自动复位。",
                   "aiActionSummary": "思路完全正确！只要满足  if (victim == tail_) tail_ = prev; ，在单节点被删时  prev  就是  dumm...",
-                  "toolSummary": "DSH 课程助教对话",
+                  "toolSummary": "课程助教对话",
                   "attachments": [],
                   "filesChanged": [
                     "src/LinkedList.cpp"
@@ -7686,7 +7887,7 @@
                   "studentPrompt": "写 `clear()` 时先保存 `Node* nxt = cur->next;` 再 `delete cur; cur = nxt;`，最后重设 `tail_ = dummyHead_;` 对吗？",
                   "assistantReply": "完全安全规范！先备份后继再释放节点彻底杜绝了 `use-after-free`，重设 `tail_` 也保证了清表后可继续安全插入。",
                   "aiActionSummary": "完全安全规范！先备份后继再释放节点彻底杜绝了  use-after-free ，重设  tail_  也保证了清表后可继续安全插入。",
-                  "toolSummary": "DSH 课程助教对话",
+                  "toolSummary": "课程助教对话",
                   "attachments": [],
                   "filesChanged": [
                     "src/LinkedList.cpp"
@@ -7718,7 +7919,7 @@
                   "studentPrompt": "我把头文件和实现拆成 `include/LinkedList.h` 和 `src/LinkedList.cpp`，准备提交啦。",
                   "assistantReply": "代码规范与边界回退均已核对清晰，ASan 零泄漏可以提交。",
                   "aiActionSummary": "代码规范与边界回退均已核对清晰，ASan 零泄漏可以提交。",
-                  "toolSummary": "DSH 课程助教对话",
+                  "toolSummary": "课程助教对话",
                   "attachments": [],
                   "filesChanged": [
                     "include/LinkedList.h",
@@ -7735,7 +7936,7 @@
           ],
           "artifacts": {
             "summaryNote": "完成带哑元头节点单链表全套操作并通过 ASan 零泄漏验证。",
-            "repoUrl": "dsh://hust-cs102b/2025001201/lab5-linkedlist",
+            "repoUrl": "workspace://hust-cs102b/2025001201/lab5-linkedlist",
             "commitSha": "b310e8a4",
             "files": [
               {
@@ -7831,7 +8032,7 @@
                   "studentPrompt": "我写 `clear()` 时用 `while (cur != nullptr) { delete cur; cur = cur->next; }`，为什么 ASan 直接报 heap-use-after-free？",
                   "assistantReply": "因为 `delete cur;` 已经把节点还给堆管理器，下一句 `cur->next` 又去读取这块已释放内存里的字段。想想怎么在 `delete` 之前先把下一节点地址保住？",
                   "aiActionSummary": "因为  delete cur;  已经把节点还给堆管理器，下一句  cur- next  又去读取这块已释放内存里的字段。想想怎么在  dele...",
-                  "toolSummary": "DSH 课程助教对话",
+                  "toolSummary": "课程助教对话",
                   "attachments": [
                     "ASan报错截图.png"
                   ],
@@ -7849,7 +8050,7 @@
                   "studentPrompt": "还是报 heap-use-after-free，你直接告诉我 while 循环这三行怎么排顺序吧。",
                   "assistantReply": "不能直接发成品代码，请你画两个相邻方框分别代表节点 A 和 B：在毁掉盒子 A 之前，必须先把写着 B 地址的指针抄到临时变量 `nxt` 里，再毁掉 A，最后让 `cur = nxt`。",
                   "aiActionSummary": "不能直接发成品代码，请你画两个相邻方框分别代表节点 A 和 B：在毁掉盒子 A 之前，必须先把写着 B 地址的指针抄到临时变量...",
-                  "toolSummary": "DSH 课程助教对话",
+                  "toolSummary": "课程助教对话",
                   "attachments": [],
                   "filesChanged": [],
                   "citedRefs": [],
@@ -7863,7 +8064,7 @@
                   "studentPrompt": "那是不是先 `Node* nxt = cur->next;`，然后 `delete cur;`，最后 `cur = nxt;`？",
                   "assistantReply": "顺序终于对上了！按这三步走就不会在释放后再读原节点的 `next`。",
                   "aiActionSummary": "顺序终于对上了！按这三步走就不会在释放后再读原节点的  next 。",
-                  "toolSummary": "DSH 课程助教对话",
+                  "toolSummary": "课程助教对话",
                   "attachments": [],
                   "filesChanged": [],
                   "citedRefs": [],
@@ -7877,7 +8078,7 @@
                   "studentPrompt": "改完循环后不报 use-after-free 了，但 ASan 退出又报了一处 16 bytes leaked 是什么？",
                   "assistantReply": "看看你构造链表时除了数据节点以外，还多 `new` 了哪一个永远存在的基础节点？",
                   "aiActionSummary": "看看你构造链表时除了数据节点以外，还多  new  了哪一个永远存在的基础节点？",
-                  "toolSummary": "DSH 课程助教对话",
+                  "toolSummary": "课程助教对话",
                   "attachments": [],
                   "filesChanged": [],
                   "citedRefs": [],
@@ -7891,7 +8092,7 @@
                   "studentPrompt": "改完不报错了，但是析构函数里还需不需要再 delete dummyHead_ 啊？",
                   "assistantReply": "需要！构造函数里 `new Node(0, nullptr)` 分配了 `dummyHead_`，所以在 `~LinkedList()` 调完 `clear()` 后必须补上 `delete dummyHead_;`，才算真正 0 泄漏。",
                   "aiActionSummary": "需要！构造函数里  new Node(0, nullptr)  分配了  dummyHead_ ，所以在  ~LinkedList()  调完 ...",
-                  "toolSummary": "DSH 课程助教对话",
+                  "toolSummary": "课程助教对话",
                   "attachments": [],
                   "filesChanged": [
                     "src/LinkedList.cpp"
@@ -7924,7 +8125,7 @@
           ],
           "artifacts": {
             "summaryNote": "最终修通 clear() 与析构，但过程反复追问释放顺序且 clear() 内漏重置 tail_。",
-            "repoUrl": "dsh://hust-cs102b/2025001215/lab5-linkedlist",
+            "repoUrl": "workspace://hust-cs102b/2025001215/lab5-linkedlist",
             "commitSha": "f48b20c9",
             "files": [
               {
@@ -8068,7 +8269,7 @@
                   "studentPrompt": "拷贝构造函数里按 `other.cap_` 申请独立堆数组再拷贝元素，能防浅拷贝双删对吧？",
                   "assistantReply": "对的，独立堆内存就能保证两个对象各自析构互不干扰。",
                   "aiActionSummary": "对的，独立堆内存就能保证两个对象各自析构互不干扰。",
-                  "toolSummary": "DSH 课程助教对话",
+                  "toolSummary": "课程助教对话",
                   "attachments": [],
                   "filesChanged": [],
                   "citedRefs": [],
@@ -8082,7 +8283,7 @@
                   "studentPrompt": "如果我在 operator= 里先 new int[other.cap_]，拷贝完再 delete[] data_，这样不仅自赋值安全，new 抛异常也不会污染原对象对吧？",
                   "assistantReply": "非常扎实！再加上首行的 `if (this == &other) return *this;`，既避免自赋值多余拷贝又满足强异常安全。",
                   "aiActionSummary": "非常扎实！再加上首行的  if (this == &other) return  this; ，既避免自赋值多余拷贝又满足强异常安全。",
-                  "toolSummary": "DSH 课程助教对话",
+                  "toolSummary": "课程助教对话",
                   "attachments": [],
                   "filesChanged": [
                     "src/DynArray.cpp"
@@ -8098,7 +8299,7 @@
                   "studentPrompt": "`at()` 越界我抛了 `std::out_of_range`，并提供 `const` 重载版本。",
                   "assistantReply": "接口设计完整规范，读写与只读重载覆盖很到位。",
                   "aiActionSummary": "接口设计完整规范，读写与只读重载覆盖很到位。",
-                  "toolSummary": "DSH 课程助教对话",
+                  "toolSummary": "课程助教对话",
                   "attachments": [],
                   "filesChanged": [
                     "include/DynArray.h",
@@ -8129,7 +8330,7 @@
           ],
           "artifacts": {
             "summaryNote": "完成 DynArray 深拷贝构造与异常安全赋值，ASan 全测 0 泄漏。",
-            "repoUrl": "dsh://hust-cs102b/2025001201/lab4-dynarray",
+            "repoUrl": "workspace://hust-cs102b/2025001201/lab4-dynarray",
             "commitSha": "d820f11b",
             "files": [
               {
@@ -8218,7 +8419,7 @@
                   "studentPrompt": "默认浅拷贝在对象按值返回或作为参数传入时为什么会触发 double free？",
                   "assistantReply": "两个对象共享了同一份堆数组地址，生命周期结束时各自调用析构 `delete[]` 就会释放同一地址两次。",
                   "aiActionSummary": "两个对象共享了同一份堆数组地址，生命周期结束时各自调用析构  delete[]  就会释放同一地址两次。",
-                  "toolSummary": "DSH 课程助教对话",
+                  "toolSummary": "课程助教对话",
                   "attachments": [],
                   "filesChanged": [],
                   "citedRefs": [],
@@ -8232,7 +8433,7 @@
                   "studentPrompt": "空容量 DynArray 深拷贝时不调 new 直接置 nullptr 没问题吧？",
                   "assistantReply": "非常合理，`delete[] nullptr` 是标准安全空操作，还能省去零长度分配。",
                   "aiActionSummary": "非常合理， delete[] nullptr  是标准安全空操作，还能省去零长度分配。",
-                  "toolSummary": "DSH 课程助教对话",
+                  "toolSummary": "课程助教对话",
                   "attachments": [],
                   "filesChanged": [
                     "src/DynArray.cpp"
@@ -8248,7 +8449,7 @@
                   "studentPrompt": "赋值运算符加上 `if (this == &other)` 并先申后删，跑完自赋值测试没问题了。",
                   "assistantReply": "自赋值与异常安全都已经稳妥覆盖。",
                   "aiActionSummary": "自赋值与异常安全都已经稳妥覆盖。",
-                  "toolSummary": "DSH 课程助教对话",
+                  "toolSummary": "课程助教对话",
                   "attachments": [],
                   "filesChanged": [
                     "src/DynArray.cpp"
@@ -8281,7 +8482,7 @@
           ],
           "artifacts": {
             "summaryNote": "完成 DynArray 深拷贝、空对象边界与越界校验。",
-            "repoUrl": "dsh://hust-cs102b/2025001208/lab4-dynarray",
+            "repoUrl": "workspace://hust-cs102b/2025001208/lab4-dynarray",
             "commitSha": "d820f12c",
             "files": [
               {
@@ -8370,7 +8571,7 @@
                   "studentPrompt": "我的拷贝构造函数写了深拷贝，但测试 `b = a;` 之后还是报 double free，是不是 `operator=` 也得自己写？",
                   "assistantReply": "是的！C++ 默认生成的赋值运算符也是浅拷贝，只要管了堆指针就必须同步手写 `operator=`。",
                   "aiActionSummary": "是的！C++ 默认生成的赋值运算符也是浅拷贝，只要管了堆指针就必须同步手写  operator= 。",
-                  "toolSummary": "DSH 课程助教对话",
+                  "toolSummary": "课程助教对话",
                   "attachments": [],
                   "filesChanged": [],
                   "citedRefs": [],
@@ -8384,7 +8585,7 @@
                   "studentPrompt": "手写完 `operator=` 后 `b = a;` 正常了，为什么 `arr = arr` 之后里面的数全变乱码甚至崩溃了？",
                   "assistantReply": "因为你先执行了 `delete[] data_;` 把自己的数组删了，忘了在函数开头加 `if (this == &other) return *this;`。",
                   "aiActionSummary": "因为你先执行了  delete[] data_;  把自己的数组删了，忘了在函数开头加  if (this == &other) return ...",
-                  "toolSummary": "DSH 课程助教对话",
+                  "toolSummary": "课程助教对话",
                   "attachments": [],
                   "filesChanged": [
                     "src/DynArray.cpp"
@@ -8400,7 +8601,7 @@
                   "studentPrompt": "加上 `this == &other` 判等并把析构改回 `delete[]` 后，ASan 报错没了。",
                   "assistantReply": "消除了悬空访问与释放不匹配问题，记住后续写赋值推荐先申请新内存再删旧内存。",
                   "aiActionSummary": "消除了悬空访问与释放不匹配问题，记住后续写赋值推荐先申请新内存再删旧内存。",
-                  "toolSummary": "DSH 课程助教对话",
+                  "toolSummary": "课程助教对话",
                   "attachments": [],
                   "filesChanged": [
                     "src/DynArray.cpp"
@@ -8433,7 +8634,7 @@
           ],
           "artifacts": {
             "summaryNote": "补齐自赋值判等与 delete[] 配对释放，消除 ASan 报错。",
-            "repoUrl": "dsh://hust-cs102b/2025001215/lab4-dynarray",
+            "repoUrl": "workspace://hust-cs102b/2025001215/lab4-dynarray",
             "commitSha": "d820f13d",
             "files": [
               {
@@ -8522,7 +8723,7 @@
                   "studentPrompt": "手写深拷贝构造时 `cap_` 和 `size_` 都要一起拷过去对吧？",
                   "assistantReply": "对的，元素数量和缓冲区容量都要一致。",
                   "aiActionSummary": "对的，元素数量和缓冲区容量都要一致。",
-                  "toolSummary": "DSH 课程助教对话",
+                  "toolSummary": "课程助教对话",
                   "attachments": [],
                   "filesChanged": [],
                   "citedRefs": [],
@@ -8536,7 +8737,7 @@
                   "studentPrompt": "在 `operator=` 里用局部 `DynArray tmp(other)` 再 `std::swap` 成员，旧数据是不是随 `tmp` 析构自动清掉？",
                   "assistantReply": "没错！`tmp` 离开作用域时会自动调用 `~DynArray()` 释放换过去的旧数组，简洁又安全。",
                   "aiActionSummary": "没错！ tmp  离开作用域时会自动调用  ~DynArray()  释放换过去的旧数组，简洁又安全。",
-                  "toolSummary": "DSH 课程助教对话",
+                  "toolSummary": "课程助教对话",
                   "attachments": [],
                   "filesChanged": [
                     "src/DynArray.cpp"
@@ -8552,7 +8753,7 @@
                   "studentPrompt": "加上 `at()` 越界检查后跑测试，越界访问正确抛出了 `out_of_range`。",
                   "assistantReply": "越界防护到位，读写越界访问都能安全拦截并抛出异常。",
                   "aiActionSummary": "越界防护到位，读写越界访问都能安全拦截并抛出异常。",
-                  "toolSummary": "DSH 课程助教对话",
+                  "toolSummary": "课程助教对话",
                   "attachments": [],
                   "filesChanged": [
                     "src/DynArray.cpp"
@@ -8585,7 +8786,7 @@
           ],
           "artifacts": {
             "summaryNote": "完成 DynArray 深拷贝、copy-and-swap 赋值与越界校验。",
-            "repoUrl": "dsh://hust-cs102b/2025001224/lab4-dynarray",
+            "repoUrl": "workspace://hust-cs102b/2025001224/lab4-dynarray",
             "commitSha": "d820f14e",
             "files": [
               {
@@ -8610,7 +8811,7 @@
   ];
 
   var dshSimulatorData = {
-    "clientVersion": "DSH 校园定制版 v2.6",
+    "clientVersion": "课内实验与答疑工作台 v2.6",
     "student": {
       "id": "stu_lin",
       "studentNo": "2025001018",
@@ -8637,7 +8838,7 @@
         "Codex CLI",
         "Cursor",
         "Claude Code",
-        "定制版 DSH"
+        "学生端实验工作台"
       ],
       "apiKeyMask": "sk-hx-stu2025001018-******9a2f",
       "envSnippet": "export OPENAI_BASE_URL=https://relay.huanxilabs.cn/v1\nexport OPENAI_API_KEY=sk-hx-stu2025001018-campus-token\n# 支持 Codex CLI / Cursor / Claude Code 等任意外部 Agent，自由切换模型"
@@ -8725,7 +8926,7 @@
             "prompt": "课设作业禁用 STL 容器替代手写图结构，那我用 nlohmann/json 读取校园地图 JSON 配置文件算违规吗？",
             "attachments": [],
             "citedRefs": [
-              "C++ 实验环境与课程规范说明.md · 第三方库边界"
+              "C++ 实验环境与课程规范说明.md · 外部开源库边界"
             ],
             "mockReply": "根据知识库文档《C++ 实验环境与课程规范说明.md》：期末课设允许引入 `nlohmann/json` 或文件流读取校园地图配置，不算违规；但核心图邻接表结构、`EdgeNode` 指针链表及最短路算法仍须严格手写实现。"
           }
@@ -8861,7 +9062,10 @@
             ],
             "mockReply": "建议继续沿用 `include/Graph.h` 中的 `EdgeNode*` 链表结构：顶点数组按 `n` 一次性分配，每条边采用头插法挂入链表，析构时逐顶点释放边链表再 `delete[] vertices_`。"
           }
-        ]
+        ],
+        "activeVersionId": "v1",
+        "submittedVersionId": null,
+        "versions": []
       },
       {
         "key": "cpp_lab6",
@@ -8927,7 +9131,10 @@
             ],
             "mockReply": "任课教师要求本实验不得直接提供完整代码。先对照《第 6 章课件》拆解三步：\n1）函数入口先写 `if (root == nullptr) return;` 守住空树边界；\n2）画一下 `delete root` 若放在递归前面，后续访问 `root->left` 会出现什么指针问题；\n3）先写出核心框架贴给我，我帮你逐行定位边界与 ASan 报错。"
           }
-        ]
+        ],
+        "activeVersionId": "v1",
+        "submittedVersionId": null,
+        "versions": []
       },
       {
         "key": "cpp_lab5",
@@ -9100,6 +9307,167 @@
             ],
             "mockReply": "任课教师要求本实验不得直接提供完整代码。先对照《第 5 章课件》拆解三步：\n1）画出空表与尾节点删除前后的指针指向（谁是 `prev`、谁是 `victim`）；\n2）确认在 `delete victim` 前是否已经把 `prev->next` 连到 `victim->next`；\n3）先写一版片段跑一遍 `make asan`，把报错行贴给我一起定位。"
           }
+        ],
+        "activeVersionId": "v2",
+        "submittedVersionId": "v2",
+        "versions": [
+          {
+            "id": "v1",
+            "label": "版本 v1",
+            "note": "初稿：裸 head_ 实现（准备改用哑元重构）",
+            "createdAt": "12-08 12:30",
+            "turns": [
+              {
+                "turnId": 1,
+                "time": "12:35",
+                "studentPrompt": "第一版我直接用裸 `head_` 指针写，删第一个节点总是要单独写一套 `if (head_->val == target)`，感觉很割裂。",
+                "assistantReply": "这是裸 `head_` 写法的常见痛点。可以对照课件第 18 页尝试引入哑元头节点 `dummyHead_`，把首元节点和中间节点统一成 `prev->next` 操作。",
+                "attachments": [],
+                "citedRefs": [
+                  "第 5 章-指针与动态链表课件.pptx · P18"
+                ],
+                "toolsUsed": [
+                  "参考课件: 第 5 章-指针与动态链表课件.pptx"
+                ],
+                "tokens": 1850
+              },
+              {
+                "turnId": 2,
+                "time": "12:50",
+                "studentPrompt": "那我另开一个版本，彻底换成带 `dummyHead_` 和 `tail_` 的设计，顺便加上 `= delete` 禁拷贝。",
+                "assistantReply": "很棒的设计决策！新版本上下文干净，也方便你从头补齐 `tests/test_asan.cpp` 边界断言。",
+                "attachments": [],
+                "citedRefs": [
+                  "第 5 章-指针与动态链表课件.pptx · P18"
+                ],
+                "toolsUsed": [
+                  "设计思路确认"
+                ],
+                "tokens": 1620
+              }
+            ],
+            "codeFiles": [
+              {
+                "path": "include/LinkedList.h",
+                "lines": 20,
+                "changeStat": "+20 -0",
+                "language": "cpp",
+                "content": "#pragma once\n#include <cstddef>\n\n// 版本 v1 初稿：无哑元头节点版（删除头节点与空表需单独分支）\nstruct Node {\n    int val;\n    Node* next;\n};\n\nclass LinkedList {\npublic:\n    LinkedList() : head_(nullptr), size_(0) {}\n    ~LinkedList() { clear(); }\n    void pushFront(int value);\n    bool removeByValue(int target);\n    void clear();\nprivate:\n    Node* head_;\n    std::size_t size_;\n};"
+              },
+              {
+                "path": "src/LinkedList.cpp",
+                "lines": 29,
+                "changeStat": "+28 -0",
+                "language": "cpp",
+                "content": "#include \"../include/LinkedList.h\"\n\nvoid LinkedList::pushFront(int value) {\n    head_ = new Node{value, head_};\n    ++size_;\n}\n\nbool LinkedList::removeByValue(int target) {\n    if (head_ == nullptr) return false;\n    if (head_->val == target) {\n        Node* victim = head_;\n        head_ = head_->next;\n        delete victim;\n        --size_;\n        return true;\n    }\n    Node* prev = head_;\n    while (prev->next != nullptr && prev->next->val != target) prev = prev->next;\n    if (prev->next == nullptr) return false;\n    Node* victim = prev->next;\n    prev->next = victim->next;\n    delete victim;\n    --size_;\n    return true;\n}\n\nvoid LinkedList::clear() {\n    while (head_ != nullptr) { Node* nxt = head_->next; delete head_; head_ = nxt; } size_ = 0;\n}"
+              }
+            ],
+            "codeSnippet": "#include \"../include/LinkedList.h\"\n\nvoid LinkedList::pushFront(int value) {\n    head_ = new Node{value, head_};\n    ++size_;\n}\n\nbool LinkedList::removeByValue(int target) {\n    if (head_ == nullptr) return false;\n    if (head_->val == target) {\n        Node* victim = head_;\n        head_ = head_->next;\n        delete victim;\n        --size_;\n        return true;\n    }\n    Node* prev = head_;\n    while (prev->next != nullptr && prev->next->val != target) prev = prev->next;\n    if (prev->next == nullptr) return false;\n    Node* victim = prev->next;\n    prev->next = victim->next;\n    delete victim;\n    --size_;\n    return true;\n}\n\nvoid LinkedList::clear() {\n    while (head_ != nullptr) { Node* nxt = head_->next; delete head_; head_ = nxt; } size_ = 0;\n}",
+            "isSubmittedVersion": false
+          },
+          {
+            "id": "v2",
+            "label": "版本 v2",
+            "note": "定稿：哑元头节点 + = delete 禁拷贝 + ASan 零泄漏",
+            "createdAt": "12-08 13:10",
+            "turns": [
+              {
+                "turnId": 1,
+                "time": "13:14",
+                "studentPrompt": "如果带哑元头节点 dummyHead_，那空链表删除和删第一个有效节点就能统一成 prev->next 操作对吧？但尾节点删除后 tail_ 指针如果我额外维护了也要同步回退。",
+                "assistantReply": "思路非常准确！对照《第 5 章-指针与动态链表课件.pptx》P.18：\n1. 引入 `dummyHead_` 后，首元节点也有了真实前驱 `dummyHead_`，因此空表和首元节点删除都可以统一用 `prev->next` 探查，无需单独判断 `head == nullptr`。\n2. 你注意到的 `tail_` 很关键：如果被删节点 `victim == tail_`，断链后要把 `tail_` 回退到 `prev`（删空时恰好回退到 `dummyHead_`）。",
+                "attachments": [],
+                "citedRefs": [
+                  "第 5 章-指针与动态链表课件.pptx · P18"
+                ],
+                "toolsUsed": [
+                  "参考《第 5 章-指针与动态链表课件.pptx》P.18"
+                ],
+                "tokens": 2180
+              },
+              {
+                "turnId": 2,
+                "time": "13:22",
+                "studentPrompt": "我在 removeByValue 里写成 `if (victim == tail_) { tail_ = prev; }`，之后再 `delete victim; victim = nullptr;`。如果链表原本只有 1 个节点，删完后 pushBack 还能正常接在 dummyHead_ 后面吗？",
+                "assistantReply": "可以完全衔接！因为当链表只有 1 个有效节点时，`prev` 就是 `dummyHead_`：\n- 删掉它之后 `tail_` 回退为 `dummyHead_`，且 `dummyHead_->next == nullptr`。\n- 下一次调用 `pushBack` 执行 `tail_->next = node; tail_ = node;` 时，新节点会直接挂到 `dummyHead_->next` 上，链表状态自洽。",
+                "attachments": [],
+                "citedRefs": [
+                  "实验 5-单链表参考框架.cpp"
+                ],
+                "toolsUsed": [
+                  "审阅局部断链逻辑"
+                ],
+                "tokens": 2100
+              },
+              {
+                "turnId": 3,
+                "time": "13:31",
+                "studentPrompt": "我在 clear() 里写成 while (cur != nullptr) { Node* nxt = cur->next; delete cur; cur = nxt; }，最后把 dummyHead_->next = nullptr; tail_ = dummyHead_; size_ = 0; 这样不会 use-after-free 吧？",
+                "assistantReply": "这段释放顺序是安全规范的！\n- 在调用 `delete cur;` 之前，你已经用局部变量 `Node* nxt = cur->next;` 备份了后继地址，所以释放后只推进 `cur = nxt`，不会再解引用已经归还给堆的 `cur`。\n- 记得在全部节点释放完后把 `tail_` 也重置回 `dummyHead_`，你这一步已经考虑到了。",
+                "attachments": [],
+                "citedRefs": [
+                  "第 5 章-指针与动态链表课件.pptx · P21"
+                ],
+                "toolsUsed": [
+                  "局部片段核对"
+                ],
+                "tokens": 2550
+              },
+              {
+                "turnId": 4,
+                "time": "14:04",
+                "studentPrompt": "因为类里管了堆内存，我按第 5 章课件要求把拷贝构造和赋值运算符在 LinkedList.h 写成 = delete，然后在 ~LinkedList() 里先 clear() 再 delete dummyHead_，这样就不会 double free 或漏掉哑元节点了吧？",
+                "assistantReply": "非常严谨的内存所有权意识！\n1. 将拷贝构造和 `operator=` 设为 `= delete` 能直接由编译器拦截按值传参引发的浅拷贝双删。\n2. 构造时 `new Node(0, nullptr)` 分配了 `dummyHead_`，在 `~LinkedList()` 中先 `clear()` 清理所有数据节点，再 `delete dummyHead_;` 并置空指针，正好实现 `new` 与 `delete` 一一配对。",
+                "attachments": [],
+                "citedRefs": [
+                  "第 4 章-类与深浅拷贝课件.pptx · P12"
+                ],
+                "toolsUsed": [
+                  "审阅头文件与析构配对"
+                ],
+                "tokens": 2270
+              },
+              {
+                "turnId": 5,
+                "time": "14:16",
+                "studentPrompt": "我补了一份 tests/test_asan.cpp，覆盖空表删除、单节点删除复插、连续删头尾和 clear()，用 g++ -std=c++17 -fsanitize=address 跑过是 0 bytes leaked，准备提交。",
+                "assistantReply": "测试用例覆盖很完整！特别是「空表删除」和「单节点删完再 `pushBack`」这两条边界最容易暴露指针复位错误。`ASan` 零泄漏通过即可放心打包提交。",
+                "attachments": [],
+                "citedRefs": [
+                  "C++ 实验环境与课程规范说明.md"
+                ],
+                "toolsUsed": [
+                  "g++ -fsanitize=address 0 bytes leaked"
+                ],
+                "tokens": 1910
+              }
+            ],
+            "codeFiles": [
+              {
+                "path": "include/LinkedList.h",
+                "lines": 33,
+                "changeStat": "+36 -0",
+                "language": "cpp",
+                "content": "#pragma once\n#include <cstddef>\n#include <string>\n\nstruct Node {\n    int val;\n    Node* next;\n    Node(int v, Node* n = nullptr) : val(v), next(n) {}\n};\n\nclass LinkedList {\npublic:\n    LinkedList();\n    ~LinkedList();\n\n    // 显式禁用拷贝构造与拷贝赋值，防止浅拷贝引发 double free\n    LinkedList(const LinkedList&) = delete;\n    LinkedList& operator=(const LinkedList&) = delete;\n\n    void pushFront(int value);\n    void pushBack(int value);\n    bool removeByValue(int target);\n    void clear();\n\n    bool empty() const { return size_ == 0; }\n    std::size_t size() const { return size_; }\n    std::string toString() const;\n\nprivate:\n    Node* dummyHead_;\n    Node* tail_;\n    std::size_t size_;\n};"
+              },
+              {
+                "path": "src/LinkedList.cpp",
+                "lines": 70,
+                "changeStat": "+68 -10",
+                "language": "cpp",
+                "content": "#include \"../include/LinkedList.h\"\n#include <sstream>\n\nLinkedList::LinkedList()\n    : dummyHead_(new Node(0, nullptr)), tail_(dummyHead_), size_(0) {}\n\nLinkedList::~LinkedList() {\n    clear();\n    delete dummyHead_;\n    dummyHead_ = nullptr;\n    tail_ = nullptr;\n}\n\nvoid LinkedList::pushFront(int value) {\n    Node* node = new Node(value, dummyHead_->next);\n    dummyHead_->next = node;\n    if (tail_ == dummyHead_) {\n        tail_ = node;\n    }\n    ++size_;\n}\n\nvoid LinkedList::pushBack(int value) {\n    Node* node = new Node(value, nullptr);\n    tail_->next = node;\n    tail_ = node;\n    ++size_;\n}\n\nbool LinkedList::removeByValue(int target) {\n    Node* prev = dummyHead_;\n    while (prev->next != nullptr && prev->next->val != target) {\n        prev = prev->next;\n    }\n    if (prev->next == nullptr) {\n        return false;\n    }\n    Node* victim = prev->next;\n    prev->next = victim->next;\n    if (victim == tail_) {\n        tail_ = prev;\n    }\n    delete victim;\n    victim = nullptr;\n    --size_;\n    return true;\n}\n\nvoid LinkedList::clear() {\n    Node* cur = dummyHead_->next;\n    while (cur != nullptr) {\n        Node* nxt = cur->next; // 先暂存后继，避免 delete 后悬空访存\n        delete cur;\n        cur = nxt;\n    }\n    dummyHead_->next = nullptr;\n    tail_ = dummyHead_;\n    size_ = 0;\n}\n\nstd::string LinkedList::toString() const {\n    std::ostringstream oss;\n    Node* cur = dummyHead_->next;\n    while (cur != nullptr) {\n        oss << cur->val;\n        if (cur->next != nullptr) oss << \" -> \";\n        cur = cur->next;\n    }\n    return oss.str();\n}"
+              },
+              {
+                "path": "tests/test_asan.cpp",
+                "lines": 34,
+                "changeStat": "+38 -0",
+                "language": "cpp",
+                "content": "#include \"../include/LinkedList.h\"\n#include <cassert>\n#include <iostream>\n\n// 编译运行: g++ -std=c++17 -fsanitize=address -g src/LinkedList.cpp tests/test_asan.cpp -o test_asan\n// 运行结果: ASan 0 bytes leaked, 全部边界断言通过\nint main() {\n    LinkedList list;\n    assert(list.empty());\n    assert(!list.removeByValue(10)); // 空表删除防御\n\n    list.pushBack(10);\n    assert(list.size() == 1);\n    assert(list.removeByValue(10));  // 单节点删除后 tail_ 回退\n    assert(list.empty());\n\n    list.pushFront(5);\n    list.pushBack(10);\n    list.pushBack(20);\n    list.pushBack(30);\n    assert(list.toString() == \"5 -> 10 -> 20 -> 30\");\n\n    assert(list.removeByValue(30));  // 删尾节点\n    assert(list.removeByValue(5));   // 删首元节点\n    assert(!list.removeByValue(99)); // 删不存在值\n    assert(list.toString() == \"10 -> 20\");\n\n    list.clear();\n    assert(list.empty());\n    list.pushBack(42);\n    assert(list.size() == 1);\n    std::cout << \"[PASS] All LinkedList ASan tests passed.\\n\";\n    return 0;\n}"
+              }
+            ],
+            "codeSnippet": "#include \"../include/LinkedList.h\"\n#include <sstream>\n\nLinkedList::LinkedList()\n    : dummyHead_(new Node(0, nullptr)), tail_(dummyHead_), size_(0) {}\n\nLinkedList::~LinkedList() {\n    clear();\n    delete dummyHead_;\n    dummyHead_ = nullptr;\n    tail_ = nullptr;\n}\n\nvoid LinkedList::pushFront(int value) {\n    Node* node = new Node(value, dummyHead_->next);\n    dummyHead_->next = node;\n    if (tail_ == dummyHead_) {\n        tail_ = node;\n    }\n    ++size_;\n}\n\nvoid LinkedList::pushBack(int value) {\n    Node* node = new Node(value, nullptr);\n    tail_->next = node;\n    tail_ = node;\n    ++size_;\n}\n\nbool LinkedList::removeByValue(int target) {\n    Node* prev = dummyHead_;\n    while (prev->next != nullptr && prev->next->val != target) {\n        prev = prev->next;\n    }\n    if (prev->next == nullptr) {\n        return false;\n    }\n    Node* victim = prev->next;\n    prev->next = victim->next;\n    if (victim == tail_) {\n        tail_ = prev;\n    }\n    delete victim;\n    victim = nullptr;\n    --size_;\n    return true;\n}\n\nvoid LinkedList::clear() {\n    Node* cur = dummyHead_->next;\n    while (cur != nullptr) {\n        Node* nxt = cur->next; // 先暂存后继，避免 delete 后悬空访存\n        delete cur;\n        cur = nxt;\n    }\n    dummyHead_->next = nullptr;\n    tail_ = dummyHead_;\n    size_ = 0;\n}\n\nstd::string LinkedList::toString() const {\n    std::ostringstream oss;\n    Node* cur = dummyHead_->next;\n    while (cur != nullptr) {\n        oss << cur->val;\n        if (cur->next != nullptr) oss << \" -> \";\n        cur = cur->next;\n    }\n    return oss.str();\n}",
+            "isSubmittedVersion": true
+          }
         ]
       },
       {
@@ -9187,7 +9555,7 @@
                 "attachments": [],
                 "citedRefs": [],
                 "toolsUsed": [
-                  "DSH 课程助教对话"
+                  "课程助教对话"
                 ],
                 "tokens": 3100
               },
@@ -9237,6 +9605,139 @@
             "attachments": [],
             "mockReply": "已审阅 `app/seckill.py`：库存原子扣减与 `INSERT INTO orders` 均包裹在单 `with conn:` 事务上下文中，并在 `IntegrityError` 分支执行安全回查，无部分提交漏洞。"
           }
+        ],
+        "activeVersionId": "v2",
+        "submittedVersionId": null,
+        "versions": [
+          {
+            "id": "v1",
+            "label": "版本 v1",
+            "note": "初版探索：先查后插（存在并发穿透）",
+            "createdAt": "12-07 18:45",
+            "turns": [
+              {
+                "turnId": 1,
+                "time": "18:48",
+                "studentPrompt": "我先按直觉写了一版先 SELECT 再 INSERT 的抢票接口，并发测试时偶尔插出两条相同 request_id 的订单，为什么？",
+                "assistantReply": "因为两个携带相同 `request_id` 的请求几乎同时到达时，都会在对方尚未提交前通过前置 `SELECT` 检查，紧接着双双执行 `INSERT` 造成穿透。建议在数据库层加联合唯一约束，并在单事务外层捕获冲突。",
+                "attachments": [],
+                "toolsUsed": [
+                  "代码结构诊断"
+                ],
+                "tokens": 2150
+              },
+              {
+                "turnId": 2,
+                "time": "19:02",
+                "studentPrompt": "这版代码里我把 `commit()` 放在最后了，但还是想干脆新建一个版本彻底重构表约束和并发测试。",
+                "assistantReply": "好主意！新建一个干净版本重新梳理 `schema.sql` 联合唯一索引与单事务边界，思路会清晰很多。",
+                "attachments": [],
+                "toolsUsed": [
+                  "方案梳理"
+                ],
+                "tokens": 1840
+              }
+            ],
+            "codeFiles": [
+              {
+                "path": "app/seckill.py",
+                "lines": 20,
+                "changeStat": "+20 -4",
+                "language": "python",
+                "content": "import sqlite3\n\nclass SoldOutError(Exception):\n    pass\n\n# 版本 v1 初稿：先 SELECT 再 INSERT（存在高并发重复插入穿透隐患）\ndef grab_ticket(conn: sqlite3.Connection, event_id: int, user_id: str, request_id: str) -> dict:\n    existing = conn.execute(\n        'SELECT order_id FROM orders WHERE event_id = ? AND request_id = ?',\n        (event_id, request_id)\n    ).fetchone()\n    if existing:\n        return {'order_id': existing[0], 'idempotent_hit': True}\n    cur = conn.execute('UPDATE events SET stock = stock - 1 WHERE id = ? AND stock > 0', (event_id,))\n    if cur.rowcount == 0:\n        raise SoldOutError('票已售罄')\n    order_id = f'ORD-{event_id}-{request_id[:8]}'\n    conn.execute('INSERT INTO orders(order_id, event_id, user_id, request_id) VALUES (?, ?, ?, ?)', (order_id, event_id, user_id, request_id))\n    conn.commit()\n    return {'order_id': order_id, 'idempotent_hit': False}"
+              }
+            ],
+            "codeSnippet": "import sqlite3\n\nclass SoldOutError(Exception):\n    pass\n\n# 版本 v1 初稿：先 SELECT 再 INSERT（存在高并发重复插入穿透隐患）\ndef grab_ticket(conn: sqlite3.Connection, event_id: int, user_id: str, request_id: str) -> dict:\n    existing = conn.execute(\n        'SELECT order_id FROM orders WHERE event_id = ? AND request_id = ?',\n        (event_id, request_id)\n    ).fetchone()\n    if existing:\n        return {'order_id': existing[0], 'idempotent_hit': True}\n    cur = conn.execute('UPDATE events SET stock = stock - 1 WHERE id = ? AND stock > 0', (event_id,))\n    if cur.rowcount == 0:\n        raise SoldOutError('票已售罄')\n    order_id = f'ORD-{event_id}-{request_id[:8]}'\n    conn.execute('INSERT INTO orders(order_id, event_id, user_id, request_id) VALUES (?, ?, ?, ?)', (order_id, event_id, user_id, request_id))\n    conn.commit()\n    return {'order_id': order_id, 'idempotent_hit': False}",
+            "isSubmittedVersion": false
+          },
+          {
+            "id": "v2",
+            "label": "版本 v2",
+            "note": "改进版：联合唯一约束 + 单事务与 50 线程 Barrier 压测",
+            "createdAt": "12-07 19:15",
+            "turns": [
+              {
+                "turnId": 1,
+                "time": "19:21",
+                "studentPrompt": "热门演出 200 人抢 20 张票冲突率太高，乐观锁 version 重试会让 90% 请求白白回滚；我想用条件原子更新 `WHERE stock > 0` 或行锁，怎么选参数？",
+                "assistantReply": "分析很准确！高冲突抢票场景下乐观锁 CAS 会出现大量无效重试风暴，直接用数据库条件原子扣减 `UPDATE events SET stock = stock - 1 WHERE id=? AND stock > 0`（SQLite WAL 下配 `busy_timeout=5000`，PostgreSQL 配 `lock_timeout='2s'`）吞吐和确定性都更优。",
+                "attachments": [],
+                "citedRefs": [
+                  "高并发秒杀与幂等架构设计.pptx"
+                ],
+                "toolsUsed": [
+                  "DeepSeek-V3 · 方案分析"
+                ],
+                "tokens": 3600
+              },
+              {
+                "turnId": 2,
+                "time": "19:34",
+                "studentPrompt": "刚才先 select 再 insert 的幂等判断在并发同时进来时还是会穿透，我准备给 orders 表加 `(event_id, request_id)` 唯一约束并捕获 IntegrityError 后回查已有记录。",
+                "assistantReply": "已为你更新 `schema.sql` 添加 `CONSTRAINT uq_event_request UNIQUE (event_id, request_id)`。当两个相同 `request_id` 的并发请求同时穿过前置 `SELECT` 时，数据库唯一索引会精确拦截第二个 `INSERT`，随后你在异常分支回查即可幂等返回首笔订单。",
+                "attachments": [],
+                "citedRefs": [],
+                "toolsUsed": [
+                  "DeepSeek-V3 · edit_file(schema.sql)"
+                ],
+                "tokens": 5150
+              },
+              {
+                "turnId": 3,
+                "time": "19:46",
+                "studentPrompt": "commit() 不能放在扣减库存和写幂等记录之间，万一后面插订单抛异常库存就白扣了，把 `with conn:` 提到整个函数原子块外层。",
+                "assistantReply": "已重构 `app/seckill.py`：把库存扣减与写 `orders` 统一包裹进同一个 `with conn:` 事务块。一旦触发 `IntegrityError`，`with conn:` 退出时会自动回滚库存扣减，确保不会白扣库存。",
+                "attachments": [],
+                "citedRefs": [],
+                "toolsUsed": [
+                  "Claude-3.7-Sonnet · edit_file(app/seckill.py)"
+                ],
+                "tokens": 4300
+              },
+              {
+                "turnId": 4,
+                "time": "21:11",
+                "studentPrompt": "并发测试如果只用 `ThreadPoolExecutor` 循环提交任务，先提交的线程跑完了后面的还没启动，怎么保证 50 个线程同毫秒抢跑？",
+                "assistantReply": "可以在每个工作线程内部先调用 `barrier.wait()`（初始化 `threading.Barrier(50)`），让全部 50 个线程在起跑线对齐后再同时冲入 `grab_ticket`。",
+                "attachments": [],
+                "citedRefs": [],
+                "toolsUsed": [
+                  "课程助教对话"
+                ],
+                "tokens": 3100
+              },
+              {
+                "turnId": 5,
+                "time": "21:18",
+                "studentPrompt": "帮我补一个 pytest：开 50 个并发线程抢 10 张票，其中 10 个线程复用同一个 request_id 模拟弱网重放，断言库存 = 0 且订单 = 10 行。",
+                "assistantReply": "已编写 `tests/test_seckill_concurrency.py` 并执行 `pytest -q`：`6 passed in 0.42s`，剩余库存精确为 `0`，订单表恰好写入 `10` 条，重放线程全部命中幂等返回。",
+                "attachments": [],
+                "citedRefs": [],
+                "toolsUsed": [
+                  "Qwen-2.5-Coder · pytest 6 passed"
+                ],
+                "tokens": 5000
+              }
+            ],
+            "codeFiles": [
+              {
+                "path": "app/seckill.py",
+                "lines": 34,
+                "changeStat": "+34 -14",
+                "language": "python",
+                "content": "import sqlite3\n\nclass SoldOutError(Exception):\n    pass\n\ndef grab_ticket(conn: sqlite3.Connection, event_id: int, user_id: str, request_id: str) -> dict:\n    try:\n        with conn:\n            existing = conn.execute(\n                'SELECT order_id FROM orders WHERE event_id = ? AND request_id = ?',\n                (event_id, request_id)\n            ).fetchone()\n            if existing:\n                return {'order_id': existing[0], 'idempotent_hit': True}\n\n            cur = conn.execute(\n                'UPDATE events SET stock = stock - 1 WHERE id = ? AND stock > 0',\n                (event_id,)\n            )\n            if cur.rowcount == 0:\n                raise SoldOutError('票已售罄')\n\n            order_id = f'ORD-{event_id}-{request_id[:8]}'\n            conn.execute(\n                'INSERT INTO orders(order_id, event_id, user_id, request_id) VALUES (?, ?, ?, ?)',\n                (order_id, event_id, user_id, request_id)\n            )\n            return {'order_id': order_id, 'idempotent_hit': False}\n    except sqlite3.IntegrityError:\n        row = conn.execute(\n            'SELECT order_id FROM orders WHERE event_id = ? AND request_id = ?',\n            (event_id, request_id)\n        ).fetchone()\n        return {'order_id': row[0], 'idempotent_hit': True}"
+              },
+              {
+                "path": "tests/test_seckill_concurrency.py",
+                "lines": 34,
+                "changeStat": "+32 -0",
+                "language": "python",
+                "content": "import sqlite3\nimport threading\nfrom concurrent.futures import ThreadPoolExecutor\nfrom app.seckill import grab_ticket, SoldOutError\n\ndef test_50_threads_with_replay_no_oversell(db_path: str):\n    barrier = threading.Barrier(50)\n    results = []\n    lock = threading.Lock()\n\n    def worker(idx: int):\n        conn = sqlite3.connect(db_path, timeout=5.0)\n        conn.execute('PRAGMA busy_timeout = 5000')\n        req_id = 'replay-req-001' if idx < 10 else f'req-{idx:03d}'\n        barrier.wait()\n        try:\n            res = grab_ticket(conn, 1, f'user-{idx}', req_id)\n            with lock:\n                results.append(res)\n        except SoldOutError:\n            pass\n        finally:\n            conn.close()\n\n    with ThreadPoolExecutor(max_workers=50) as pool:\n        list(pool.map(worker, range(50)))\n\n    check_conn = sqlite3.connect(db_path)\n    stock = check_conn.execute('SELECT stock FROM events WHERE id = 1').fetchone()[0]\n    orders_cnt = check_conn.execute('SELECT COUNT(*) FROM orders WHERE event_id = 1').fetchone()[0]\n    check_conn.close()\n    assert stock == 0\n    assert orders_cnt == 10\n    assert any(r['idempotent_hit'] for r in results)"
+              }
+            ],
+            "codeSnippet": "import sqlite3\n\nclass SoldOutError(Exception):\n    pass\n\ndef grab_ticket(conn: sqlite3.Connection, event_id: int, user_id: str, request_id: str) -> dict:\n    try:\n        with conn:\n            existing = conn.execute(\n                'SELECT order_id FROM orders WHERE event_id = ? AND request_id = ?',\n                (event_id, request_id)\n            ).fetchone()\n            if existing:\n                return {'order_id': existing[0], 'idempotent_hit': True}\n\n            cur = conn.execute(\n                'UPDATE events SET stock = stock - 1 WHERE id = ? AND stock > 0',\n                (event_id,)\n            )\n            if cur.rowcount == 0:\n                raise SoldOutError('票已售罄')\n\n            order_id = f'ORD-{event_id}-{request_id[:8]}'\n            conn.execute(\n                'INSERT INTO orders(order_id, event_id, user_id, request_id) VALUES (?, ?, ?, ?)',\n                (order_id, event_id, user_id, request_id)\n            )\n            return {'order_id': order_id, 'idempotent_hit': False}\n    except sqlite3.IntegrityError:\n        row = conn.execute(\n            'SELECT order_id FROM orders WHERE event_id = ? AND request_id = ?',\n            (event_id, request_id)\n        ).fetchone()\n        return {'order_id': row[0], 'idempotent_hit': True}",
+            "isSubmittedVersion": false
+          }
         ]
       },
       {
@@ -9282,7 +9783,7 @@
                   "第 4 章-类与深浅拷贝课件.pptx · P09"
                 ],
                 "toolsUsed": [
-                  "DSH 课程助教对话"
+                  "课程助教对话"
                 ],
                 "tokens": 2150
               },
@@ -9296,7 +9797,7 @@
                   "第 4 章-类与深浅拷贝课件.pptx · P16"
                 ],
                 "toolsUsed": [
-                  "DSH 课程助教对话"
+                  "课程助教对话"
                 ],
                 "tokens": 2150
               },
@@ -9310,7 +9811,7 @@
                   "第 4 章-类与深浅拷贝课件.pptx · P16"
                 ],
                 "toolsUsed": [
-                  "DSH 课程助教对话"
+                  "课程助教对话"
                 ],
                 "tokens": 2150
               },
@@ -9345,7 +9846,338 @@
             "content": "#include \"../include/DynArray.h\"\n#include <algorithm>\n\nDynArray::DynArray(std::size_t initCap)\n    : data_(initCap > 0 ? new int[initCap] : nullptr), size_(0), cap_(initCap) {}\n\nDynArray::DynArray(const DynArray& other)\n    : data_(other.cap_ > 0 ? new int[other.cap_] : nullptr), size_(other.size_), cap_(other.cap_) {\n    for (std::size_t i = 0; i < size_; ++i) {\n        data_[i] = other.data_[i];\n    }\n}\n\nDynArray& DynArray::operator=(const DynArray& other) {\n    if (this == &other) return *this;\n    int* newBuf = other.cap_ > 0 ? new int[other.cap_] : nullptr;\n    for (std::size_t i = 0; i < other.size_; ++i) {\n        newBuf[i] = other.data_[i];\n    }\n    delete[] data_;\n    data_ = newBuf;\n    size_ = other.size_;\n    cap_ = other.cap_;\n    return *this;\n}\n\nDynArray::~DynArray() {\n    delete[] data_;\n    data_ = nullptr;\n}\n\nvoid DynArray::reserve(std::size_t newCap) {\n    if (newCap <= cap_) return;\n    int* newBuf = new int[newCap];\n    for (std::size_t i = 0; i < size_; ++i) newBuf[i] = data_[i];\n    delete[] data_;\n    data_ = newBuf;\n    cap_ = newCap;\n}\n\nvoid DynArray::pushBack(int value) {\n    if (size_ == cap_) reserve(cap_ == 0 ? 4 : cap_ * 2);\n    data_[size_++] = value;\n}\n\nint& DynArray::at(std::size_t idx) {\n    if (idx >= size_) throw std::out_of_range(\"DynArray index out of range\");\n    return data_[idx];\n}\n\nconst int& DynArray::at(std::size_t idx) const {\n    if (idx >= size_) throw std::out_of_range(\"DynArray index out of range\");\n    return data_[idx];\n}"
           }
         ],
-        "quickChips": []
+        "quickChips": [],
+        "activeVersionId": "v1",
+        "submittedVersionId": "v1",
+        "versions": [
+          {
+            "id": "v1",
+            "label": "版本 v1",
+            "note": "定稿：深拷贝构造与先申后删异常安全赋值",
+            "createdAt": "11-30 20:20",
+            "turns": [
+              {
+                "turnId": 1,
+                "time": "20:24",
+                "studentPrompt": "默认拷贝构造函数只做指针浅拷贝，两个对象析构时会 double free，所以我自己写了深拷贝分配新数组。",
+                "assistantReply": "完全正确！记住“三/五法则”：只要类里自己管了堆指针并写了 `~DynArray()`，就必须自定义拷贝构造和赋值运算符，给新对象单独 `new int[other.cap_]` 并拷贝元素。",
+                "attachments": [],
+                "citedRefs": [
+                  "第 4 章-类与深浅拷贝课件.pptx · P09"
+                ],
+                "toolsUsed": [
+                  "课程助教对话"
+                ],
+                "tokens": 2150
+              },
+              {
+                "turnId": 2,
+                "time": "20:33",
+                "studentPrompt": "那赋值运算符 `operator=` 第一行加上 `if (this == &other) return *this;` 就够防止自赋值了吧？",
+                "assistantReply": "这一行是防止自赋值自毁的必备前提！不过除了防自赋值，还要再考虑一下：如果 `other` 的容量很大，后面 `new` 分配失败怎么办？",
+                "attachments": [],
+                "citedRefs": [
+                  "第 4 章-类与深浅拷贝课件.pptx · P16"
+                ],
+                "toolsUsed": [
+                  "课程助教对话"
+                ],
+                "tokens": 2150
+              },
+              {
+                "turnId": 3,
+                "time": "20:44",
+                "studentPrompt": "如果先 delete[] data_ 再 new，万一 new 抛 bad_alloc 原对象就坏了；我先申请新缓冲 `int* newBuf = new int[other.cap_];` 拷贝完再释放旧内存更安全。",
+                "assistantReply": "这正是强异常安全（Strong Exception Guarantee）的标准写法！就算 `new` 抛出 `std::bad_alloc`，`this->data_` 依然完好无损。顺便注意 `other.cap_ == 0` 时赋 `nullptr` 即可。",
+                "attachments": [],
+                "citedRefs": [
+                  "第 4 章-类与深浅拷贝课件.pptx · P16"
+                ],
+                "toolsUsed": [
+                  "课程助教对话"
+                ],
+                "tokens": 2150
+              },
+              {
+                "turnId": 4,
+                "time": "21:05",
+                "studentPrompt": "我把 `DynArray.h` 和 `DynArray.cpp` 分开了，也加了 `at(idx)` 越界抛 `out_of_range`，ASan 自测 `arr = arr` 和越界捕获全过，准备提交。",
+                "assistantReply": "边界与异常自测都很全面，ASan 零报错即可放心提交。",
+                "attachments": [],
+                "citedRefs": [],
+                "toolsUsed": [
+                  "g++ -fsanitize=address 通过"
+                ],
+                "tokens": 2150
+              }
+            ],
+            "codeFiles": [
+              {
+                "path": "include/DynArray.h",
+                "lines": 24,
+                "changeStat": "+24 -0",
+                "language": "cpp",
+                "content": "#pragma once\n#include <cstddef>\n#include <stdexcept>\n\n// 动态整型数组 DynArray：支持深拷贝、异常安全赋值与越界校验\nclass DynArray {\npublic:\n    explicit DynArray(std::size_t initCap = 8);\n    DynArray(const DynArray& other);\n    DynArray& operator=(const DynArray& other);\n    ~DynArray();\n\n    void pushBack(int value);\n    int& at(std::size_t idx);\n    const int& at(std::size_t idx) const;\n    std::size_t size() const noexcept { return size_; }\n    std::size_t capacity() const noexcept { return cap_; }\n\nprivate:\n    void reserve(std::size_t newCap);\n    int* data_;\n    std::size_t size_;\n    std::size_t cap_;\n};"
+              },
+              {
+                "path": "src/DynArray.cpp",
+                "lines": 54,
+                "changeStat": "+44 -6",
+                "language": "cpp",
+                "content": "#include \"../include/DynArray.h\"\n#include <algorithm>\n\nDynArray::DynArray(std::size_t initCap)\n    : data_(initCap > 0 ? new int[initCap] : nullptr), size_(0), cap_(initCap) {}\n\nDynArray::DynArray(const DynArray& other)\n    : data_(other.cap_ > 0 ? new int[other.cap_] : nullptr), size_(other.size_), cap_(other.cap_) {\n    for (std::size_t i = 0; i < size_; ++i) {\n        data_[i] = other.data_[i];\n    }\n}\n\nDynArray& DynArray::operator=(const DynArray& other) {\n    if (this == &other) return *this;\n    int* newBuf = other.cap_ > 0 ? new int[other.cap_] : nullptr;\n    for (std::size_t i = 0; i < other.size_; ++i) {\n        newBuf[i] = other.data_[i];\n    }\n    delete[] data_;\n    data_ = newBuf;\n    size_ = other.size_;\n    cap_ = other.cap_;\n    return *this;\n}\n\nDynArray::~DynArray() {\n    delete[] data_;\n    data_ = nullptr;\n}\n\nvoid DynArray::reserve(std::size_t newCap) {\n    if (newCap <= cap_) return;\n    int* newBuf = new int[newCap];\n    for (std::size_t i = 0; i < size_; ++i) newBuf[i] = data_[i];\n    delete[] data_;\n    data_ = newBuf;\n    cap_ = newCap;\n}\n\nvoid DynArray::pushBack(int value) {\n    if (size_ == cap_) reserve(cap_ == 0 ? 4 : cap_ * 2);\n    data_[size_++] = value;\n}\n\nint& DynArray::at(std::size_t idx) {\n    if (idx >= size_) throw std::out_of_range(\"DynArray index out of range\");\n    return data_[idx];\n}\n\nconst int& DynArray::at(std::size_t idx) const {\n    if (idx >= size_) throw std::out_of_range(\"DynArray index out of range\");\n    return data_[idx];\n}"
+              }
+            ],
+            "codeSnippet": "#include \"../include/DynArray.h\"\n#include <algorithm>\n\nDynArray::DynArray(std::size_t initCap)\n    : data_(initCap > 0 ? new int[initCap] : nullptr), size_(0), cap_(initCap) {}\n\nDynArray::DynArray(const DynArray& other)\n    : data_(other.cap_ > 0 ? new int[other.cap_] : nullptr), size_(other.size_), cap_(other.cap_) {\n    for (std::size_t i = 0; i < size_; ++i) {\n        data_[i] = other.data_[i];\n    }\n}\n\nDynArray& DynArray::operator=(const DynArray& other) {\n    if (this == &other) return *this;\n    int* newBuf = other.cap_ > 0 ? new int[other.cap_] : nullptr;\n    for (std::size_t i = 0; i < other.size_; ++i) {\n        newBuf[i] = other.data_[i];\n    }\n    delete[] data_;\n    data_ = newBuf;\n    size_ = other.size_;\n    cap_ = other.cap_;\n    return *this;\n}\n\nDynArray::~DynArray() {\n    delete[] data_;\n    data_ = nullptr;\n}\n\nvoid DynArray::reserve(std::size_t newCap) {\n    if (newCap <= cap_) return;\n    int* newBuf = new int[newCap];\n    for (std::size_t i = 0; i < size_; ++i) newBuf[i] = data_[i];\n    delete[] data_;\n    data_ = newBuf;\n    cap_ = newCap;\n}\n\nvoid DynArray::pushBack(int value) {\n    if (size_ == cap_) reserve(cap_ == 0 ? 4 : cap_ * 2);\n    data_[size_++] = value;\n}\n\nint& DynArray::at(std::size_t idx) {\n    if (idx >= size_) throw std::out_of_range(\"DynArray index out of range\");\n    return data_[idx];\n}\n\nconst int& DynArray::at(std::size_t idx) const {\n    if (idx >= size_) throw std::out_of_range(\"DynArray index out of range\");\n    return data_[idx];\n}",
+            "isSubmittedVersion": true
+          }
+        ]
+      }
+    ]
+  };
+
+  var qaLogsByCourse = {
+    "CS102A": [
+      {
+        "id": "qa_cpp_1",
+        "studentName": "周子昂",
+        "studentNo": "2025001033",
+        "askedAt": "今天 10:42",
+        "mode": "guided",
+        "knowledgePoint": "单链表删除断链前暂存后继指针（防悬空访存）",
+        "sourceDocTitle": "第 5 章-指针与动态链表课件.pptx",
+        "status": "high_freq",
+        "question": "为什么我在 clear() 的 while 循环里写了 delete cur; cur = cur->next; 在普通运行偶尔能过，一开 ASan 就报 heap-use-after-free？",
+        "answerSummary": "对照第 5 章课件第 21 页拆解了指针释放后地址失效原理，引导先用局部变量 Node* nxt = cur->next 暂存后继地址再执行 delete cur。",
+        "teacherHint": "近 3 天已有 4 名同学在同一点触发悬空访存，建议课堂前 5 分钟用内存块示意图演示“释放后不可再解引用”。"
+      },
+      {
+        "id": "qa_cpp_2",
+        "studentName": "郑浩宇",
+        "studentNo": "2025001057",
+        "askedAt": "今天 09:18",
+        "mode": "direct",
+        "knowledgePoint": "动态结构整表析构与 ASan 零内存泄漏自检",
+        "sourceDocTitle": "C++ 实验环境与课程规范说明.md",
+        "status": "kb_gap",
+        "question": "我在 Windows 笔记本用 MinGW g++ 编译加 -fsanitize=address 提示不支持 sanitizer，实验指导书里没写 Windows 怎么替代排查泄漏怎么办？",
+        "answerSummary": "依据《C++ 实验环境与课程规范说明.md》说明了可通过 WSL2 Ubuntu 或机房 Linux 环境启用 ASan，但 Windows 本地原生 MinGW 配置步骤讲义尚未展开。",
+        "teacherHint": "讲义盲区：当前课程文档缺少 Windows WSL2 / Clang 启用 ASan 的分步截图指南，建议补充至实验环境说明文档。"
+      },
+      {
+        "id": "qa_cpp_3",
+        "studentName": "林知夏",
+        "studentNo": "2025001018",
+        "askedAt": "昨天 20:15",
+        "mode": "guided",
+        "knowledgePoint": "深浅拷贝构造与自赋值异常安全",
+        "sourceDocTitle": "第 4 章-类与深浅拷贝课件.pptx",
+        "status": "answered",
+        "question": "自定义拷贝赋值运算符 operator= 里如果忘了写 if (this == &other) return *this;，自赋值时会发生什么？",
+        "answerSummary": "引导推演自赋值会先 delete[] 自身堆数组再读取已失效的 other.data_ 导致悬空访存，对应第 4 章课件第 16 页。",
+        "teacherHint": "学生已独立掌握自赋值短路判断与先申后删异常安全顺序，无需额外补讲。"
+      },
+      {
+        "id": "qa_cpp_4",
+        "studentName": "何雨菲",
+        "studentNo": "2025001098",
+        "askedAt": "昨天 17:30",
+        "mode": "direct",
+        "knowledgePoint": "空链表、单节点与头尾指针边界判空",
+        "sourceDocTitle": "第 5 章-指针与动态链表课件.pptx",
+        "status": "high_freq",
+        "question": "在维护 tail_ 尾指针的单链表中，如果链表只有 1 个节点且按值删除命中了它，tail_ 应该置为 nullptr 还是回退到 dummyHead_？",
+        "answerSummary": "结合哑元头节点结构说明应回退到 dummyHead_（无哑元版才置为 nullptr），确保后续 pushBack 统一衔接。",
+        "teacherHint": "带哑元与不带哑元两套实现混用时容易混淆 tail_ 复位目标，建议在讲评时明确区分。"
+      },
+      {
+        "id": "qa_cpp_5",
+        "studentName": "吴天佑",
+        "studentNo": "2025001074",
+        "askedAt": "昨天 15:05",
+        "mode": "guided",
+        "knowledgePoint": "ASan 内存检测环境与外部开源库边界说明",
+        "sourceDocTitle": "C++ 实验环境与课程规范说明.md",
+        "status": "kb_gap",
+        "question": "课设如果用 VS Code + CMakePresets.json 管理调试配置，提交压缩包里需要过滤 build/ 目录吗？课件里好像没写忽略规则。",
+        "answerSummary": "明确应过滤 build/ 编译产物目录以免压缩包过大，但课程规范文档目前仅给出命令行编译示例，尚未附带 .gitignore 与 CMake 打包规范。",
+        "teacherHint": "建议在《C++ 实验环境与课程规范说明.md》增补“课设工程目录提交与 build 清理清单”。"
+      }
+    ],
+    "CS102B": [
+      {
+        "id": "qa_cppb_1",
+        "studentName": "刘子墨",
+        "studentNo": "2025001215",
+        "askedAt": "今天 11:10",
+        "mode": "guided",
+        "knowledgePoint": "单链表删除断链前暂存后继指针（防悬空访存）",
+        "sourceDocTitle": "第 5 章-指针与动态链表课件.pptx",
+        "status": "high_freq",
+        "question": "每次在 clear() 里释放完当前节点，再读取 cur->next 就触发段错误，能直接先移动指针吗？",
+        "answerSummary": "引导先用临时指针备份 next 地址再释放当前节点，避免访问已归还堆块。",
+        "teacherHint": "2502 班目前在释放顺序上卡壳人数较多，建议周四上机课前先演示一遍。"
+      },
+      {
+        "id": "qa_cppb_2",
+        "studentName": "周致远",
+        "studentNo": "2025001224",
+        "askedAt": "今天 08:55",
+        "mode": "direct",
+        "knowledgePoint": "动态结构整表析构与 ASan 零内存泄漏自检",
+        "sourceDocTitle": "C++ 实验环境与课程规范说明.md",
+        "status": "kb_gap",
+        "question": "为什么我把 ~LinkedList() 删掉不写，只靠 clear() 在程序结尾前手动调一次，ASan 却报 16 bytes leaked？",
+        "answerSummary": "指出构造函数分配的 dummyHead_ 哨兵节点并未被 clear() 释放，必须在析构函数中单独 delete dummyHead_；现有参考框架注释对此说明较简略。",
+        "teacherHint": "建议在《实验 5-单链表参考框架.cpp》中补充哑元头节点构造与析构配对释放注释。"
+      },
+      {
+        "id": "qa_cppb_3",
+        "studentName": "王思远",
+        "studentNo": "2025001201",
+        "askedAt": "昨天 19:40",
+        "mode": "guided",
+        "knowledgePoint": "空链表、单节点与头尾指针边界判空",
+        "sourceDocTitle": "第 5 章-指针与动态链表课件.pptx",
+        "status": "answered",
+        "question": "带 dummyHead_ 的单链表在析构前，empty() 判断用 size_ == 0 还是 dummyHead_->next == nullptr 更好？",
+        "answerSummary": "说明两者在维护一致时等价，建议将断言不变量写成 size_ == 0 与 dummyHead_->next == nullptr 互校。",
+        "teacherHint": "思路扎实，可作为正面示例。"
+      }
+    ],
+    "SE201A": [
+      {
+        "id": "qa_se_1",
+        "studentName": "王浩然",
+        "studentNo": "2024001105",
+        "askedAt": "今天 10:25",
+        "mode": "direct",
+        "knowledgePoint": "联合唯一约束与 IntegrityError 回滚后幂等回查",
+        "sourceDocTitle": "高并发秒杀与幂等架构设计.pptx",
+        "status": "high_freq",
+        "question": "捕获 sqlite3.IntegrityError 后如果不退出当前 with conn: 事务块，直接在 except 里查订单为什么会报错或读到异常状态？",
+        "answerSummary": "结合第 19 页架构图说明数据库异常会令当前事务进入中止态，必须先让 with conn: 自动回滚退出，再在新查询中回查已有订单。",
+        "teacherHint": "高频易错点！多名同学因把 try/except 写在 with conn: 内部而绕行拆成两次 commit，建议课堂重点纠偏。"
+      },
+      {
+        "id": "qa_se_2",
+        "studentName": "李思涵",
+        "studentNo": "2024001019",
+        "askedAt": "昨天 21:15",
+        "mode": "guided",
+        "knowledgePoint": "SQLite WAL 并发压测与 Barrier 提交规范",
+        "sourceDocTitle": "软工并发压测与提交规范说明.md",
+        "status": "kb_gap",
+        "question": "50 线程并发压测开启了 PRAGMA journal_mode=WAL 之后，为什么多线程共享同一个 sqlite3.Connection 对象还是报 ProgrammingError？",
+        "answerSummary": "指出 Python sqlite3 连接默认绑定创建线程且不可跨线程直接并发复用，每个压测线程应独立打开连接并设置 busy_timeout=5000；现有规范文档尚未强调线程局部连接原则。",
+        "teacherHint": "讲义盲区：建议在《软工并发压测与提交规范说明.md》补充“每个压测线程独立创建 sqlite3.connect()”示例。"
+      },
+      {
+        "id": "qa_se_3",
+        "studentName": "张明远",
+        "studentNo": "2024001082",
+        "askedAt": "昨天 19:20",
+        "mode": "direct",
+        "knowledgePoint": "threading.Barrier 并发重放自动化压测构造",
+        "sourceDocTitle": "实验 3-秒杀并发压测基线.py",
+        "status": "answered",
+        "question": "如何验证 50 线程并发抢 10 张票且混入 10 个重复 request_id 时，不会超卖也不会生成重复订单？",
+        "answerSummary": "结合压测基线建议在每条线程调用 barrier.wait() 对齐起跑，最终同时断言 stock == 0 与 orders 总数 == 10。",
+        "teacherHint": "学生已完成高覆盖压测用例。"
+      },
+      {
+        "id": "qa_se_4",
+        "studentName": "顾泽楷",
+        "studentNo": "2024001139",
+        "askedAt": "昨天 16:05",
+        "mode": "guided",
+        "knowledgePoint": "悲观行锁、CAS 原子扣减与统一锁序防死锁",
+        "sourceDocTitle": "高并发秒杀与幂等架构设计.pptx",
+        "status": "high_freq",
+        "question": "高并发抢票时用版本号乐观锁 CAS 和条件更新 WHERE stock > 0 有什么实质区别？",
+        "answerSummary": "引导对比冲突率：当 200 人抢 20 张票时 CAS 每次仅 1 人成功其余全重试，而条件原子更新可直接排除了冗余 version 冲突。",
+        "teacherHint": "建议布置一次针对 CAS 重试风暴与条件更新的对比思考题。"
+      }
+    ],
+    "CL101A": [
+      {
+        "id": "qa_c_1",
+        "studentName": "陆思琪",
+        "studentNo": "2025002048",
+        "askedAt": "今天 10:05",
+        "mode": "guided",
+        "knowledgePoint": "malloc(strlen(s)+1) 与 strncpy 截断强制补 '\\0' 封口",
+        "sourceDocTitle": "第 6 章-C 字符数组与指针安全.pptx",
+        "status": "high_freq",
+        "question": "strncpy 拷贝超长字符串时，为什么课本说它“安全”但老师却说不手动补 '\\0' 还是会越界？",
+        "answerSummary": "说明 strncpy 的安全仅限不写超目标长度，一旦源串长度大于等于限长就不会自动写入末尾 '\\0'，后续 printf/strlen 仍会越界读。",
+        "teacherHint": "全班超半数同学对 strncpy 存在误解，建议下节课用 3 分钟现场演示截断未封口的乱码现象。"
+      },
+      {
+        "id": "qa_c_2",
+        "studentName": "唐语桐",
+        "studentNo": "2025002092",
+        "askedAt": "昨天 18:45",
+        "mode": "direct",
+        "knowledgePoint": "realloc 临时指针接收防扩容失败覆盖原地址泄漏",
+        "sourceDocTitle": "C 语言编程规范与内存安全指南.pdf",
+        "status": "answered",
+        "question": "为什么不能直接写 p = realloc(p, new_cap)，一定要多定义一个 void *tmp 变量接一下？",
+        "answerSummary": "解释当系统内存不足导致 realloc 返回 NULL 时，若直接覆盖 p 会永久丢失原堆块地址从而造成泄漏且无法安全释放。",
+        "teacherHint": "概念已清晰，后续在实验批改中重点核查是否落到代码里。"
+      },
+      {
+        "id": "qa_c_3",
+        "studentName": "宋宇航",
+        "studentNo": "2025002085",
+        "askedAt": "昨天 14:20",
+        "mode": "direct",
+        "knowledgePoint": "字符串封口、编译告警清零与零容量边界说明",
+        "sourceDocTitle": "C 语言字符串与编译器规范说明.md",
+        "status": "kb_gap",
+        "question": "用 gcc -Wall -Wextra -Werror 编译时，未使用的调试变量直接编译失败了，有没有推荐的局部调试或标记方法？",
+        "answerSummary": "建议在交付前移除冗余变量或使用 (void)var 显式抑制特定参数未使用告警；现有规范文档可补充常见 -Werror 告警速查表。",
+        "teacherHint": "讲义盲区：建议在《C 语言字符串与编译器规范说明.md》附上常见 -Werror 报错对照处理方法。"
+      }
+    ],
+    "DS204A": [
+      {
+        "id": "qa_arch_1",
+        "studentName": "郑浩宇",
+        "studentNo": "2025001057",
+        "askedAt": "归档记录 06-15",
+        "mode": "guided",
+        "knowledgePoint": "基类 virtual 虚析构与派生类动态资源释放",
+        "sourceDocTitle": "第 8 章-虚函数与多态课件.pptx",
+        "status": "high_freq",
+        "question": "基类写了 ~Shape() = default; 但没加 virtual，为什么通过 Shape* delete 派生类时会漏掉派生类成员析构？",
+        "answerSummary": "引导对比静态绑定与动态虚表派发：无 virtual 时编译器按指针静态类型直接调用基类析构。",
+        "teacherHint": "往期课程高频错因，可在新学期讲授多态时前置演示。"
+      },
+      {
+        "id": "qa_arch_2",
+        "studentName": "周子昂",
+        "studentNo": "2025001033",
+        "askedAt": "归档记录 06-14",
+        "mode": "direct",
+        "knowledgePoint": "纯虚接口与 override 编译期签名校验",
+        "sourceDocTitle": "第 8 章-虚函数与多态课件.pptx",
+        "status": "answered",
+        "question": "派生类成员函数后面加上 override，除了提醒阅读者之外在编译阶段有什么作用？",
+        "answerSummary": "让编译器严格校验基类是否存在完全同签名的虚函数（含 const 与参数类型），及时拦截因签名手误导致的名称隐藏。",
+        "teacherHint": "掌握良好。"
+      },
+      {
+        "id": "qa_arch_3",
+        "studentName": "林知夏",
+        "studentNo": "2025001018",
+        "askedAt": "归档记录 06-14",
+        "mode": "direct",
+        "knowledgePoint": "图形编辑器序列化与反序列化异常防护",
+        "sourceDocTitle": "面向对象设计模式与内存规范.pdf",
+        "status": "kb_gap",
+        "question": "从文本恢复多态图形列表时，如果读到第 3 行格式损坏抛异常，前面已 new 出的前 2 个对象怎么优雅防泄漏？",
+        "answerSummary": "建议用 std::vector<std::unique_ptr<Shape>> 替代裸指针容器或在 catch 中先统一 delete 已创建对象；现有规范 PDF 缺少异常安全容器对比示例。",
+        "teacherHint": "可作为下轮课改引入智能指针讲解的切入案例。"
       }
     ]
   };
@@ -9669,7 +10501,7 @@
     "a_cpp_cd::stu_sun": {
       "codeOnlyScore": 85,
       "defectType": "zero_trace_clean_code",
-      "summary": "0 轮 DSH 对话记录直接提交 4 文件哈夫曼压缩工程（include/BitWriter.hpp、include/HuffmanCodec.hpp 等），过程完全缺失，无法从平台轨迹验证真实学习效果，强烈建议现场抽查代码细节。",
+      "summary": "0 轮 实验对话记录直接提交 4 文件哈夫曼压缩工程（include/BitWriter.hpp、include/HuffmanCodec.hpp 等），过程完全缺失，无法从平台轨迹验证真实学习效果，强烈建议现场抽查代码细节。",
       "mastery": {
         "level": "无法判定",
         "tone": "red",
@@ -9689,7 +10521,7 @@
       "weakPoints": [
         {
           "point": "全过程思考与调试轨迹缺失",
-          "evidence": "未在 DSH 留下任何设计拆解、报错排查或测试验证对话，直接一次性提交成品代码",
+          "evidence": "未在实验工作台留下任何设计拆解、报错排查或测试验证对话，直接一次性提交成品代码",
           "turnId": null,
           "file": "include/BitWriter.hpp"
         }
@@ -10205,7 +11037,7 @@
     "a_cpp_5::stu_sun": {
       "codeOnlyScore": 86,
       "defectType": "zero_trace_clean_code",
-      "summary": "0 轮 DSH 对话记录直接提交 4 文件超纲工程（自定义自由链表内存池 PoolAllocator.hpp、二级指针侵入式链表 IntrusiveList.hpp、基准测试及 CMakeLists.txt），明显超出大一基础实验进度且全过程缺失，强烈建议口头核验。",
+      "summary": "0 轮 实验对话记录直接提交 4 文件超纲工程（自定义自由链表内存池 PoolAllocator.hpp、二级指针侵入式链表 IntrusiveList.hpp、基准测试及 CMakeLists.txt），明显超出大一基础实验进度且全过程缺失，强烈建议口头核验。",
       "mastery": {
         "level": "无法判定",
         "tone": "red",
@@ -10225,7 +11057,7 @@
       "weakPoints": [
         {
           "point": "0 轮对话提交超纲多文件内存池工程",
-          "evidence": "1 分钟内提交 PoolAllocator.hpp / IntrusiveList.hpp / main.cpp / CMakeLists.txt 共 4 文件，DSH 过程为 0",
+          "evidence": "1 分钟内提交 PoolAllocator.hpp / IntrusiveList.hpp / main.cpp / CMakeLists.txt 共 4 文件，实验过程为 0",
           "turnId": null,
           "file": "include/PoolAllocator.hpp"
         }
@@ -10261,7 +11093,7 @@
           "label": "代码规范、边界处理与内存安全",
           "weight": 30,
           "score": 24,
-          "basis": "工程配置与析构调用规范，但缺乏本人 DSH 调试过程"
+          "basis": "工程配置与析构调用规范，但缺乏本人 实验工作台 调试过程"
         },
         {
           "label": "独立思考与 AI 协作过程",
@@ -10270,7 +11102,7 @@
           "basis": "0 轮对话与调试轨迹，存在明显超纲跳变，建议口头核验"
         }
       ],
-      "suggestedComment": "提交的自由链表内存池工程远超当前课堂进度且全程无 DSH 对话记录，请预约现场走查代码原理。"
+      "suggestedComment": "提交的自由链表内存池工程远超当前课堂进度且全程无过程对话记录，请预约现场走查代码原理。"
     },
     "a_cpp_4::stu_lin": {
       "codeOnlyScore": 93,
@@ -11090,7 +11922,7 @@
     "a_se_3::s5": {
       "codeOnlyScore": 86,
       "defectType": "zero_trace_clean_code",
-      "summary": "0 轮 DSH 对话记录直接提交高度企业级封装的 app/seckill_enterprise.py，全过程轨迹缺失，无法印证本人真实掌握度，建议口头核验。",
+      "summary": "0 轮 实验对话记录直接提交高度企业级封装的 app/seckill_enterprise.py，全过程轨迹缺失，无法印证本人真实掌握度，建议口头核验。",
       "mastery": {
         "level": "无法判定",
         "tone": "red",
@@ -11099,7 +11931,7 @@
       "independence": {
         "level": "无过程轨迹",
         "tone": "red",
-        "detail": "未在 DSH 开展任何设计讨论、报错调试或测试迭代"
+        "detail": "未在实验工作台开展任何设计讨论、报错调试或测试迭代"
       },
       "consistency": {
         "level": "存在异常跳变",
@@ -11854,6 +12686,7 @@
     courses: courses,
     assignments: assignments,
     dshSimulatorData: dshSimulatorData,
+    qaLogsByCourse: qaLogsByCourse,
     globalAssistant: globalAssistant
   };
 })();

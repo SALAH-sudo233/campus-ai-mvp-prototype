@@ -194,7 +194,7 @@
       deadline: baseDeadline,
       descriptionMd: isSe
         ? "## 任务要求\n实现校园通知消息队列的削峰缓冲与失败死信重试机制。\n\n## 验证说明\n- 支持批量入队与幂等消费\n- 提供单元测试与并发压测记录"
-        : "## 任务要求\n实现固定容量循环队列，并基于循环队列完成无权图广度优先搜索（BFS）最短路径遍历。\n\n## 提交说明\n- 请处理队空、队满边界条件并补充自测用例\n- 在 DSH 中完成编写与本地测试后提交",
+        : "## 任务要求\n实现固定容量循环队列，并基于循环队列完成无权图广度优先搜索（BFS）最短路径遍历。\n\n## 提交说明\n- 请处理队空、队满边界条件并补充自测用例\n- 在实验工作区完成编写与本地测试后提交",
       mdPreviewMode: false,
       targetScope: "all",
       targetStudents: [],
@@ -303,10 +303,13 @@
     dshWikiFileFilter: "all",
     dshHighlightedKpId: null,
     dshCollapsedCourseIds: {},
+    qaLogFilter: "all", // "all" | "kb_gap" | "high_freq"
+    kbSupplementHint: null,
     // Mutable data
     platformMeta: deepClone(DATA.platformMeta),
     courses: initialCourses,
     assignments: deepClone(DATA.assignments),
+    qaLogsByCourse: deepClone(DATA.qaLogsByCourse || {}),
     dshData: deepClone(DATA.dshSimulatorData)
   };
 
@@ -405,7 +408,7 @@
     var clsCode = getCourseClassCode(course);
     var clsName = getCourseClassName(course);
     return (
-      "请同学们打开定制版 DSH，输入班级码 " +
+      "请同学们打开课内实验工作台，输入班级码 " +
       clsCode +
       " 加入" +
       clsName +
@@ -557,8 +560,8 @@
         },
         {
           id: "qa_chip_rule_" + course.id,
-          label: "查询实验环境与第三方库规范",
-          prompt: "请问本次实验提交是否允许附带第三方解析库或跨平台测试截图？",
+          label: "查询实验环境与依赖库规范",
+          prompt: "请问本次实验提交是否允许附带外部解析库或跨平台测试截图？",
           attachments: [],
           mockReply:
             "已为您检索本课讲义与实验规范：核心数据结构与算法须手写实现；编译与内存检查环境要求可参考右侧课程讲义条目。"
@@ -757,6 +760,176 @@
     }, 0);
   }
 
+  function syncWorkspaceToVersionObj(ws, ver) {
+    if (!ws || !ver) return;
+    ws.activeVersionId = ver.id;
+    ws.codeFiles = deepClone(ver.codeFiles || []);
+    var sessId = "sess-" + ws.key + "-" + ver.id;
+    ws.sessions = [
+      {
+        sessionId: sessId,
+        label: (ver.label || "版本 " + ver.id) + " 对话",
+        turns: deepClone(ver.turns || [])
+      }
+    ];
+    ws.activeSessionId = sessId;
+    ws._syncedVerId = ver.id;
+  }
+
+  function ensureWorkspaceVersions(ws) {
+    if (!ws || ws.mode === "qa") return null;
+    if (!Array.isArray(ws.versions)) ws.versions = [];
+    if (
+      ws.versions.length === 0 &&
+      (ws.lifecycleStatus !== "pending" || (ws.codeFiles && ws.codeFiles.length > 0) || countWorkspaceTurns(ws) > 0)
+    ) {
+      var initTurns = [];
+      (ws.sessions || []).forEach(function (s) {
+        (s.turns || []).forEach(function (t) {
+          initTurns.push(deepClone(t));
+        });
+      });
+      var isSubInit = !!(
+        ws.submittedVersionId === "v1" ||
+        ws.lifecycleStatus === "submitted" ||
+        ws.lifecycleStatus === "graded"
+      );
+      ws.versions.push({
+        id: "v1",
+        label: "版本 v1",
+        note: "初始版本",
+        createdAt: "初始版本",
+        turns: initTurns,
+        codeFiles: deepClone(ws.codeFiles || []),
+        codeSnippet: (ws.codeFiles && ws.codeFiles[0] && ws.codeFiles[0].content) || "",
+        isSubmittedVersion: isSubInit
+      });
+      ws.activeVersionId = "v1";
+      if (isSubInit && !ws.submittedVersionId) ws.submittedVersionId = "v1";
+      ws._syncedVerId = "v1";
+    }
+    if (ws.versions.length === 0) return null;
+    var activeVer =
+      ws.versions.find(function (v) {
+        return v.id === ws.activeVersionId;
+      }) || ws.versions[ws.versions.length - 1];
+    if (activeVer && ws._syncedVerId !== activeVer.id) {
+      syncWorkspaceToVersionObj(ws, activeVer);
+    }
+    return activeVer;
+  }
+
+  function saveCurrentVersionSnapshot(ws) {
+    if (!ws || ws.mode === "qa" || !Array.isArray(ws.versions) || ws.versions.length === 0) return;
+    var curVer = ws.versions.find(function (v) {
+      return v.id === ws.activeVersionId;
+    });
+    if (!curVer) return;
+    var flatTurns = [];
+    (ws.sessions || []).forEach(function (s) {
+      (s.turns || []).forEach(function (t) {
+        flatTurns.push(deepClone(t));
+      });
+    });
+    curVer.turns = flatTurns;
+    curVer.codeFiles = deepClone(ws.codeFiles || []);
+    if (curVer.codeFiles[0] && curVer.codeFiles[0].content !== undefined) {
+      curVer.codeSnippet = curVer.codeFiles[0].content;
+    }
+  }
+
+  function getCourseQaLogs(course) {
+    if (!course) return [];
+    if (!state.qaLogsByCourse || typeof state.qaLogsByCourse !== "object") {
+      state.qaLogsByCourse = {};
+    }
+    var code = getCourseClassCode(course) || course.courseCode || course.id;
+    if (!Array.isArray(state.qaLogsByCourse[code])) {
+      state.qaLogsByCourse[code] = Array.isArray(state.qaLogsByCourse[course.id])
+        ? state.qaLogsByCourse[course.id]
+        : [];
+    }
+    return state.qaLogsByCourse[code];
+  }
+
+  function recordStudentQaLog(course, ws, promptText, qaRes) {
+    if (!course || !promptText) return;
+    var logs = getCourseQaLogs(course);
+    var st = (state.dshData && state.dshData.student) || (state.platformMeta && state.platformMeta.currentStudent) || {};
+    var isOos = !!(qaRes && qaRes.isOutOfScope);
+    var kpTitle =
+      (qaRes && qaRes.citedRefs && (qaRes.citedRefs[1] || qaRes.citedRefs[0])) ||
+      (isOos ? "讲义边界外提问" : "课程讲义要点");
+    var docTitle = (qaRes && qaRes.citedRefs && qaRes.citedRefs[0]) || "当前讲义库待补充";
+    var cleanSummary = String((qaRes && qaRes.reply) || "")
+      .replace(/```[\s\S]*?```/g, " [参考代码示例] ")
+      .replace(/[#*`>\n]+/g, " ")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 150);
+    logs.unshift({
+      id: "qalog_" + Date.now() + "_" + Math.random().toString(36).slice(2, 5),
+      studentName: st.name || "林知夏",
+      studentNo: st.studentNo || "2025001018",
+      askedAt: "刚刚",
+      mode: ws && ws.studentQaMode === "direct" ? "direct" : "guided",
+      knowledgePoint: kpTitle,
+      sourceDocTitle: docTitle,
+      status: isOos ? "kb_gap" : "answered",
+      question: promptText,
+      answerSummary: cleanSummary || "已依据本班讲义给予答复。",
+      teacherHint: isOos
+        ? "该提问触及当前讲义覆盖边界，建议补充相关课件说明或规范条文。"
+        : "来自学生答疑室的实时提问，已同步累计对应知识点热度。"
+    });
+  }
+
+  function getCourseTokenPoolSummary(course) {
+    var pool = (course && course.classTokenPool) || {
+      totalQuota: 300000000,
+      perStudentStandard: 10000000,
+      perLabRef: 500000,
+      sourceLabel: "平台核定配额"
+    };
+    var totalQuota = Number(pool.totalQuota) || 300000000;
+    var perStandard = Number(pool.perStudentStandard) || 10000000;
+    var perLabRef = Number(pool.perLabRef) || 500000;
+    var roster = getCourseRosterRecords(course);
+    var allocatedTotal = roster.reduce(function (acc, stu) {
+      return acc + (Number(stu.allocatedTokens) || 0);
+    }, 0);
+    var usedTotal = roster.reduce(function (acc, stu) {
+      return acc + (Number(stu.usedTokens) || 0);
+    }, 0);
+    return {
+      totalQuota: totalQuota,
+      perStudentStandard: perStandard,
+      perLabRef: perLabRef,
+      sourceLabel: pool.sourceLabel || "平台核定配额",
+      allocatedTotal: allocatedTotal,
+      remainingPool: Math.max(0, totalQuota - allocatedTotal),
+      usedTotal: usedTotal,
+      rosterCount: roster.length
+    };
+  }
+
+  function writeStudentTokenAllocation(course, studentNo, nextAllocated, claimStatusOverride) {
+    if (!course || !studentNo) return;
+    var val = Math.max(0, Math.round(Number(nextAllocated) || 0));
+    (course.joinedStudentsSample || []).forEach(function (stu) {
+      if (stu.studentNo === studentNo) {
+        stu.allocatedTokens = val;
+        if (claimStatusOverride) stu.claimStatus = claimStatusOverride;
+      }
+    });
+    (course.rosterWhitelist || []).forEach(function (wl) {
+      if (wl.studentNo === studentNo) {
+        wl.allocatedTokens = val;
+        if (claimStatusOverride) wl.claimStatus = claimStatusOverride;
+      }
+    });
+  }
+
   function behaviorBadgeCls(tone) {
     if (tone === "green") return "active";
     if (tone === "blue") return "info";
@@ -809,7 +982,7 @@
         title: "实验 1：" + cleanName + " 核心边界与测试实验",
         deadline: "2026-12-26 23:59",
         descriptionMd:
-          "## 实验目标\n结合课堂讲义完成核心功能实现，并补充空输入、越界及资源清理边界用例。\n\n## 提交要求\n- 在 DSH 完成实现与本地测试后打包提交\n- 简要说明关键边界的防护思路",
+          "## 实验目标\n结合课堂讲义完成核心功能实现，并补充空输入、越界及资源清理边界用例。\n\n## 提交要求\n- 在实验工作区完成实现与本地测试后打包提交\n- 简要说明关键边界的防护思路",
         attachments: isEmpty ? [] : [cleanName + "-核心讲义课件.pptx", cleanName + "-实验参考框架.zip"]
       },
       prepPrompts: [
@@ -823,7 +996,7 @@
         {
           id: "pp_outline",
           label: "生成 10 分钟课堂讲评提纲",
-          prompt: "汇总最近学生在 DSH 做题时问得最多、错得最多的卡点，生成一份下节课前 10 分钟的讲评提纲。",
+          prompt: "汇总最近学生在实验工作台做题时问得最多、错得最多的卡点，生成一份下节课前 10 分钟的讲评提纲。",
           effectType: "lecture_outline",
           reply: "## 下节课 10 分钟讲评提纲\n1. **3 分钟梳理高频卡点**：拆解边界条件与异常分支常见误区。\n2. **4 分钟现场演示排错**：示范如何用单元测试和报错信息定位问题。\n3. **3 分钟随机抽查**：请同学口头讲解核心函数执行路径。"
         }
@@ -901,11 +1074,11 @@
         scoreBasisBullets: [
           "提交文件 " + targetFile + " 结构完整，具备基础可运行框架",
           "边界处理与内存安全逻辑未见调试轨迹，需结合现场走查核实",
-          "全程 0 轮 DSH 提问或调试记录，建议先抽查确认本人理解后再最终定分"
+          "全程 0 轮实验过程提问或调试记录，建议先抽查确认本人理解后再最终定分"
         ],
         summary:
           studentName +
-          " 本次以 0 轮 DSH 对话记录直接提交代码产物，缺少过程思考拆解与排错收敛轨迹，建议结合源码进行现场口头核验。",
+          " 本次以 0 轮对话记录直接提交代码产物，缺少过程思考拆解与排错收敛轨迹，建议结合源码进行现场口头核验。",
         mastery: {
           level: "无法判定",
           tone: "red",
@@ -925,7 +1098,7 @@
         weakPoints: [
           {
             point: "全过程思考与调试轨迹缺失",
-            evidence: "未在 DSH 留下任何设计拆解、报错排查或测试验证对话，直接提交代码",
+            evidence: "未在实验工作区留下任何设计拆解、报错排查或测试验证对话，直接提交代码",
             turnId: null,
             file: targetFile
           }
@@ -969,7 +1142,7 @@
       ],
       summary:
         studentName +
-        " 通过 DSH 完成 " +
+        " 在实验工作区完成 " +
         mappedSessions.length +
         " 个会话共 " +
         totalTurns +
@@ -987,7 +1160,7 @@
       consistency: {
         level: "高度一致",
         tone: "green",
-        detail: "DSH 对话验证路径与提交文件 " + targetFile + " 的实现逻辑高度一致"
+        detail: "实验对话验证路径与提交文件 " + targetFile + " 的实现逻辑高度一致"
       },
       masteredPoints: [
         {
@@ -1122,7 +1295,7 @@
         ],
         summary:
           (sub.name || "该生") +
-          " 自主规划思路清晰，仅用 DSH 做关键核验与测试补充，提交代码与思考过程高度一致。",
+          " 自主规划思路清晰，仅用助教做关键核验与测试补充，提交代码与思考过程高度一致。",
         mastery: { level: "掌握扎实", tone: "green", detail: "核心实现与边界判断到位，能够主动预判潜在隐患" },
         independence: { level: "自主主导", tone: "green", detail: "核心方案与验证逻辑均由本人先提出再与 AI 核对" },
         consistency: { level: "高度一致", tone: "green", detail: "对话思路在 " + firstFile + " 中完整落地，无过程跳变" },
@@ -1192,7 +1365,7 @@
         score = codeOnlyScore;
         needsTeacherReview = false;
         reviewReason = "";
-        scoreReason = "纯看代码质量给 " + score + " 分（按标准不参考 DSH 对话）";
+        scoreReason = "纯看代码质量给 " + score + " 分（按标准不参考过程对话）";
         rubricMatchedNote = "已匹配「纯看代码质量」标准：0 对话不扣分且不标记复核。";
       } else if (strictZero) {
         score = Math.min(codeOnlyScore, 60);
@@ -1808,7 +1981,7 @@
       lines.push(
         "- **定位依据：** 提交 **" +
           files.length +
-          " 个文件** · DSH 对话 **" +
+          " 个文件** · 过程对话 **" +
           turnsCount +
           " 轮**" +
           (codeAnchor ? " · 源码锚点 `" + codeAnchor.filePath + ":" + codeAnchor.startLine + "-" + codeAnchor.endLine + "`" : "") +
@@ -1829,7 +2002,7 @@
           (files.map(function (f) { return "`" + f.path + "`"; }).join("、") || "主源码") +
           "（共 " +
           files.length +
-          " 个文件）· DSH 对话 **" +
+          " 个文件）· 过程对话 **" +
           turnsCount +
           " 轮**"
       );
@@ -2105,7 +2278,7 @@
         '    <input id="inline-grade-score" type="number" min="0" max="100" placeholder="0~100" value="' +
         escapeHtml(String(prefillScore)) +
         '">' +
-        '    <input id="inline-grade-note" type="text" placeholder="选填：教师评语与反馈（确认定分后，最终分数将同步告知学生端 DSH）" value="' +
+        '    <input id="inline-grade-note" type="text" placeholder="选填：教师评语与反馈（确认定分后，最终分数将同步告知学生端）" value="' +
         escapeHtml(sub.teacherComment || "") +
         '">' +
         '    <div class="review-grading-actions">' +
@@ -2129,7 +2302,7 @@
         '    <input id="inline-grade-score" type="number" min="0" max="100" placeholder="0~100" value="' +
         escapeHtml(String(manualScoreVal)) +
         '">' +
-        '    <input id="inline-grade-note" type="text" placeholder="选填：教师评语与反馈（确认定分后，最终分数将同步告知学生端 DSH）" value="' +
+        '    <input id="inline-grade-note" type="text" placeholder="选填：教师评语与反馈（确认定分后，最终分数将同步告知学生端）" value="' +
         escapeHtml(sub.teacherComment || "") +
         '">' +
         '    <div class="review-grading-actions">' +
@@ -2153,7 +2326,7 @@
         "</span>" +
         "  </div>" +
         '  <div class="raw-student-summary">' +
-        escapeHtml((unsub && unsub.lastActiveNote) || "该生尚未在 DSH 提交本次作业。") +
+        escapeHtml((unsub && unsub.lastActiveNote) || "该生尚未在学生端提交本次作业。") +
         "  </div>" +
         "</div>";
     } else {
@@ -2168,7 +2341,7 @@
         ")</button>" +
         '    <button type="button" class="raw-tab-btn' +
         (rawTab === "turns" ? " active" : "") +
-        '" data-action="review-switch-raw-tab" data-raw-tab="turns">DSH 原始对话回放 (' +
+        '" data-action="review-switch-raw-tab" data-raw-tab="turns">原始对话回放 (' +
         totalTurns +
         " 轮)</button>" +
         "  </div>" +
@@ -2323,7 +2496,7 @@
             '<div class="dsh-raw-transcript">' +
             '  <div class="dsh-zero-turn-card">' +
             '    <div class="flex-between">' +
-            '      <strong style="font-size:14px">客观过程记录：0 轮 DSH 协作会话</strong>' +
+            '      <strong style="font-size:14px">客观过程记录：0 轮课程协作会话</strong>' +
             '      <span class="badge warn">无对话直交样本</span>' +
             "    </div>" +
             '    <div style="font-size:13px;line-height:1.6;color:#334155">' +
@@ -2331,7 +2504,7 @@
             (st.activeDurationMinutes || 1) +
             ' 分钟</strong>、提交 <strong class="mono">' +
             files.length +
-            ' 个工程文件</strong>、在定制版 DSH 中共有 <strong class="mono">0 轮对话会话（0 Token）</strong>。' +
+            ' 个工程文件</strong>、在实验工作区共有 <strong class="mono">0 轮对话会话（0 Token）</strong>。' +
             "    </div>" +
             '    <div style="font-size:12.5px;color:#475569;border-top:1px dashed #fcd34d;padding-top:10px">' +
             '      <strong style="display:block;margin-bottom:6px;color:#92400e">助教建议当面源码抽查追问题：</strong>' +
@@ -2362,7 +2535,7 @@
                       "  <span>" +
                       (filesChangedList.length > 0
                         ? "变更：" + escapeHtml(filesChangedList.join("、"))
-                        : escapeHtml(t.toolSummary || "DSH 导学响应")) +
+                        : escapeHtml(t.toolSummary || "助教导学响应")) +
                       "</span>" +
                       "  <span>In " +
                       formatNumber(t.inputTokens || 0) +
@@ -2394,9 +2567,9 @@
                     "    </div>" +
                     "  </div>" +
                     '  <div class="replay-row is-ai">' +
-                    '    <div class="replay-ai-avatar" aria-hidden="true">DSH</div>' +
+                    '    <div class="replay-ai-avatar" aria-hidden="true">助</div>' +
                     '    <div class="replay-ai-body">' +
-                    '      <div class="replay-meta">DSH 课程助教 · ' +
+                    '      <div class="replay-meta">课程助教对话 · ' +
                     escapeHtml(t.time || "") +
                     "</div>" +
                     '      <div class="replay-bubble-ai">' +
@@ -2441,6 +2614,14 @@
     );
   }
 
+  function renderWatermarkFooter(isCompact) {
+    return (
+      '<footer class="subtle-watermark-footer' +
+      (isCompact ? " is-compact" : "") +
+      '">Powered by 浣溪 Labs</footer>'
+    );
+  }
+
   function renderProtoBar() {
     return (
       '<div class="proto-bar" role="region" aria-label="原型演示控制栏">' +
@@ -2449,10 +2630,10 @@
       '    <div class="proto-switcher" role="tablist" aria-label="端视角切换">' +
       '      <button type="button" class="proto-switch-btn' +
       (state.role === "teacher" ? " active" : "") +
-      '" data-action="switch-role" data-role="teacher">教师 Web 端</button>' +
+      '" data-action="switch-role" data-role="teacher">教师端 · 课内教学平台</button>' +
       '      <button type="button" class="proto-switch-btn' +
       (state.role === "dsh" ? " active" : "") +
-      '" data-action="switch-role" data-role="dsh">学生端 · 定制版 DSH</button>' +
+      '" data-action="switch-role" data-role="dsh">学生端 · 实验与答疑工作台</button>' +
       "    </div>" +
       "  </div>" +
       '  <div class="proto-actions">' +
@@ -2465,11 +2646,11 @@
   function renderImmersiveFab() {
     var isTeacher = state.role === "teacher";
     var nextRole = isTeacher ? "dsh" : "teacher";
-    var switchLabel = isTeacher ? "切至学生端 DSH" : "切至教师 Web 端";
+    var switchLabel = isTeacher ? "切至学生端" : "切至教师端";
     return (
       '<div class="immersive-exit-fab" role="region" aria-label="沉浸式预览快捷控制">' +
       '  <span class="immersive-fab-label">' +
-      (isTeacher ? "教师 Web 端" : "学生端 DSH") +
+      (isTeacher ? "教师端" : "学生端") +
       "</span>" +
       '  <button type="button" class="immersive-fab-btn" data-action="switch-role" data-role="' +
       nextRole +
@@ -2533,7 +2714,6 @@
       '    <div class="brand-mark">TC</div>' +
       '    <p class="eyebrow" style="margin-top:18px">TEACHER CONSOLE</p>' +
       "    <h1>课内教学管理入口</h1>" +
-      '    <div class="brand-powered-hero" style="margin:6px auto 12px">华中科技大学校园定制版 · Powered by 浣溪 Labs</div>' +
       '    <p class="muted intro">' +
       (isReg ? "注册校园课内平台账号，教师注册后免审直接开课。" : "凭用户名或校园邮箱登录课内教学管理端。") +
       "</p>" +
@@ -2549,6 +2729,7 @@
       formHtml +
       "    </div>" +
       "  </section>" +
+      renderWatermarkFooter(false) +
       "</main>"
     );
   }
@@ -2564,7 +2745,6 @@
       '  <div class="wordmark" style="cursor:pointer" data-action="back-to-courses" title="返回班级管理">' +
       '    <span class="brand-mark small">TC</span>' +
       "    <span>华中科技大学 · 课内教学平台</span>" +
-      '    <span class="brand-powered-pill"><i class="brand-powered-dot"></i>Powered by 浣溪 Labs</span>' +
       "  </div>" +
       '  <div class="user-menu">' +
       '    <span class="topbar-user-name">' +
@@ -2960,7 +3140,7 @@
       return "功能与边界占 60 分，内存释放与安全占 25 分，排错思考参考 15 分；若全程 0 轮对话但代码完整，按代码质量给参考分并标记【需老师复核】，不因无对话直接扣分。";
     }
     if (spec.codeOnly) {
-      return "100% 按提交源码功能完整性、边界用例与内存规范打分，完全不参考 DSH 对话轮数，0 对话不扣分也不标记复核。";
+      return "100% 按提交源码功能完整性、边界用例与内存规范打分，完全不参考过程对话轮数，0 对话不扣分也不标记复核。";
     }
     var parts = ["功能与边界占 60 分，内存释放与安全占 25 分"];
     if (spec.strictMem && spec.capScore) {
@@ -2989,7 +3169,7 @@
     var bullets = [];
     if (spec.codeOnly) {
       bullets.push("评分维度：100% 纯看提交代码功能完整性与边界规范");
-      bullets.push("过程处理：完全不参考 DSH 对话轮数，0 对话不扣分也不标复核");
+      bullets.push("过程处理：完全不参考实验对话轮数，0 对话不扣分也不标复核");
     } else {
       bullets.push(
         spec.strictMem && spec.capScore
@@ -3238,7 +3418,7 @@
       normalizedQuestions.join("\n\n"),
       "",
       "## 工程规范与补充要求",
-      "- 在定制版 DSH 中独立完成编写、编译与边界自测",
+      "- 在实验工作区中独立完成编写、编译与边界自测",
       "- 提交前确认无动态内存泄漏与空指针解引用"
     ];
     constraintBullets.forEach(function (cb) {
@@ -3985,7 +4165,7 @@
       quickChips = [
         { label: "均衡尺度：0对话不扣分但标复核", prompt: "按均衡尺度，未释放内存扣分，0对话不扣分但标复核" },
         { label: "严控内存：未释放最高65分", prompt: "严控内存泄漏，未释放动态内存最高不超过 65 分，0对话不扣分但标复核" },
-        { label: "纯看代码，不看对话过程", prompt: "纯看代码质量，不参考 DSH 对话轮数" }
+        { label: "纯看代码，不看对话过程", prompt: "纯看代码质量，不参考过程对话轮数" }
       ];
     } else if (collab.phase === "compose_ask") {
       quickChips = [
@@ -4099,7 +4279,10 @@
         joinedAt: stu.joinedAt || "已进班",
         submittedTasksCount: stu.submittedTasksCount || 0,
         hasJoinedCode: true,
-        source: "班级码已进班"
+        source: "班级码已进班",
+        allocatedTokens: stu.allocatedTokens !== undefined ? Number(stu.allocatedTokens) : 10000000,
+        usedTokens: stu.usedTokens !== undefined ? Number(stu.usedTokens) : 0,
+        claimStatus: stu.claimStatus || "claimed"
       };
       order.push(byKey[k]);
     });
@@ -4108,6 +4291,9 @@
       if (!k) return;
       if (byKey[k]) {
         byKey[k].source = wl.source || "教务名单导入";
+        if (wl.allocatedTokens !== undefined && byKey[k].allocatedTokens === undefined) {
+          byKey[k].allocatedTokens = Number(wl.allocatedTokens);
+        }
       } else {
         byKey[k] = {
           studentNo: wl.studentNo || "",
@@ -4116,7 +4302,10 @@
           joinedAt: "",
           submittedTasksCount: 0,
           hasJoinedCode: !!joinedSet[k],
-          source: wl.source || "教务名单导入"
+          source: wl.source || "教务名单导入",
+          allocatedTokens: wl.allocatedTokens !== undefined ? Number(wl.allocatedTokens) : 10000000,
+          usedTokens: wl.usedTokens !== undefined ? Number(wl.usedTokens) : 0,
+          claimStatus: wl.claimStatus || "pending_claim"
         };
         order.push(byKey[k]);
       }
@@ -4307,7 +4496,7 @@
       (focus ? "（专项侧重：**" + focus + "**）" : "") +
       "。\n\n" +
       normalizedMd +
-      "\n\n## 提交与工程自查\n- 在定制版 DSH 中独立完成编写、编译与边界自测\n- 提交前确认无内存泄漏与未处理空指针";
+      "\n\n## 提交与工程自查\n- 在实验工作区中独立完成编写、编译与边界自测\n- 提交前确认无内存泄漏与未处理空指针";
 
     var firstTitle = list[0] ? list[0].title.replace(/[（(].*?[）)]/g, "").slice(0, 16) : cleanCourseTitle(course.name);
     var prefixTitle = (opts && opts.titlePrefix) || ("专题强化：" + firstTitle);
@@ -4672,7 +4861,13 @@
     var matCount = (ast.materials && ast.materials.length) || 0;
     var className = getCourseClassName(course);
 
-    var subMode = state.analyticsSubMode === "individual" ? "individual" : "overall";
+    var qaLogs = getCourseQaLogs(course);
+    var subMode =
+      state.analyticsSubMode === "individual"
+        ? "individual"
+        : state.analyticsSubMode === "qa_logs"
+        ? "qa_logs"
+        : "overall";
     var weakKps = kps.filter(function (kp) {
       return !!kp.isWeak;
     });
@@ -4759,10 +4954,15 @@
       '  <div class="ph-sorts" role="tablist" aria-label="班级学情视角切换">' +
       '    <button type="button" class="ph-sort' +
       (subMode === "overall" ? " active" : "") +
-      '" data-action="set-analytics-submode" data-mode="overall">总体知识点学情</button>' +
+      '" data-action="set-analytics-submode" data-analytics-view="overall" data-mode="overall">总体知识点学情</button>' +
       '    <button type="button" class="ph-sort' +
       (subMode === "individual" ? " active" : "") +
-      '" data-action="set-analytics-submode" data-mode="individual">学生个人学情</button>' +
+      '" data-action="set-analytics-submode" data-analytics-view="individual" data-mode="individual">学生个人学情</button>' +
+      '    <button type="button" class="ph-sort' +
+      (subMode === "qa_logs" ? " active" : "") +
+      '" data-action="set-analytics-submode" data-analytics-view="qa_logs" data-mode="qa_logs">助教答疑记录 (' +
+      qaLogs.length +
+      ")</button>" +
       "  </div>" +
       (subMode === "individual"
         ? '<div class="toolbar-search-box">' +
@@ -4771,8 +4971,126 @@
           '">' +
           '  <button type="button" class="outline" data-action="analytics-search-btn">搜索</button>' +
           "</div>"
+        : subMode === "qa_logs"
+        ? '<span class="muted" style="font-size:12px">学生答疑室实时回流 · 识别讲义盲区并补充课件或加练</span>'
         : '<span class="muted" style="font-size:12px">按薄弱表现筛选并直接发起针对性练习</span>') +
       "</div>";
+
+    if (subMode === "qa_logs") {
+      var curQaFilter = state.qaLogFilter || "all";
+      if (["all", "kb_gap", "high_freq"].indexOf(curQaFilter) === -1) {
+        curQaFilter = "all";
+        state.qaLogFilter = "all";
+      }
+      var kbGapCnt = qaLogs.filter(function (l) {
+        return l.status === "kb_gap";
+      }).length;
+      var highFreqCnt = qaLogs.filter(function (l) {
+        return l.status === "high_freq";
+      }).length;
+      var visibleQaLogs = qaLogs.filter(function (l) {
+        if (curQaFilter === "all") return true;
+        return l.status === curQaFilter;
+      });
+      var qaLogCardsHtml =
+        visibleQaLogs.length === 0
+          ? '<div class="empty-state" style="padding:28px 16px">当前筛选下暂无学生答疑记录。</div>'
+          : visibleQaLogs
+              .map(function (log) {
+                var statusCls =
+                  log.status === "kb_gap" ? "is-kb-gap" : log.status === "high_freq" ? "is-high-freq" : "is-answered";
+                var statusText =
+                  log.status === "kb_gap" ? "建议补充讲义" : log.status === "high_freq" ? "高频卡点" : "已解答";
+                var modeLabel = log.mode === "direct" ? "直接解答" : "启发引导";
+                return (
+                  '<article class="qa-log-card ' +
+                  (log.status === "kb_gap" ? "is-kb-gap" : log.status === "high_freq" ? "is-high-freq" : "") +
+                  '">' +
+                  '  <div class="qa-log-head">' +
+                  '    <div class="qa-log-meta">' +
+                  "      <strong>" +
+                  escapeHtml(log.studentName || "学生") +
+                  "</strong>" +
+                  '      <span class="mono">' +
+                  escapeHtml(log.studentNo || "") +
+                  "</span>" +
+                  "      <span>· " +
+                  escapeHtml(log.askedAt || "刚刚") +
+                  "</span>" +
+                  '      <span class="qa-log-kp-pill">' +
+                  escapeHtml((log.knowledgePoint || "课程知识点") + (log.sourceDocTitle ? " · " + log.sourceDocTitle : "")) +
+                  "</span>" +
+                  '      <span class="badge">' +
+                  modeLabel +
+                  "</span>" +
+                  "    </div>" +
+                  '    <span class="qa-log-status ' +
+                  statusCls +
+                  '">' +
+                  statusText +
+                  "</span>" +
+                  "  </div>" +
+                  '  <div class="qa-log-qa-box">' +
+                  '    <div class="qa-log-question"><strong>学生提问：</strong>' +
+                  escapeHtml(log.question || "") +
+                  "</div>" +
+                  '    <div class="qa-log-answer"><strong>助教回复摘要：</strong>' +
+                  escapeHtml(log.answerSummary || "") +
+                  "</div>" +
+                  (log.teacherHint
+                    ? '    <div class="qa-log-hint"><strong>教学迭代建议：</strong>' +
+                      escapeHtml(log.teacherHint) +
+                      "</div>"
+                    : "") +
+                  "  </div>" +
+                  '  <div class="qa-log-actions">' +
+                  '    <button type="button" class="outline compact-btn" data-action="qa-jump-kb" data-log-id="' +
+                  escapeHtml(log.id) +
+                  '">补充课件知识库 →</button>' +
+                  '    <button type="button" class="primary compact-primary" data-action="qa-ask-ta-drill" data-log-id="' +
+                  escapeHtml(log.id) +
+                  '">针对卡点让助教组题 →</button>' +
+                  "  </div>" +
+                  "</article>"
+                );
+              })
+              .join("");
+
+      return (
+        "<div>" +
+        pageHeadHtml +
+        kpiStripHtml +
+        '<div class="clean-card" style="padding:14px">' +
+        cardToolbarHtml +
+        '  <div class="qa-log-filter-bar">' +
+        '    <div class="qa-log-filter-pills" role="tablist" aria-label="答疑记录筛选">' +
+        '      <button type="button" class="qa-log-filter-pill' +
+        (curQaFilter === "all" ? " active" : "") +
+        '" data-action="set-qa-log-filter" data-filter="all">全部 (' +
+        qaLogs.length +
+        ")</button>" +
+        '      <button type="button" class="qa-log-filter-pill' +
+        (curQaFilter === "kb_gap" ? " active" : "") +
+        '" data-action="set-qa-log-filter" data-filter="kb_gap">建议补充讲义 (' +
+        kbGapCnt +
+        ")</button>" +
+        '      <button type="button" class="qa-log-filter-pill' +
+        (curQaFilter === "high_freq" ? " active" : "") +
+        '" data-action="set-qa-log-filter" data-filter="high_freq">高频卡点 (' +
+        highFreqCnt +
+        ")</button>" +
+        "    </div>" +
+        '    <span class="muted" style="font-size:12px">共记录 ' +
+        qaLogs.length +
+        " 条学生提问（实时同步自学生端助教答疑室）</span>" +
+        "  </div>" +
+        '  <div class="qa-log-list">' +
+        qaLogCardsHtml +
+        "  </div>" +
+        "</div>" +
+        "</div>"
+      );
+    }
 
     if (subMode === "overall") {
       if (kps.length === 0) {
@@ -4980,6 +5298,9 @@
     var ast = getCourseAssistant(course);
     var mats = ast.materials || [];
     var kps = getCourseKnowledgePoints(course);
+    var kbQaLogsCount = getCourseQaLogs(course).length;
+    var kbSuppHint =
+      state.kbSupplementHint && state.kbSupplementHint.courseId === course.id ? state.kbSupplementHint : null;
     var selFile = state.selectedKbFile || "all";
     if (
       selFile !== "all" &&
@@ -5087,9 +5408,22 @@
       "    </div>" +
       '    <div class="inline-actions">' +
       '      <input type="file" id="course-material-file" accept=".ppt,.pptx,.pdf,.md,.cpp,.py,.zip" style="display:none">' +
+      '      <button type="button" class="outline compact-btn" data-action="open-qa-logs-from-kb">查看学生答疑记录 (' +
+      kbQaLogsCount +
+      ") →</button>" +
       '      <button type="button" class="primary" data-action="course-upload-material">＋ 上传知识文件</button>' +
       "    </div>" +
       "  </div>" +
+      (kbSuppHint
+        ? '  <div class="qa-log-hint" style="margin-bottom:12px;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">' +
+          '    <span><strong>待补充讲义提示：</strong>针对学生高频卡点「' +
+          escapeHtml(kbSuppHint.kpTitle || "课程难点") +
+          "」，建议补充或更新课件（参考：" +
+          escapeHtml(kbSuppHint.sourceDocTitle || "新上传课件") +
+          "）。</span>" +
+          '    <button type="button" class="outline compact-btn" data-action="course-upload-material">立即上传补充课件</button>' +
+          "  </div>"
+        : "") +
       '  <div class="kb-master-detail">' +
       '    <div class="kb-file-sidebar">' +
       '      <div class="kb-mini-dropzone" id="courseware-dropzone" role="button" tabindex="0" data-action="course-upload-material">' +
@@ -5104,7 +5438,7 @@
       '          <strong style="font-size:14.5px">' +
       (selFile === "all" ? "全部知识文件 · 静态知识 Wiki" : escapeHtml(selFile) + " · 解析 Wiki") +
       "</strong>" +
-      '          <div class="muted" style="font-size:12px;margin-top:2px">学生端在 DSH 查阅静态 Wiki 与向课程智能体提问共用此文件来源</div>' +
+      '          <div class="muted" style="font-size:12px;margin-top:2px">学生端查阅讲义要点与向课程助教提问共用此文件来源</div>' +
       "        </div>" +
       '        <div class="inline-actions">' +
       (selFile !== "all"
@@ -5159,11 +5493,17 @@
         "</div>"
       : "";
 
+    var poolSummary = getCourseTokenPoolSummary(course);
     var rosterRowsHtml =
       filteredRoster.length === 0
-        ? '<tr><td colspan="5" class="muted">当前筛选下暂无学生名单，可点击右上角「＋ 导入教务名单」。</td></tr>'
+        ? '<tr><td colspan="7" class="muted">当前筛选下暂无学生名单，可点击右上角「＋ 导入教务名单」。</td></tr>'
         : filteredRoster
             .map(function (stu) {
+              var allocTok = Number(stu.allocatedTokens) || 0;
+              var usedTok = Number(stu.usedTokens) || 0;
+              var pctTok = allocTok > 0 ? Math.min(100, Math.round((usedTok / allocTok) * 100)) : 0;
+              var fillCls = pctTok >= 90 ? " is-full" : pctTok >= 70 ? " is-high" : "";
+              var isClaimed = stu.claimStatus === "claimed" || stu.hasJoinedCode;
               return (
                 "<tr>" +
                 '  <td class="mono">' +
@@ -5177,12 +5517,38 @@
                   ? '<span class="status-dot-label"><i class="dot-green"></i>已进班</span>'
                   : '<span class="status-dot-label"><i class="dot-amber"></i>待进班（待输入班级码）</span>') +
                 "  </td>" +
+                "  <td>" +
+                '    <div class="token-cell-meter">' +
+                '      <div class="token-cell-top">' +
+                '        <span class="mono">' +
+                formatNumber(usedTok) +
+                " / " +
+                formatNumber(allocTok) +
+                "</span>" +
+                '        <span class="token-claim-tag ' +
+                (isClaimed ? "is-claimed" : "is-pending") +
+                '">' +
+                (isClaimed ? "已认领" : "待认领") +
+                "</span>" +
+                "      </div>" +
+                '      <div class="token-progress-track"><div class="token-progress-fill' +
+                fillCls +
+                '" style="width:' +
+                pctTok +
+                '%"></div></div>' +
+                "    </div>" +
+                "  </td>" +
                 '  <td class="muted" style="font-size:12px">' +
                 escapeHtml(stu.source || "教务名单导入") +
                 "</td>" +
                 '  <td class="mono">' +
                 (stu.submittedTasksCount || 0) +
                 " 次</td>" +
+                '  <td class="act-col">' +
+                '    <button type="button" class="outline compact-btn" data-action="roster-adjust-student-token" data-student-no="' +
+                escapeHtml(stu.studentNo) +
+                '">调整额度</button>' +
+                "  </td>" +
                 "</tr>"
               );
             })
@@ -5197,11 +5563,55 @@
       escapeHtml(className) +
       "（" +
       escapeHtml(subjectName) +
-      "）· 管理本班 6 位班级码邀请与教务学生名单</p>" +
+      "）· 管理本班 6 位班级码邀请、教务名单与课内 Token 分配</p>" +
       "    </div>" +
       '    <div class="inline-actions">' +
       '      <button type="button" class="primary" data-action="toggle-roster-import">＋ 导入教务名单</button>' +
       "    </div>" +
+      "  </div>" +
+      '  <div class="class-token-pool-bar">' +
+      '    <div class="token-pool-metrics">' +
+      '      <div class="token-pool-metric">' +
+      "        <span>平台核定本班总池</span>" +
+      "        <strong>" +
+      formatNumber(poolSummary.totalQuota) +
+      "</strong>" +
+      "        <small>" +
+      escapeHtml(poolSummary.sourceLabel) +
+      "</small>" +
+      "      </div>" +
+      '      <div class="token-pool-divider" aria-hidden="true"></div>' +
+      '      <div class="token-pool-metric">' +
+      "        <span>已分配 / 剩余可分配池</span>" +
+      "        <strong>" +
+      formatNumber(poolSummary.allocatedTotal) +
+      " / " +
+      formatNumber(poolSummary.remainingPool) +
+      "</strong>" +
+      "        <small>共 " +
+      poolSummary.rosterCount +
+      " 名学生</small>" +
+      "      </div>" +
+      '      <div class="token-pool-divider" aria-hidden="true"></div>' +
+      '      <div class="token-pool-metric">' +
+      "        <span>班内累计已消耗</span>" +
+      "        <strong>" +
+      formatNumber(poolSummary.usedTotal) +
+      "</strong>" +
+      "        <small>含实验与答疑调用</small>" +
+      "      </div>" +
+      '      <div class="token-pool-divider" aria-hidden="true"></div>' +
+      '      <div class="token-pool-metric">' +
+      "        <span>单次实验参考 / 人均基准</span>" +
+      "        <strong>50 万 / 1,000 万</strong>" +
+      "        <small>单次 " +
+      formatNumber(poolSummary.perLabRef) +
+      " · 基准 " +
+      formatNumber(poolSummary.perStudentStandard) +
+      "</small>" +
+      "      </div>" +
+      "    </div>" +
+      '    <button type="button" class="outline compact-btn" data-action="roster-batch-allocate-token">按基准均衡分配（1,000 万/人）</button>' +
       "  </div>" +
       '  <div class="sibling-sync-bar" style="margin-top:0;margin-bottom:14px">' +
       '    <div class="class-code-inline">' +
@@ -5213,7 +5623,7 @@
       escapeHtml(buildClassInviteText(course)) +
       '">复制班级码邀请</button>' +
       "    </div>" +
-      '    <span class="muted" style="font-size:12px">学生凭此 6 位班级码在定制版 DSH 加入本班并同步作业</span>' +
+      '    <span class="muted" style="font-size:12px">学生凭此 6 位班级码在课内实验工作台加入本班并同步作业</span>' +
       "  </div>" +
       '  <div class="clean-card">' +
       '    <div class="clean-card-toolbar">' +
@@ -5248,8 +5658,10 @@
       "            <th>学号</th>" +
       "            <th>姓名</th>" +
       "            <th>进班状态</th>" +
+      "            <th>课内 Token（已用 / 分配额度）</th>" +
       "            <th>名单来源</th>" +
       "            <th>已交作业数</th>" +
+      '            <th class="act-col">操作</th>' +
       "          </tr>" +
       "        </thead>" +
       "        <tbody>" +
@@ -5647,7 +6059,7 @@
           tStudents.length +
           " / " +
           pubRoster.length +
-          " 名学生（发布后仅向所选学生 DSH 下发）</span>" +
+          " 名学生（发布后仅向所选学生端下发）</span>" +
           '    <div class="inline-actions">' +
           '      <button type="button" class="outline compact-btn" data-action="select-weak-target-students">一键勾选薄弱待强化学生</button>' +
           '      <button type="button" class="ghost compact-btn" data-action="select-all-target-students">全选</button>' +
@@ -5773,7 +6185,7 @@
       "</h2>" +
       '      <p class="muted">' +
       escapeHtml(getCourseClassName(course) + " (" + getCourseClassCode(course) + ") · " + getCourseSubject(course)) +
-      " · 可存为草稿或同步推送本班学生 DSH</p>" +
+      " · 可存为草稿或同步推送本班学生端</p>" +
       "    </div>" +
         '    <div class="inline-actions">' +
       '      <button type="button" class="ta-assist-cta-btn" data-action="ta-start-compose-collab">' +
@@ -5834,7 +6246,7 @@
       '            <button type="button" class="outline compact-btn" data-action="builder-pick-attach">上传附件</button>' +
       '            <button type="button" class="ghost compact-btn" data-action="builder-add-sample-attach">+ 添加示例附件</button>' +
       "          </div>" +
-      '          <span class="muted" style="font-size:12px">支持课件、任务书、压缩包或代码文件，学生在 DSH 直接下载</span>' +
+      '          <span class="muted" style="font-size:12px">支持课件、任务书、压缩包或代码文件，学生在实验工作台直接下载</span>' +
       "        </div>" +
       attachChipsHtml +
       "      </div>" +
@@ -6077,7 +6489,7 @@
         tabBodyHtml =
           '<section class="panel" style="padding:28px 24px">' +
           '  <h3 style="margin:0 0 8px">全班整体学情与共性错因报告</h3>' +
-          '  <p class="muted" style="margin:0 0 16px;max-width:640px;line-height:1.6">当前尚未完成助教初评。与右侧教学助教对齐评分尺度并确认初评后，系统将自动聚合全班高频卡点聚类、DSH 协作行为分布与课堂讲评抽查建议。</p>' +
+          '  <p class="muted" style="margin:0 0 16px;max-width:640px;line-height:1.6">当前尚未完成助教初评。与右侧教学助教对齐评分尺度并确认初评后，系统将自动聚合全班高频卡点聚类、实验协作行为分布与课堂讲评抽查建议。</p>' +
           '  <button type="button" class="primary" data-action="ta-start-grading-collab">前往与助教沟通并启动初评 →</button>' +
           "</section>";
       } else {
@@ -6128,7 +6540,7 @@
           clustersHtml +
           "    </div>" +
           "    <div>" +
-          '      <h4 style="margin:0 0 10px;font-size:13.5px;font-weight:700">DSH 协作行为分布</h4>' +
+          '      <h4 style="margin:0 0 10px;font-size:13.5px;font-weight:700">实验协作行为分布</h4>' +
           '      <div class="activity-bars">' +
           activityBarsHtml +
           "      </div>" +
@@ -6620,9 +7032,8 @@
     return (
       '<div class="dsh-login-overlay">' +
       '  <div class="brand-mark">AI</div>' +
-      '  <p class="eyebrow" style="margin-top:16px">CAMPUS DSH LOGIN</p>' +
-      '  <h2 style="margin:0 0 8px;font-size:26px;letter-spacing:-0.4px;text-align:center">登录校园定制版 DSH，直连个人额度与课程作业</h2>' +
-      '  <div class="brand-powered-hero" style="margin:4px auto 12px">华中科技大学校园定制版 · Powered by 浣溪 Labs</div>' +
+      '  <p class="eyebrow" style="margin-top:16px">STUDENT WORKSPACE LOGIN</p>' +
+      '  <h2 style="margin:0 0 8px;font-size:26px;letter-spacing:-0.4px;text-align:center">登录课内实验工作台，直连个人额度与课程作业</h2>' +
       '  <p class="muted" style="margin:0 0 22px;text-align:center">使用校园邮箱登录，自动关联个人 Token 额度与已加入课程的全部作业</p>' +
       '  <div class="login-card">' +
       '    <div class="field-group">' +
@@ -6637,7 +7048,7 @@
       "    </div>" +
       '    <button type="button" class="primary full" data-action="dsh-confirm-login">邮箱登录并同步课程作业</button>' +
       '    <button type="button" class="text-btn center-link" style="width:100%" data-action="dsh-cancel-login">返回工作区</button>' +
-      '    <p class="muted" style="font-size:11.5px;text-align:center;margin:14px 0 0;line-height:1.6">个人 Token 余额由校园行校外端平台统一托管，登录后自动同步已加入课程的答疑室与实验作业。</p>' +
+      '    <p class="muted" style="font-size:11.5px;text-align:center;margin:14px 0 0;line-height:1.6">个人可用 Token 余额由课内平台统一同步，登录后自动关联已加入班级的答疑室与实验作业。</p>' +
       "  </div>" +
       "</div>"
     );
@@ -6862,6 +7273,8 @@
       var linkedAst = linkedCourse ? getCourseAssistant(linkedCourse) : null;
       var activeFg = isQaWs ? null : getStudentFinalGradeForWorkspace(activeWs, linkedAssign, student);
       var isAssignClosed = !!(linkedAssign && linkedAssign.status === "closed");
+      var activeVer = !isQaWs ? ensureWorkspaceVersions(activeWs) : null;
+      var isVersionLocked = !!(isAssignClosed || (activeFg && activeFg.isGraded));
       var qaMode = activeWs.studentQaMode === "direct" ? "direct" : "guided";
       var modelList =
         activeWs.availableModels && activeWs.availableModels.length
@@ -7052,11 +7465,19 @@
             "</div>";
         }
         var turns = activeSess ? activeSess.turns || [] : [];
+        var emptyCwMsg =
+          activeVer && activeVer.createdNotice
+            ? '<div class="dsh-qa-welcome-card"><p style="margin:0;font-size:13px;line-height:1.6;color:#334155"><strong>' +
+              escapeHtml(activeVer.label || ("版本 " + activeVer.id)) +
+              "：</strong>" +
+              escapeHtml(activeVer.createdNotice) +
+              "</p></div>"
+            : '<div class="empty-state">已创建当前会话。可点击下方快捷提问或直接输入你的思路与问题开始协作。</div>';
         var chatHtml =
           turns.length === 0
             ? isQaWs
               ? ""
-              : '<div class="empty-state">已创建子会话。可点击下方快捷提问或直接输入你的思路与问题开始协作。</div>'
+              : emptyCwMsg
             : turns
                 .map(function (t) {
                   var attHtml = (t.attachments || [])
@@ -7172,7 +7593,14 @@
                 })
                 .join("");
 
-        var canCompose = (activeWs.lifecycleStatus === "in_progress" && !isAssignClosed) || isQaWs;
+        var isCurrentVerSubmitted = !!(activeVer && activeVer.isSubmittedVersion);
+        var canCompose =
+          isQaWs ||
+          (!isAssignClosed &&
+            !(activeFg && activeFg.isGraded) &&
+            activeWs.lifecycleStatus !== "pending" &&
+            !isCurrentVerSubmitted &&
+            (activeWs.lifecycleStatus === "in_progress" || (activeVer && activeWs.versions && activeWs.versions.length > 0)));
         var bottomWrapHtml = "";
         if (canCompose) {
           var chipsHtml = (activeWs.quickChips || [])
@@ -7296,12 +7724,47 @@
           mainStatusHtml +
           "</div>";
 
+      var versionBarHtml = "";
+      if (!isQaWs && activeWs.lifecycleStatus !== "pending" && activeWs.versions && activeWs.versions.length > 0) {
+        var verPillsHtml = activeWs.versions
+          .map(function (v) {
+            var isActVer = activeVer && v.id === activeVer.id;
+            return (
+              '<button type="button" class="dsh-version-pill' +
+              (isActVer ? " active" : "") +
+              '" data-action="dsh-switch-version" data-version-id="' +
+              escapeHtml(v.id) +
+              '" title="' +
+              escapeHtml(v.note || v.label) +
+              '">' +
+              escapeHtml(v.label || ("版本 " + v.id)) +
+              (isActVer ? " · 当前" : "") +
+              (v.isSubmittedVersion ? '<span class="dsh-version-submitted-tag">已提交</span>' : "") +
+              "</button>"
+            );
+          })
+          .join("");
+        versionBarHtml =
+          '<div class="dsh-version-bar">' +
+          '  <div class="dsh-version-list" role="tablist" aria-label="实验版本切换">' +
+          verPillsHtml +
+          "  </div>" +
+          '  <div class="dsh-version-actions">' +
+          (!isVersionLocked
+            ? '<button type="button" class="dsh-version-create-btn" data-action="dsh-create-version">＋ 新建版本</button>' +
+              '<span class="dsh-version-create-hint">重置干净对话上下文</span>'
+            : '<span class="dsh-version-create-hint">已定稿只读归档</span>') +
+          "  </div>" +
+          "</div>";
+      }
+
       centerHtml =
         '<section class="dsh-main-pane">' +
         '  <div class="dsh-main-header">' +
         headerLeftHtml +
         (headerRightHtml ? '<div class="dsh-main-header-right">' + headerRightHtml + "</div>" : "") +
         "  </div>" +
+        versionBarHtml +
         mainBodyHtml +
         "</section>";
 
@@ -7515,7 +7978,44 @@
               "</div>";
           }
         } else {
-          var canSubmit = activeWs.lifecycleStatus !== "pending" && !isAssignClosed;
+          var canSubmit = activeWs.lifecycleStatus !== "pending" && !isAssignClosed && !(activeFg && activeFg.isGraded);
+          var submitVerTurns = activeVer ? (activeVer.turns || []).length : countWorkspaceTurns(activeWs);
+          var submitVerFiles = (activeWs.codeFiles || []).length;
+          var submitVersionSelectOpts =
+            activeWs.versions && activeWs.versions.length > 0
+              ? activeWs.versions
+                  .map(function (v) {
+                    return (
+                      '<option value="' +
+                      escapeHtml(v.id) +
+                      '"' +
+                      (activeVer && v.id === activeVer.id ? " selected" : "") +
+                      ">" +
+                      escapeHtml((v.label || ("版本 " + v.id)) + (v.isSubmittedVersion ? "（已提交）" : "")) +
+                      "</option>"
+                    );
+                  })
+                  .join("")
+              : "";
+          var submitVersionBoxHtml =
+            activeVer
+              ? '<div class="dsh-submit-version-box">' +
+                '  <div class="flex-between" style="gap:8px;flex-wrap:wrap">' +
+                "    <span>当前提交版本：<strong>" +
+                escapeHtml(activeVer.label || ("版本 " + activeVer.id)) +
+                "</strong>（" +
+                submitVerTurns +
+                " 轮对话 · " +
+                submitVerFiles +
+                " 个代码文件）</span>" +
+                "  </div>" +
+                (activeWs.versions && activeWs.versions.length > 1 && canSubmit
+                  ? '  <select id="dsh-submit-version-select" data-action="dsh-select-submit-version" style="height:28px;font-size:12px">' +
+                    submitVersionSelectOpts +
+                    "</select>"
+                  : "") +
+                "</div>"
+              : "";
           var filesBadges = (activeWs.codeFiles || [])
             .map(function (f) {
               return '<span class="doc-chip mono">' + escapeHtml(f.path) + "</span>";
@@ -7596,19 +8096,19 @@
                 '    <span class="status-dot-label"><i class="dot-green"></i><strong>学习激励已到账</strong></span>' +
                 '    <span class="badge active">已入账</span>' +
                 "  </div>" +
-                '  <div class="muted" style="font-size:12px">+10,000 Token 已同步至校外端个人额度</div>' +
+                '  <div class="muted" style="font-size:12px">+10,000 Token 已同步至个人可用 Token</div>' +
                 "</div>"
               : '<div class="dsh-reward-card">' +
                 '  <div class="flex-between">' +
                 '    <span class="status-dot-label"><i class="dot-blue"></i><strong>实验完成激励</strong></span>' +
                 '    <span class="mono" style="font-size:12px;font-weight:700;color:var(--blue)">+10,000 Token</span>' +
                 "  </div>" +
-                '  <div class="muted" style="font-size:12px">已解锁实验完成激励，点击下方手动领取至校外端余额</div>' +
+                '  <div class="muted" style="font-size:12px">已解锁实验完成激励，点击下方手动领取至个人可用余额</div>' +
                 '  <button type="button" class="primary compact-primary" data-action="dsh-claim-reward">领取 +10,000 Token</button>' +
                 "</div>";
           } else {
             submitRewardHtml =
-              '<div class="dsh-summary-card"><span class="muted" style="font-size:12px">提交作业后可手动领取 <strong>+10,000 Token</strong> 实验完成激励（发放至校外端个人账户）。</span></div>';
+              '<div class="dsh-summary-card"><span class="muted" style="font-size:12px">提交作业后可手动领取 <strong>+10,000 Token</strong> 实验完成激励（发放至个人可用余额）。</span></div>';
           }
 
           insBodyHtml =
@@ -7617,11 +8117,10 @@
             '  <strong style="font-size:13px">' +
             (isAssignClosed ? "归档清点" : "提交前清点") +
             "</strong>" +
-            '  <div style="font-size:12.5px">归集子会话：<strong class="mono">' +
-            (activeWs.sessions || []).length +
-            " 个 · " +
-            countWorkspaceTurns(activeWs) +
-            " 轮</strong></div>" +
+            submitVersionBoxHtml +
+            '  <div style="font-size:12.5px">过程记录：<strong class="mono">' +
+            submitVerTurns +
+            " 轮对话</strong></div>" +
             '  <div style="font-size:12.5px">累计消耗：<strong class="mono">' +
             formatNumber(activeWs.tokensUsed) +
             " Token</strong></div>" +
@@ -7675,7 +8174,7 @@
     var leftRailHtml =
       '<aside class="dsh-left-rail" aria-label="课程与作业导航">' +
       '  <div class="dsh-rail-header">' +
-      '    <span class="dsh-rail-brand">定制版 DSH</span>' +
+      '    <span class="dsh-rail-brand">课内实验工作台</span>' +
       '    <button type="button" class="dsh-join-toggle-btn' +
       (state.dshJoinOpen ? " active" : "") +
       '" data-action="dsh-toggle-join">＋ 加入班级</button>' +
@@ -7696,12 +8195,13 @@
       "</button>" +
       "    </div>" +
       '    <div class="dsh-dock-quota-row">' +
-      '      <span class="dsh-dock-quota-val"><span>校外端可用余额</span><strong>' +
+      '      <span class="dsh-dock-quota-val"><span>可用 Token</span><strong>' +
       formatNumber(student.extraTokenBalance) +
       "</strong></span>" +
       '      <button type="button" class="dsh-dock-topup-btn" data-action="open-extra-modal">去领额度</button>' +
       "    </div>" +
       "  </div>" +
+      renderWatermarkFooter(true) +
       "</aside>";
 
     return (
@@ -7794,6 +8294,9 @@
             ">已结课归档</option>" +
             "    </select>") +
         '    <p class="hint">创建后直接进入本班工作台，可上传课件知识文件，或复制 6 位班级码发给学生加入。</p>' +
+        (!isEdit
+          ? '    <div class="notice" style="margin-top:10px;font-size:12px">平台默认核配班级课内总池 <strong>300,000,000 Token</strong>（人均基准 1,000 万），入班后可在「班级名单」调整分配。</div>'
+          : "") +
         '    <div class="modal-actions">' +
         '      <button type="button" class="ghost" data-action="close-modal">取消</button>' +
         '      <button type="button" class="primary" data-action="confirm-course">' +
@@ -7809,7 +8312,7 @@
     if (mType === "extAgentModal") {
       var extCfg = (state.dshData && state.dshData.externalAgentConfig) || {
         baseUrl: "https://relay.huanxilabs.cn/v1",
-        supportedAgents: ["Codex CLI", "Cursor", "Claude Code", "定制版 DSH"],
+        supportedAgents: ["Codex CLI", "Cursor", "Claude Code", "课内实验工作台"],
         envSnippet:
           "export OPENAI_BASE_URL=https://relay.huanxilabs.cn/v1\nexport OPENAI_API_KEY=sk-hust-stu-2024001082-personal"
       };
@@ -7823,7 +8326,7 @@
         '  <div class="modal-box" role="dialog" aria-modal="true" aria-labelledby="modal-ext-agent-title">' +
         '    <button type="button" class="close" data-action="close-modal" aria-label="关闭">×</button>' +
         '    <h3 id="modal-ext-agent-title">自选外部 Agent 接入（自定义工具配置）</h3>' +
-        '    <p class="muted" style="font-size:13px;line-height:1.6">软件工程等高年级工程类课程不限制具体工具或模型。可使用校外端个人中转凭证直接接入你熟悉的外部编码 Agent，提交代码与日志同步回 DSH 即可。</p>' +
+        '    <p class="muted" style="font-size:13px;line-height:1.6">软件工程等高年级工程类课程不限制具体工具或模型。可使用个人中转凭证直接接入你熟悉的外部编码 Agent，提交代码与日志同步回实验工作台即可。</p>' +
         '    <div class="ext-agent-box">' +
         '      <div style="font-size:12px;font-weight:700;margin-bottom:6px">支持接入工具：</div>' +
         '      <div class="flex-gap" style="margin-bottom:10px">' +
@@ -7847,29 +8350,140 @@
       );
     }
 
-    // 4. Student DSH Extra Token Portal Modal
+    // 4. Student Token Portal Modal (Class allocation + Platform claim)
     if (mType === "extraPortal") {
       var stu = state.dshData.student || state.platformMeta.currentStudent;
+      var joinedClassTokenRowsHtml = state.courses
+        .filter(function (c) {
+          return !!c.studentDshJoined;
+        })
+        .map(function (c) {
+          var poolC = getCourseTokenPoolSummary(c);
+          var rosterStu = getCourseRosterRecords(c).find(function (r) {
+            return (stu.studentNo && r.studentNo === stu.studentNo) || (stu.name && r.name === stu.name);
+          });
+          var allocNum = rosterStu ? Number(rosterStu.allocatedTokens) || 0 : poolC.perStudentStandard;
+          var usedNum = rosterStu ? Number(rosterStu.usedTokens) || 0 : 0;
+          var cClaimed = rosterStu ? rosterStu.claimStatus === "claimed" || rosterStu.hasJoinedCode : true;
+          return (
+            '<div class="token-portal-row">' +
+            "  <div>" +
+            "    <strong>" +
+            escapeHtml(getCourseClassName(c)) +
+            "：" +
+            formatNumber(allocNum) +
+            " Token</strong>" +
+            '    <div class="muted" style="font-size:11.5px">已用 ' +
+            formatNumber(usedNum) +
+            " · 单次实验参考 " +
+            formatNumber(poolC.perLabRef) +
+            " Token</div>" +
+            "  </div>" +
+            '  <span class="token-claim-tag ' +
+            (cClaimed ? "is-claimed" : "is-pending") +
+            '">' +
+            (cClaimed ? "已发放" : "待认领") +
+            "</span>" +
+            "</div>"
+          );
+        })
+        .join("");
       return (
         '<div class="modal" data-action="backdrop-close">' +
         '  <div class="modal-box" role="dialog" aria-modal="true" aria-labelledby="modal-extra-title">' +
         '    <button type="button" class="close" data-action="close-modal" aria-label="关闭">×</button>' +
-        '    <h3 id="modal-extra-title">校外端个人 Token 账户联动</h3>' +
-        '    <p class="muted" style="font-size:13px;line-height:1.6">个人 Token 额度的领取、续充与作品激励均在校园行校外端平台完成。登录校园版 DSH 后，平台自动读取您的校外端可用余额（免手动配置 API Key）。</p>' +
-        '    <div class="notice" style="margin-top:12px;margin-bottom:16px">' +
-        '      <div>当前学生：<strong class="mono">' +
+        '    <h3 id="modal-extra-title">Token 额度认领与账户明细</h3>' +
+        '    <p class="muted" style="font-size:13px;line-height:1.6">查看各班级课内分配额度与当前个人可用余额，可在平台认领补给额度与实验完成激励。</p>' +
+        '    <div class="token-portal-section">' +
+        '      <div style="font-size:12.5px;font-weight:700;color:var(--ink)">1. 本班课内分配额度</div>' +
+        (joinedClassTokenRowsHtml || '<div class="muted" style="font-size:12px">暂未加入班级，加入后自动同步本班课内分配额度。</div>') +
+        "    </div>" +
+        '    <div class="token-portal-section">' +
+        '      <div style="font-size:12.5px;font-weight:700;color:var(--ink)">2. 平台额度认领与完成激励</div>' +
+        '      <div class="token-portal-row">' +
+        "        <span>当前学生：<strong class=\"mono\">" +
         escapeHtml(stu.name + " (" + stu.studentNo + ")") +
-        "</strong></div>" +
-        '      <div style="margin-top:4px">当前可用余额：<strong class="mono">' +
+        "</strong></span>" +
+        '        <span>可用 Token：<strong class="mono">' +
         formatNumber(stu.extraTokenBalance) +
+        "</strong></span>" +
+        "      </div>" +
+        '      <div class="muted" style="font-size:12px">每完成并提交 1 次实验，可在右栏「提交与成绩」领取 +10,000 Token 实验完成激励（发放至个人可用余额）。</div>' +
+        "    </div>" +
+        '    <div class="modal-actions">' +
+        '      <button type="button" class="outline" data-action="close-modal">关闭</button>' +
+        '      <button type="button" class="primary" data-action="simulate-extra-topup">在平台认领 +500,000 Token</button>' +
+        "    </div>" +
+        "  </div>" +
+        "</div>"
+      );
+    }
+
+    if (mType === "adjustTokenModal") {
+      var adjCourse = getCourse(state.modal.courseId || state.selectedCourseId);
+      var adjStuNo = state.modal.studentNo || "";
+      var adjStu = getCourseRosterRecords(adjCourse).find(function (r) {
+        return r.studentNo === adjStuNo;
+      });
+      if (!adjCourse || !adjStu) return "";
+      var adjPool = getCourseTokenPoolSummary(adjCourse);
+      var curAlloc = Number(adjStu.allocatedTokens) || 0;
+      var curUsed = Number(adjStu.usedTokens) || 0;
+      var maxAllowed = adjPool.remainingPool + curAlloc;
+      var presetList = [
+        { val: 5000000, label: "500 万" },
+        { val: 10000000, label: "1,000 万（标准）" },
+        { val: 15000000, label: "1,500 万（课设加额）" }
+      ];
+      var presetBtnsHtml = presetList
+        .map(function (p) {
+          var isActP = Number(state.modal.draftAllocatedTokens !== undefined ? state.modal.draftAllocatedTokens : curAlloc) === p.val;
+          return (
+            '<button type="button" class="token-preset-btn' +
+            (isActP ? " active" : "") +
+            '" data-action="pick-token-preset" data-amount="' +
+            p.val +
+            '">' +
+            escapeHtml(p.label) +
+            "</button>"
+          );
+        })
+        .join("");
+      var inputVal = state.modal.draftAllocatedTokens !== undefined ? state.modal.draftAllocatedTokens : curAlloc;
+      return (
+        '<div class="modal" data-action="backdrop-close">' +
+        '  <div class="modal-box modal-form" role="dialog" aria-modal="true" aria-labelledby="adjustTokenTitle">' +
+        '    <button type="button" class="close" data-action="close-modal" aria-label="关闭">×</button>' +
+        '    <h3 id="adjustTokenTitle">调整学生课内 Token 分配额度</h3>' +
+        '    <p class="muted modal-desc">' +
+        escapeHtml(adjStu.name + "（" + adjStu.studentNo + "）· " + getCourseClassName(adjCourse)) +
+        "</p>" +
+        '    <div class="token-portal-section">' +
+        '      <div class="token-portal-row"><span>学生当前已消耗</span><strong class="mono">' +
+        formatNumber(curUsed) +
+        " Token</strong></div>" +
+        '      <div class="token-portal-row"><span>本生最高可分配上限（含本班剩余池）</span><strong class="mono">' +
+        formatNumber(maxAllowed) +
         " Token</strong></div>" +
         "    </div>" +
-      '    <div class="modal-actions">' +
-      '      <button type="button" class="outline" data-action="close-modal">关闭</button>' +
-      '      <button type="button" class="primary" data-action="simulate-extra-topup">模拟在校外端领取 +50,000 Token</button>' +
-      "    </div>" +
-      "  </div>" +
-      "</div>"
+        '    <label style="margin-top:8px">快捷档位</label>' +
+        '    <div class="token-preset-row">' +
+        presetBtnsHtml +
+        "    </div>" +
+        '    <label for="adjust-token-input" class="field-gap">自定义分配额度（Token）</label>' +
+        '    <input id="adjust-token-input" type="number" min="' +
+        curUsed +
+        '" max="' +
+        maxAllowed +
+        '" step="100000" value="' +
+        escapeHtml(String(inputVal)) +
+        '">' +
+        '    <div class="modal-actions">' +
+        '      <button type="button" class="ghost" data-action="close-modal">取消</button>' +
+        '      <button type="button" class="primary" data-action="confirm-adjust-student-token">确认调整</button>' +
+        "    </div>" +
+        "  </div>" +
+        "</div>"
       );
     }
 
@@ -8137,7 +8751,7 @@
         return s.gradedStatus === "graded";
       }).length;
       var stageNoticeHtml = isDraftDel
-        ? '<div class="notice" style="margin:12px 0">该草稿尚未向学生端 DSH 开放，删除后将从当前班级作业列表移除且不可恢复。</div>'
+        ? '<div class="notice" style="margin:12px 0">该草稿尚未向学生端开放，删除后将从当前班级作业列表移除且不可恢复。</div>'
         : '<div class="notice" style="margin:12px 0;background:#fef2f2;border-color:#fecaca;color:#991b1b">' +
           "<strong>高影响操作提示：</strong>该作业当前处于「" +
           escapeHtml(delInfo.label) +
@@ -8149,7 +8763,7 @@
               (gradedCount > 0 ? "（其中 <strong>" + gradedCount + " 人</strong>已完成教师定分）" : "") +
               "。"
             : "当前尚无学生提交记录。") +
-          "删除后将<strong>同步从学生端 DSH 任务栏移除，且不再计入本班「成绩汇总」</strong>，操作不可恢复。" +
+          "删除后将<strong>同步从学生端任务栏移除，且不再计入本班「成绩汇总」</strong>，操作不可恢复。" +
           "</div>";
 
       return (
@@ -8247,7 +8861,11 @@
           ? renderTeacherPublishBuilder()
           : renderTeacherCourseSpace();
         if (isCoursesView) {
-          bodyHtml += '<main class="teacher-workspace-shell">' + primaryViewHtml + "</main>";
+          bodyHtml +=
+            '<main class="teacher-workspace-shell">' +
+            primaryViewHtml +
+            renderWatermarkFooter(false) +
+            "</main>";
         } else {
           var curCourseForApp = getCourse(state.selectedCourseId);
           var curAssignForApp = getSelectedAssignment();
@@ -8259,6 +8877,7 @@
             renderCourseLeftSidebar(curCourseForApp) +
             '  <main class="course-center-canvas">' +
             primaryViewHtml +
+            renderWatermarkFooter(false) +
             "  </main>" +
             renderCourseAssistantPanel(curCourseForApp, curAssignForApp) +
             "</div>";
@@ -8343,6 +8962,9 @@
       submittedAt: null,
       commitSha: "init0001",
       tokensUsed: 0,
+      activeVersionId: "v1",
+      submittedVersionId: null,
+      versions: [],
       sessions: [],
       codeFiles: [],
       quickChips: defaultChips
@@ -8464,7 +9086,7 @@
             "结合课程资料《" + (pickedMat || cleanTitle + " 教学大纲") + "》开展实战编码与边界自测" + (focus ? "，重点考察：**" + focus + "**。" : "。"),
             "",
             "## 任务要求",
-            "1. 在定制版 DSH 独立拆解模块并完成核心逻辑实现。",
+            "1. 在实验工作区独立拆解模块并完成核心逻辑实现。",
             "2. 覆盖正常输入、空边界及异常回滚场景。",
             focus ? "3. 专项自查：" + focus + "。" : "3. 提交时附带完整自测运行记录与百字实验小结。"
           ].join("\n")
@@ -8558,6 +9180,12 @@
       teacherName: tInfo ? tInfo.name : "周明哲 副教授",
       studentDshJoined: false,
       inviteText: inviteText,
+      classTokenPool: {
+        totalQuota: 300000000,
+        perStudentStandard: 10000000,
+        perLabRef: 500000,
+        sourceLabel: "平台核定配额"
+      },
       rosterWhitelist: [],
       joinedStudentsSample: [],
       assistant: astObj
@@ -8702,7 +9330,7 @@
           highRepeatCount: 0,
           zeroOrMinimalTraceCount: 0
         },
-        objectiveReportSummary: "由《" + (syllabusName || "教学大纲") + "》拆解的待发布实验草稿，老师确认发布后才会同步至学生 DSH。",
+        objectiveReportSummary: "由《" + (syllabusName || "教学大纲") + "》拆解的待发布实验草稿，老师确认发布后才会同步至学生端。",
         topicClusters: [],
         behaviorDistribution: {
           self_decompose: 0,
@@ -8784,7 +9412,7 @@
         name: st.name,
         className: st.className,
         statusText: "已关联未开始",
-        lastActiveNote: "已在 DSH 收到新作业，尚未开始"
+        lastActiveNote: "已在学生端收到新作业，尚未开始"
       });
     }
     var existsWs = (state.dshData.workspaces || []).some(function (w) {
@@ -8834,7 +9462,7 @@
       editAssign.targetScope = targetScope;
       editAssign.targetStudents = targetStudents;
       editAssign.knowledgePointIds = knowledgePointIds;
-      editAssign.description = plainDesc || editAssign.description || "请按作业正文要求在定制版 DSH 完成并提交。";
+      editAssign.description = plainDesc || editAssign.description || "请按作业正文要求在实验工作区完成并提交。";
       editAssign.descriptionMd = descMd || editAssign.descriptionMd || "## 任务说明\n请按课堂要求完成编码与自测。";
 
       if (wasDraft) {
@@ -8846,7 +9474,7 @@
           state.teacherView = "course";
           state.courseSubTab = "assignments";
           renderApp();
-          showToast("已保存草稿《" + title + "》（暂不推送给学生 DSH）");
+          showToast("已保存草稿《" + title + "》（暂不推送给学生端）");
           return;
         }
         editAssign.status = "evaluating";
@@ -8864,7 +9492,7 @@
         showToast(
           targetScope === "selected"
             ? "已定向发布《" + title + "》给所选 " + targetStudents.length + " 名学生"
-            : "已正式发布《" + title + "》，已同步至本班已加入学生 DSH"
+            : "已正式发布《" + title + "》，已同步至本班已加入学生端"
         );
         return;
       }
@@ -8950,7 +9578,7 @@
       totalCount: targetScope === "selected" ? scopedLinkedCnt : course.studentCount || joinedCnt,
       linkedToStudentDsh: !asDraft && !!course.studentDshJoined,
       attachments: attachments,
-      description: plainDesc || "请按作业正文要求在定制版 DSH 完成并提交。",
+      description: plainDesc || "请按作业正文要求在实验工作区完成并提交。",
       descriptionMd: descMd || "## 任务说明\n请按课堂要求完成编码与自测。",
       objectiveMetrics: {
         totalTokens: 0,
@@ -8964,7 +9592,7 @@
         zeroOrMinimalTraceCount: 0
       },
       objectiveReportSummary: asDraft
-        ? "待发布草稿，正式发布开放后将同步至学生 DSH。"
+        ? "待发布草稿，正式发布开放后将同步至学生端。"
         : targetScope === "selected"
         ? "已向指定的 " + targetStudents.length + " 名学生定向推送强化作业。"
         : "新作业刚发布，已自动推送给本班已加入的 " + joinedCnt + " 名同学。",
@@ -9035,10 +9663,10 @@
     var sibSuffix = sibDraftCount > 0 ? "（并同步至 " + sibDraftCount + " 个同科目平行班草稿）" : "";
     showToast(
       (asDraft
-        ? "已保存草稿《" + title + "》（暂不推送给学生 DSH）"
+        ? "已保存草稿《" + title + "》（暂不推送给学生端）"
         : targetScope === "selected"
         ? "已定向发布《" + title + "》给所选 " + targetStudents.length + " 名学生"
-        : "已发布《" + title + "》，已同步至本班已加入的学生 DSH") + sibSuffix
+        : "已发布《" + title + "》，已同步至本班已加入的学生端") + sibSuffix
     );
   }
 
@@ -9052,7 +9680,7 @@
     assign.objectiveReportSummary = "已开放发布，并自动推送给本班已加入的同学。";
     syncPublishedAssignmentToDsh(assign, course);
     renderApp();
-    showToast("已正式发布《" + assign.title + "》，并推送至学生端 DSH");
+    showToast("已正式发布《" + assign.title + "》，并推送至学生端");
   }
 
   function handleDeleteAssignment(assignId) {
@@ -9238,11 +9866,26 @@
     ws.sessions = [
       {
         sessionId: firstSessId,
-        label: "Session 1 · 初始思路与编码",
+        label: "版本 v1 对话",
         turns: []
       }
     ];
     ws.activeSessionId = firstSessId;
+    ws.activeVersionId = "v1";
+    ws.submittedVersionId = null;
+    ws.versions = [
+      {
+        id: "v1",
+        label: "版本 v1",
+        note: "初始版本",
+        createdAt: "刚刚",
+        turns: [],
+        codeFiles: deepClone(starterFiles),
+        codeSnippet: (starterFiles[0] && starterFiles[0].content) || "",
+        isSubmittedVersion: false
+      }
+    ];
+    ws._syncedVerId = "v1";
     state.dshCodeFileIdx = 0;
     state.dshInspectorTab = "brief";
 
@@ -9255,7 +9898,7 @@
             assign.draftCount += 1;
           }
           u.statusText = "进行中（草稿）";
-          u.lastActiveNote = "已在 DSH 初始化工作区并开启 Session 1（尚未提交）";
+          u.lastActiveNote = "已在实验工作区初始化文件并开启版本 v1（尚未提交）";
         }
       });
     }
@@ -9303,6 +9946,9 @@
     st.extraTokenBalance = Math.max(0, (st.extraTokenBalance || 0) - cost);
     state.dshDraftAttach = false;
     state.dshDraftInput = "";
+    if (ws.mode !== "qa") {
+      saveCurrentVersionSnapshot(ws);
+    }
   }
 
   function handleDshSubmit() {
@@ -9312,10 +9958,18 @@
       showToast("本次作业已截止收交，当前为只读归档");
       return;
     }
+    var curActiveVer = ensureWorkspaceVersions(ws);
+    saveCurrentVersionSnapshot(ws);
+    if (curActiveVer && Array.isArray(ws.versions)) {
+      ws.versions.forEach(function (v) {
+        v.isSubmittedVersion = v.id === curActiveVer.id;
+      });
+      ws.submittedVersionId = curActiveVer.id;
+    }
     var noteEl = document.getElementById("dsh-inspector-summary");
     var summaryNote = noteEl ? noteEl.value.trim() : ws.summaryNote || "";
     ws.summaryNote = summaryNote;
-    ws.submittedAt = "2026-12-08 刚刚 (DSH 提交)";
+    ws.submittedAt = "2026-12-08 刚刚 (学生端提交)";
     ws.lifecycleStatus = "submitted";
     ws.badge = "已提交 · 待评";
     ws.teacherGrade = null;
@@ -9364,7 +10018,7 @@
               inputTokens: 950,
               outputTokens: 1000,
               citedRefs: t.citedRefs || [],
-              topicTag: t.topicTag || "DSH 同步"
+              topicTag: t.topicTag || "过程同步"
             };
           })
         };
@@ -9429,7 +10083,7 @@
           className: st.className,
           behaviorType: newBehaviorType,
           primaryTopic: (firstTurn && firstTurn.topicTag) || "实验实现与提交",
-          objectiveTags: totalTurns > 0 ? ["DSH 实时同步提交", "多轮自主推进"] : ["0 对话直接提交"],
+          objectiveTags: totalTurns > 0 ? ["实验实时同步提交", "多轮自主推进"] : ["0 对话直接提交"],
           teacherGrade: null,
           teacherComment: "",
           gradedStatus: "pending",
@@ -9454,7 +10108,7 @@
           sessions: mappedSessions,
           artifacts: {
             summaryNote: summaryNote || "完成本实验并提交至教师端。",
-            repoUrl: "dsh://hust/" + assign.courseId + "/" + assign.id + "/" + st.studentNo,
+            repoUrl: "lab://hust/" + assign.courseId + "/" + assign.id + "/" + st.studentNo,
             commitSha: ws.commitSha || "dsh9012a",
             reportDoc: ws.reportDoc ? deepClone(ws.reportDoc) : null,
             files: deepClone(ws.codeFiles || [])
@@ -9607,7 +10261,7 @@
         }
       });
       if (/mac|clang|apple|linux|跨平台|编译|wsl|asan|泄漏/.test(qLower) && /mac|clang|linux|跨平台|编译|wsl|asan|泄漏/.test(hay)) score += 8;
-      if (/json|第三方|库|手写/.test(qLower) && /json|第三方|库|手写/.test(hay)) score += 8;
+      if (/json|外部|扩展|库|手写/.test(qLower) && /json|外部|扩展|库|手写/.test(hay)) score += 8;
       if (/stl|容器/.test(qLower) && /stl|容器/.test(hay)) score += 6;
       if (/delete|clear|析构|指针|悬空/.test(qLower) && /delete|clear|析构|指针|悬空/.test(hay)) score += 6;
       if (score > bestScore) {
@@ -9695,7 +10349,7 @@
         state.role = "dsh";
         state.dshShowLogin = false;
         renderApp();
-        showToast("学生账号注册成功，已直接进入定制版 DSH");
+        showToast("学生账号注册成功，已直接进入课内实验工作台");
         return;
       }
       var displayTeacher = rUser.indexOf("@") !== -1 ? rUser.split("@")[0] : rUser;
@@ -10020,7 +10674,7 @@
           diagAssign.title +
           "》的表现：提交文件 " +
           (diagFiles.join("、") || "主源码") +
-          "，DSH 对话 " +
+          "，过程对话 " +
           diagTurns +
           " 轮。请给出源码定位与 2 个口头追问问题。",
         runEffect: function () {
@@ -10315,7 +10969,7 @@
                   ctxRow.name +
                   "**（" +
                   ctxRow.studentNo +
-                  "）尚未在 DSH 提交本次作业（状态：" +
+                  "）尚未在学生端提交本次作业（状态：" +
                   ctxRow.statusLabel +
                   "），暂无提交源码与对话轮次可供剖析。"
               };
@@ -10594,6 +11248,8 @@
         if (r.studentNo) existingNos[r.studentNo] = true;
       });
       var defaultCls = getCourseClassName(rCourse) || "本班";
+      var poolInfoImp = getCourseTokenPoolSummary(rCourse);
+      var remPoolImp = poolInfoImp.remainingPool;
       var addedCnt = 0;
       lines.forEach(function (ln) {
         var parts = ln.split(/[\s,，\t]+/).filter(Boolean);
@@ -10602,11 +11258,16 @@
         var sName = parts[1];
         if (!existingNos[sNo]) {
           existingNos[sNo] = true;
+          var allocImp = Math.min(poolInfoImp.perStudentStandard || 10000000, remPoolImp);
+          remPoolImp = Math.max(0, remPoolImp - allocImp);
           rCourse.rosterWhitelist.push({
             studentNo: sNo,
             name: sName,
             className: defaultCls,
-            source: "教务名单导入"
+            source: "教务名单导入",
+            allocatedTokens: allocImp,
+            usedTokens: 0,
+            claimStatus: "pending_claim"
           });
           addedCnt += 1;
         }
@@ -10623,8 +11284,150 @@
     }
 
     if (action === "set-analytics-submode") {
-      state.analyticsSubMode = target.getAttribute("data-mode") === "individual" ? "individual" : "overall";
+      var nextAnaMode = target.getAttribute("data-analytics-view") || target.getAttribute("data-mode") || "overall";
+      if (["overall", "individual", "qa_logs"].indexOf(nextAnaMode) === -1) nextAnaMode = "overall";
+      state.analyticsSubMode = nextAnaMode;
       renderApp();
+      return;
+    }
+
+    if (action === "set-qa-log-filter") {
+      var nextLogF = target.getAttribute("data-filter") || "all";
+      state.qaLogFilter = ["all", "kb_gap", "high_freq"].indexOf(nextLogF) !== -1 ? nextLogF : "all";
+      renderApp();
+      return;
+    }
+
+    if (action === "open-qa-logs-from-kb") {
+      state.teacherView = "course";
+      state.courseSubTab = "analytics";
+      state.analyticsSubMode = "qa_logs";
+      renderApp();
+      return;
+    }
+
+    if (action === "qa-jump-kb") {
+      var jumpLogId = target.getAttribute("data-log-id");
+      var jumpLogCourse = getCourse(state.selectedCourseId);
+      var jumpLog = getCourseQaLogs(jumpLogCourse).find(function (l) {
+        return l.id === jumpLogId;
+      });
+      state.kbSupplementHint = {
+        courseId: jumpLogCourse ? jumpLogCourse.id : state.selectedCourseId,
+        kpTitle: (jumpLog && jumpLog.knowledgePoint) || "课程难点",
+        sourceDocTitle: (jumpLog && jumpLog.sourceDocTitle) || "课程讲义"
+      };
+      state.teacherView = "course";
+      state.courseSubTab = "knowledge";
+      renderApp();
+      setTimeout(function () {
+        var dz = document.getElementById("courseware-dropzone");
+        if (dz && typeof dz.focus === "function") dz.focus();
+      }, 30);
+      showToast("已定位至课程知识库，可上传补充课件");
+      return;
+    }
+
+    if (action === "qa-ask-ta-drill") {
+      var drillLogId = target.getAttribute("data-log-id");
+      var drillCourse = getCourse(state.selectedCourseId);
+      var drillLog = getCourseQaLogs(drillCourse).find(function (l) {
+        return l.id === drillLogId;
+      });
+      if (!drillCourse || !drillLog) return;
+      var matchedKpsDrill = getCourseKnowledgePoints(drillCourse).filter(function (k) {
+        return k.title === drillLog.knowledgePoint || (drillLog.knowledgePoint && k.title.indexOf(drillLog.knowledgePoint.slice(0, 6)) !== -1);
+      });
+      if (matchedKpsDrill.length === 0) {
+        matchedKpsDrill = getCourseKnowledgePoints(drillCourse).slice(0, 1);
+      }
+      startComposeCollab(drillCourse, "proposal", {
+        nodeLabel: "答疑卡点组题",
+        promptText:
+          "学生在助教答疑室频繁卡在「" +
+          (drillLog.knowledgePoint || "课程难点") +
+          "」（原问：" +
+          String(drillLog.question || "").slice(0, 48) +
+          "），请拟一套针对性强化练习方案卡。",
+        kpIds: matchedKpsDrill.map(function (k) { return k.id; }),
+        targetScope: "all",
+        titlePrefix: "卡点强化：" + String(drillLog.knowledgePoint || "答疑难点").slice(0, 12)
+      });
+      return;
+    }
+
+    if (action === "roster-batch-allocate-token") {
+      var batchTokCourse = getCourse(state.selectedCourseId);
+      if (!batchTokCourse) return;
+      var poolBatch = getCourseTokenPoolSummary(batchTokCourse);
+      var rosterBatch = getCourseRosterRecords(batchTokCourse);
+      if (rosterBatch.length === 0) {
+        showToast("当前班级暂无学生名单");
+        return;
+      }
+      var perHead = poolBatch.perStudentStandard || 10000000;
+      if (rosterBatch.length * perHead > poolBatch.totalQuota) {
+        perHead = Math.floor(poolBatch.totalQuota / rosterBatch.length);
+      }
+      rosterBatch.forEach(function (stu) {
+        writeStudentTokenAllocation(batchTokCourse, stu.studentNo, Math.max(Number(stu.usedTokens) || 0, perHead));
+      });
+      renderApp();
+      showToast("已按基准为本班 " + rosterBatch.length + " 名学生均衡分配 " + formatNumber(perHead) + " Token/人");
+      return;
+    }
+
+    if (action === "roster-adjust-student-token") {
+      var adjNo = target.getAttribute("data-student-no");
+      if (!adjNo) return;
+      state.modal = {
+        type: "adjustTokenModal",
+        courseId: state.selectedCourseId,
+        studentNo: adjNo
+      };
+      renderModalsOnly();
+      return;
+    }
+
+    if (action === "pick-token-preset") {
+      var presetAmt = Number(target.getAttribute("data-amount")) || 10000000;
+      if (state.modal && state.modal.type === "adjustTokenModal") {
+        state.modal.draftAllocatedTokens = presetAmt;
+        renderModalsOnly();
+      }
+      return;
+    }
+
+    if (action === "confirm-adjust-student-token") {
+      if (!state.modal || state.modal.type !== "adjustTokenModal") return;
+      var adjC = getCourse(state.modal.courseId || state.selectedCourseId);
+      var adjNoC = state.modal.studentNo;
+      var adjStuC = getCourseRosterRecords(adjC).find(function (r) {
+        return r.studentNo === adjNoC;
+      });
+      if (!adjC || !adjStuC) return;
+      var adjInpEl = document.getElementById("adjust-token-input");
+      var rawAmt = Number(adjInpEl ? adjInpEl.value : state.modal.draftAllocatedTokens);
+      if (isNaN(rawAmt) || rawAmt < 0) {
+        showToast("请输入有效的 Token 分配数量");
+        return;
+      }
+      var nextAllocVal = Math.round(rawAmt);
+      var usedVal = Number(adjStuC.usedTokens) || 0;
+      var poolC = getCourseTokenPoolSummary(adjC);
+      var maxAllowedVal = poolC.remainingPool + (Number(adjStuC.allocatedTokens) || 0);
+      if (nextAllocVal < usedVal) {
+        showToast("分配额度不能低于该生已消耗额度（" + formatNumber(usedVal) + "）");
+        return;
+      }
+      if (nextAllocVal > maxAllowedVal) {
+        showToast("超出本班剩余可分配总池上限（最多可设 " + formatNumber(maxAllowedVal) + "）");
+        return;
+      }
+      writeStudentTokenAllocation(adjC, adjNoC, nextAllocVal);
+      state.modal = null;
+      renderApp();
+      showToast("已将「" + adjStuC.name + "」的课内分配额度调整为 " + formatNumber(nextAllocVal) + " Token");
       return;
     }
 
@@ -11222,8 +12025,8 @@
               ? (turnAnc ? turnAnc.label + "（" + (turnAnc.note || "关键追问") + "），" : "") +
                 "共 " +
                 turnsSingle +
-                " 轮 DSH 对话"
-              : "0 轮 DSH 过程对话（直接提交源码）"),
+                " 轮过程对话"
+              : "0 轮实验过程对话（直接提交源码）"),
           "- **评分依据：** " +
             ((singleAssess && (singleAssess.scoreReason || singleAssess.summary)) || "按当前作业评分尺度完成评估")
         ];
@@ -11372,7 +12175,7 @@
       }
       state.dshShowLogin = false;
       renderApp();
-      showToast("已通过校园邮箱登录，同步校外端 " + formatNumber(state.dshData.student.extraTokenBalance) + " Token");
+      showToast("已通过校园邮箱登录，同步可用余额 " + formatNumber(state.dshData.student.extraTokenBalance) + " Token");
       return;
     }
 
@@ -11400,16 +12203,16 @@
         rwWs.rewardClaimed = true;
         state.dshData.student.extraTokenBalance += 10000;
         renderApp();
-        showToast("已领取校外端 +10,000 Token 学习激励！");
+        showToast("已领取 +10,000 Token 学习激励！");
       }
       return;
     }
 
     if (action === "simulate-extra-topup") {
-      state.dshData.student.extraTokenBalance += 50000;
+      state.dshData.student.extraTokenBalance += 500000;
       state.modal = null;
       renderApp();
-      showToast("已同步校外端新领额度 +50,000 Token");
+      showToast("已在平台认领 +500,000 Token，可用余额已更新");
       return;
     }
 
@@ -11475,6 +12278,69 @@
 
     if (action === "dsh-pull-template") {
       handlePullTemplate();
+      return;
+    }
+
+    if (action === "dsh-switch-version") {
+      var targetVerId = target.getAttribute("data-version-id");
+      var wsVer = getActiveDshWorkspace();
+      if (!wsVer || wsVer.mode === "qa" || !targetVerId) return;
+      ensureWorkspaceVersions(wsVer);
+      saveCurrentVersionSnapshot(wsVer);
+      var nextVerObj = (wsVer.versions || []).find(function (v) {
+        return v.id === targetVerId;
+      });
+      if (!nextVerObj) return;
+      syncWorkspaceToVersionObj(wsVer, nextVerObj);
+      state.dshCodeFileIdx = 0;
+      renderApp();
+      showToast("已切换至 " + (nextVerObj.label || ("版本 " + nextVerObj.id)));
+      return;
+    }
+
+    if (action === "dsh-create-version") {
+      var wsNewVer = getActiveDshWorkspace();
+      if (!wsNewVer || wsNewVer.mode === "qa") return;
+      var assignNewVer = wsNewVer.assignmentId ? findAssignmentById(wsNewVer.assignmentId) : null;
+      var fgNewVer = getStudentFinalGradeForWorkspace(wsNewVer, assignNewVer, state.dshData.student);
+      if ((assignNewVer && assignNewVer.status === "closed") || (fgNewVer && fgNewVer.isGraded)) {
+        showToast("当前作业已截止或已锁定最终分，无法新建版本");
+        return;
+      }
+      ensureWorkspaceVersions(wsNewVer);
+      saveCurrentVersionSnapshot(wsNewVer);
+      var nextVerNum = (wsNewVer.versions ? wsNewVer.versions.length : 0) + 1;
+      var nextVerId = "v" + nextVerNum;
+      var starterClone =
+        assignNewVer && assignNewVer.starterFiles && assignNewVer.starterFiles.length
+          ? deepClone(assignNewVer.starterFiles)
+          : [
+              {
+                path: wsNewVer.courseId === "c_se" ? "app/main.py" : "src/main.cpp",
+                lines: 12,
+                changeStat: "初始骨架",
+                language: wsNewVer.courseId === "c_se" ? "python" : "cpp",
+                content: "// 已重置为起始骨架文件，请在版本 " + nextVerId + " 中重新实现"
+              }
+            ];
+      var newVerObj = {
+        id: nextVerId,
+        label: "版本 " + nextVerId,
+        note: "新建干净上下文",
+        createdAt: "刚刚",
+        createdNotice: "已开启版本 " + nextVerId + " 干净上下文，与旧版本对话隔离，可重新拆解思路。",
+        turns: [],
+        codeFiles: starterClone,
+        codeSnippet: (starterClone[0] && starterClone[0].content) || "",
+        isSubmittedVersion: false
+      };
+      wsNewVer.versions.push(newVerObj);
+      syncWorkspaceToVersionObj(wsNewVer, newVerObj);
+      wsNewVer.lifecycleStatus = "in_progress";
+      wsNewVer.badge = "进行中";
+      state.dshCodeFileIdx = 0;
+      renderApp();
+      showToast("已新建并切至版本 " + nextVerId);
       return;
     }
 
@@ -11572,6 +12438,7 @@
         askRes.citedRefs,
         { citedKpIds: askRes.citedKpIds, isOutOfScope: !!askRes.isOutOfScope, qaModeLabel: askRes.qaModeLabel }
       );
+      recordStudentQaLog(askCourse, qaWsAsk, askPrompt, askRes);
       state.dshHighlightedKpId = askKp.id;
       renderApp();
       var streamAsk = document.getElementById("dsh-chat-stream");
@@ -11640,6 +12507,7 @@
           qaChipRes.citedRefs,
           { citedKpIds: qaChipRes.citedKpIds, isOutOfScope: qaChipRes.isOutOfScope, qaModeLabel: qaChipRes.qaModeLabel }
         );
+        recordStudentQaLog(chipCourse, ws, chip.prompt, qaChipRes);
         renderApp();
         var streamQa = document.getElementById("dsh-chat-stream");
         if (streamQa) streamQa.scrollTop = streamQa.scrollHeight;
@@ -11666,7 +12534,7 @@
       var isQaTurn = activeWs.mode === "qa";
       if (!txt) {
         txt = isQaTurn
-          ? "老师，请问本次实验是否允许用第三方库或改用 WSL2 跑 ASan 测试？"
+          ? "老师，请问本次实验是否允许用外部扩展库或改用 WSL2 跑 ASan 测试？"
           : "如果边界条件为空输入或单节点，函数指针和返回值应该怎么处理？";
       }
       var sendCourse = activeWs.courseId ? getCourse(activeWs.courseId) : null;
@@ -11682,6 +12550,7 @@
         reply = qaRes.reply;
         sendRefs = qaRes.citedRefs;
         qaMeta = { citedKpIds: qaRes.citedKpIds, isOutOfScope: qaRes.isOutOfScope, qaModeLabel: qaRes.qaModeLabel };
+        recordStudentQaLog(sendCourse, activeWs, txt, qaRes);
       } else if (activeWs.courseId === "c_se") {
         reply =
           "[" +
@@ -11822,8 +12691,25 @@
     if (action === "dsh-change-model") {
       var ws = getActiveDshWorkspace();
       ws.model = e.target.value;
-      showToast("已切换 DSH 协作模型为：" + ws.model);
+      showToast("已切换协作模型为：" + ws.model);
       renderApp();
+      return;
+    }
+
+    if (action === "dsh-select-submit-version") {
+      var wsSubSel = getActiveDshWorkspace();
+      var nextSubVerId = e.target.value;
+      if (!wsSubSel || wsSubSel.mode === "qa" || !nextSubVerId) return;
+      ensureWorkspaceVersions(wsSubSel);
+      saveCurrentVersionSnapshot(wsSubSel);
+      var foundSubVer = (wsSubSel.versions || []).find(function (v) {
+        return v.id === nextSubVerId;
+      });
+      if (foundSubVer) {
+        syncWorkspaceToVersionObj(wsSubSel, foundSubVer);
+        state.dshCodeFileIdx = 0;
+        renderApp();
+      }
       return;
     }
   });

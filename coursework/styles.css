@@ -8640,3 +8640,510 @@ div.code-line-row {
   border-top: 1px dashed #e2e8f0;
   margin: 4px 6px;
 }
+
+/* ==========================================================================
+   V20 多版本实验管理 + 学生答疑记录回流 + 课内 Token 总池分配 + 极淡暗水印
+   ========================================================================== */
+
+/* 1. 学生端单次实验多版本控制条 */
+.dsh-version-bar {
+  min-height: 38px;
+  padding: 6px 20px;
+  background: #fafbfd;
+  border-bottom: 1px solid #eef1f6;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  flex-shrink: 0;
+  min-width: 0;
+}
+
+.dsh-version-list {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-width: 0;
+  flex: 1;
+}
+
+.dsh-version-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 7px;
+  border: 1px solid #e2e8f0;
+  background: #ffffff;
+  color: #475569;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.dsh-version-pill:hover {
+  border-color: #cbd5e1;
+  color: var(--ink);
+  background: #f8fafc;
+}
+
+.dsh-version-pill.active {
+  background: #eef2ff;
+  border-color: #4968ed;
+  color: var(--blue);
+  font-weight: 700;
+}
+
+.dsh-version-submitted-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: #e6f6ee;
+  border: 1px solid #b7e6d0;
+  color: #147754;
+  font-size: 10.5px;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.dsh-version-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.dsh-version-create-btn {
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 7px;
+  border: 1px dashed #93aef8;
+  background: #f5f7ff;
+  color: var(--blue);
+  font-size: 12px;
+  font-weight: 650;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease;
+}
+
+.dsh-version-create-btn:hover:not(:disabled) {
+  background: #eef2ff;
+  border-color: var(--blue);
+  border-style: solid;
+}
+
+.dsh-version-create-hint {
+  font-size: 11px;
+  color: #94a3b8;
+  white-space: nowrap;
+}
+
+.dsh-submit-version-box {
+  background: #f8fafc;
+  border: 1px solid #e6eaf2;
+  border-radius: 8px;
+  padding: 8px 10px;
+  font-size: 12px;
+  color: #334155;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.dsh-submit-version-box select,
+#dsh-submit-version-select {
+  height: 30px !important;
+  padding: 0 10px !important;
+  line-height: 28px;
+  font-size: 12px;
+  box-sizing: border-box;
+}
+
+/* 2. 教师端「助教答疑记录」学情闭环视图 */
+.qa-log-filter-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 10px 14px;
+  background: #ffffff;
+  border: 1px solid #e6eaf2;
+  border-radius: 10px;
+  margin-bottom: 14px;
+}
+
+.qa-log-filter-pills {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.qa-log-filter-pill {
+  height: 28px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 1px solid #e2e8f0;
+  background: #ffffff;
+  color: #475569;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.qa-log-filter-pill:hover {
+  border-color: #cbd5e1;
+  color: var(--ink);
+}
+
+.qa-log-filter-pill.active {
+  background: #eef2ff;
+  border-color: #4968ed;
+  color: var(--blue);
+  font-weight: 700;
+}
+
+.qa-log-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.qa-log-card {
+  background: #ffffff;
+  border: 1px solid #e6eaf2;
+  border-radius: 10px;
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.qa-log-card.is-kb-gap {
+  border-left: 3px solid #f59e0b;
+}
+
+.qa-log-card.is-high-freq {
+  border-left: 3px solid #4968ed;
+}
+
+.qa-log-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.qa-log-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: #64748b;
+}
+
+.qa-log-meta strong {
+  color: var(--ink);
+  font-size: 13px;
+}
+
+.qa-log-kp-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: #f1f5f9;
+  color: #334155;
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.qa-log-status {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.qa-log-status.is-answered {
+  background: #e6f6ee;
+  color: #147754;
+}
+
+.qa-log-status.is-high-freq {
+  background: #eef2ff;
+  color: #3b55d9;
+}
+
+.qa-log-status.is-kb-gap {
+  background: #fff4de;
+  color: #9a6100;
+}
+
+.qa-log-qa-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.qa-log-question {
+  padding: 8px 11px;
+  border-radius: 8px;
+  background: #f8fafc;
+  border: 1px solid #eef1f6;
+  font-size: 13px;
+  color: var(--ink);
+  line-height: 1.55;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+
+.qa-log-answer {
+  font-size: 12.5px;
+  color: #475569;
+  line-height: 1.55;
+  padding: 0 2px;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+
+.qa-log-hint {
+  padding: 8px 11px;
+  border-radius: 8px;
+  background: #fffbeb;
+  border: 1px solid #fde68a;
+  font-size: 12px;
+  color: #92400e;
+  line-height: 1.5;
+}
+
+.qa-log-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding-top: 8px;
+  border-top: 1px solid #f1f5f9;
+}
+
+/* 3. 教师端班级课内 Token 总池与学生分配 */
+.class-token-pool-bar {
+  background: #ffffff;
+  border: 1px solid #e6eaf2;
+  border-radius: 10px;
+  padding: 12px 16px;
+  margin-bottom: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.token-pool-metrics {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+  min-width: 0;
+  flex: 1;
+}
+
+.token-pool-metric {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.token-pool-metric span {
+  font-size: 11.5px;
+  color: #64748b;
+  white-space: nowrap;
+}
+
+.token-pool-metric strong {
+  font-size: 15px;
+  font-weight: 750;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+.token-pool-metric small {
+  font-size: 11px;
+  color: #94a3b8;
+}
+
+.token-pool-divider {
+  width: 1px;
+  height: 28px;
+  background: #eef1f6;
+  flex-shrink: 0;
+}
+
+.token-cell-meter {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 136px;
+  font-size: 11.5px;
+}
+
+.token-cell-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.course-center-canvas .data-table:has(.token-cell-meter) th,
+.course-center-canvas .data-table:has(.token-cell-meter) td {
+  padding: 9px 7px;
+}
+
+.course-center-canvas .data-table:has(.token-cell-meter) th,
+.course-center-canvas .data-table:has(.token-cell-meter) td:nth-child(1),
+.course-center-canvas .data-table:has(.token-cell-meter) td:nth-child(2),
+.course-center-canvas .data-table:has(.token-cell-meter) td:nth-child(5),
+.course-center-canvas .data-table:has(.token-cell-meter) td:nth-child(6),
+.course-center-canvas .data-table:has(.token-cell-meter) td:nth-child(7) {
+  white-space: nowrap;
+}
+
+.token-progress-track {
+  width: 100%;
+  height: 5px;
+  border-radius: 999px;
+  background: #eef1f6;
+  overflow: hidden;
+}
+
+.token-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--blue);
+  transition: width 0.2s ease;
+}
+
+.token-progress-fill.is-high {
+  background: #f59e0b;
+}
+
+.token-progress-fill.is-full {
+  background: #dc2626;
+}
+
+.token-claim-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 650;
+  white-space: nowrap;
+}
+
+.token-claim-tag.is-claimed {
+  background: #e6f6ee;
+  color: #147754;
+}
+
+.token-claim-tag.is-pending {
+  background: #f1f5f9;
+  color: #64748b;
+}
+
+.token-preset-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin: 6px 0;
+}
+
+.token-preset-btn {
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 7px;
+  border: 1px solid #d6dfef;
+  background: #f8faff;
+  color: #334155;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.token-preset-btn:hover,
+.token-preset-btn.active {
+  background: #eef2ff;
+  border-color: var(--blue);
+  color: var(--blue);
+}
+
+.token-portal-section {
+  background: #f8fafc;
+  border: 1px solid #e6eaf2;
+  border-radius: 10px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.token-portal-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 12.5px;
+  color: #334155;
+}
+
+/* 4. 全站极淡暗水印页脚 */
+.subtle-watermark-footer {
+  width: 100%;
+  text-align: center;
+  padding: 14px 12px 18px;
+  font-size: 11px;
+  font-weight: 400;
+  letter-spacing: 0.02em;
+  color: rgba(148, 163, 184, 0.58);
+  background: transparent;
+  border: 0;
+  user-select: none;
+  pointer-events: none;
+}
+
+.dsh-shell-3col .subtle-watermark-footer,
+.subtle-watermark-footer.is-compact {
+  padding: 4px 10px 6px;
+  font-size: 10.5px;
+}
