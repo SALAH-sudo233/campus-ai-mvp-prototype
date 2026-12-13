@@ -399,6 +399,12 @@ def handle(conn, p, action, data, prepared=None):
             raise Problem(404, "资料不可用")
         if row["original_content"] is None:
             raise Problem(404, "原件不可用")
+        if _bool(data, "text_only"):
+            if not pinned:
+                raise Problem(400, "文本片段需要指定作业附件")
+            parts = conn.execute("""SELECT text,page_number AS page,section FROM rag_chunks
+                WHERE doc_id=? ORDER BY chunk_index""", (row["id"],))
+            return {"doc_id":row["id"], "version":row["version"], "chunks":list(map(dict, parts))}
         return {"material": _public(row), "filename": row["filename"],
                 "content_base64": base64.b64encode(row["original_content"]).decode("ascii")}
     if action == "search":

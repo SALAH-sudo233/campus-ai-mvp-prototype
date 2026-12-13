@@ -43,8 +43,10 @@ class TeachingClientHTTPTests(unittest.TestCase):
             cid = course['id']
             action('join', {'join_code': course['join_code']}, student_session)
             action('join', {'join_code': course['join_code']}, other_session)
+            long_text = ('lab instructions original' + ' a' * 14500 + ' MIDDLE_SCOPE_CHECK check_shift_49' +
+                         ' b' * 14200 + ' LAST_REQUIREMENT').encode()
             doc = action('material-upload', {'course_id': cid, 'title': 'Lab v1', 'filename': 'spec v1.md',
-                'shared': True, 'content_base64': base64.b64encode(b'lab instructions original').decode()})
+                'shared': True, 'content_base64': base64.b64encode(long_text).decode()})
             did = doc.get('id') or doc.get('material', {}).get('id')
             self.assertTrue(did)
             assignment = action('publish', {'course_id': cid, 'title': 'Lab task', 'description': 'Practice',
@@ -73,7 +75,7 @@ class TeachingClientHTTPTests(unittest.TestCase):
             fetched = json.loads(output.getvalue())
             self.assertNotIn(pats[0], output.getvalue())
             student._bind()
-            self.assertEqual(Path(fetched['attachments'][0]).read_bytes(), b'lab instructions original')
+            self.assertEqual(Path(fetched['attachments'][0]).read_bytes(), long_text)
             self.assertTrue(student.search(cid, 'Lab task')['hits'])
             original_post = student.platform.post
             def lost_usage_receipt(action, payload):
@@ -82,11 +84,14 @@ class TeachingClientHTTPTests(unittest.TestCase):
                     raise LocalError('lost receipt', 503)
                 return result
             with mock.patch.object(student.platform, 'post', side_effect=lost_usage_receipt):
-                round_result = student.run_assignment(cid, aid, 'Explain the lab')
+                round_result = student.run_assignment(cid, aid, 'Explain the lab and MIDDLE_SCOPE_CHECK and 最后一步')
             self.assertEqual(round_result['pending_reports'], 1)
             self.assertEqual(student.retry_reports('assignment', cid, aid)['pending'], 0)
             prompt = student.runner.call_args.args[2]
             self.assertIn("lab instructions original", prompt)
+            self.assertIn("LAST_REQUIREMENT",prompt)
+            self.assertIn("check_shift_49",prompt)
+            self.assertLess(len(prompt), 34000)
             self.assertNotIn("new instructions", prompt)
             # Exactly 18 tokens consumed. Local editing/packing/submitting still works.
             ws = Path(fetched['workspace'])
@@ -115,6 +120,7 @@ class TeachingClientHTTPTests(unittest.TestCase):
             student.run_assignment(cid,aid,'Can I see the handout?')
             prompt = student.runner.call_args.args[2]
             self.assertNotIn("lab instructions original", prompt)
+            self.assertNotIn("LAST_REQUIREMENT",prompt)
             self.assertNotIn("new instructions", prompt)
             action('archive', {'course_id': cid})
             with self.assertRaises(LocalError): student.submit_assignment(cid, aid)
