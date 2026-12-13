@@ -1,6 +1,8 @@
 """校园 AI 创作平台原型后端。标准库 + SQLite，旧接口保持兼容。"""
 import hashlib
 import hmac
+import io
+import zipfile
 import http.server
 import mimetypes
 import json
@@ -14,10 +16,17 @@ import time
 import urllib.parse
 
 import analytics
+import assignment_service
+import qa_service
+import rag_service
+import coursework_service
+import teaching_api
+from teaching_core import Problem
 import auth_otp_service
 import authz
 import config
 import importer
+import migrate
 import migrations
 import onboarding
 import org_service
@@ -53,11 +62,16 @@ STATIC_FILES = {"/", "/index.html", "/overview.html", "/student-portal.html",
                 "/college-dashboard.html", "/school-ops.html", "/platform-admin.html",
                 "/coursework", "/coursework/", "/coursework/index.html",
                 "/coursework/styles.css", "/coursework/data.js", "/coursework/app.js",
+                "/coursework/api.js", "/coursework/live.js", "/coursework/live.css",
+                "/coursework/review.js", "/coursework/review.css",
+                "/coursework/materials.js", "/coursework/materials.css",
                 "/tailwindcss.min.js",
                 "/admin", "/admin.html", "/teacher", "/teacher.html",
                 "/import", "/import.html", "/gallery", "/gallery.html", "/app.js", "/admin.js",
                 "/teacher.js", "/import.js", "/gallery.js", "/components.js", "/portal-api.js",
+                "/assignment-workbench.html",
                 "/styles.css", "/agent-tools.js", "/cli/campus-cli", "/skills/campus-platform/SKILL.md"}
+COURSEWORK_DEMO = os.environ.get("CAMPUS_COURSEWORK_DEMO") == "1"
 MAX_JSON_BODY = 65536
 MAX_IMPORT_BODY = importer.MAX_BYTES
 LOCK = threading.Lock()
@@ -73,6 +87,17 @@ def db():
 
 def setup():
     migrations.migrate(DB_PATH)
+    conn_migrate = db()
+    try:
+        migrate.migrate_assignments(conn_migrate)
+        migrate.migrate_rag(conn_migrate)
+        migrate.migrate_courses(conn_migrate)
+        if not COURSEWORK_DEMO:
+            teaching_api.migrate(conn_migrate)
+        elif conn_migrate.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='teacher_qualifications'").fetchone():
+            raise RuntimeError("请选择独立的演示数据库，正式教学库禁止启用旧演示接口")
+    finally:
+        conn_migrate.close()
     relay.init(RELAY_DB)
     if relay_telemetry and callable(getattr(relay_telemetry, "init_telemetry", None)):
         relay_telemetry.init_telemetry(RELAY_DB)
@@ -1123,6 +1148,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         context_token = org_service.AUTH_CONTEXT.set({"authMethod": "session", "patId": None})
         self._audit_principal = None
         self._audit_status = None
+        self._teaching_connection = None
         try:
             return super().handle_one_request()
         finally:
@@ -1130,7 +1156,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 if (self._audit_status is not None and getattr(self, "command", "GET") in
                         ("POST", "PATCH", "PUT", "DELETE") and _bearer(self.headers)):
                     principal = self._audit_principal or {}
-                    conn = db()
+                    conn = self._teaching_connection or db()
                     try:
                         org_service.audit(conn, principal.get("user_id"), principal.get("role"),
                                           principal.get("org_id"), "http." + self.command.lower(),
@@ -1138,8 +1164,12 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                                           metadata={"result": "success" if self._audit_status < 400 else "error",
                                                     "status": self._audit_status})
                     finally:
-                        conn.close()
+                        if conn is not self._teaching_connection:
+                            conn.close()
             finally:
+                if self._teaching_connection is not None:
+                    self._teaching_connection.close()
+                    self._teaching_connection = None
                 org_service.AUTH_CONTEXT.reset(context_token)
 
     def __init__(self, *args, **kwargs):
@@ -1181,6 +1211,12 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self._send(exc.status, {"error": exc.message, "reasonCode": exc.code})
         if isinstance(exc, rewards_service.RewardError):
             return self._send(exc.status, {"error": exc.message, "reasonCode": exc.code})
+        if isinstance(exc, assignment_service.AssignmentError):
+            return self._send(exc.status, {"error": exc.message})
+        if isinstance(exc, qa_service.QaError):
+            return self._send(exc.status, {"error": exc.message})
+        if isinstance(exc, coursework_service.CourseError):
+            return self._send(exc.status, {"error": exc.message})
         if isinstance(exc, ValueError):
             return self._send(400, {"error": str(exc)})
         raise exc
@@ -1268,11 +1304,66 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             conn.close()
         return org_id
 
+    def _teaching_client(self):
+        # Ship only the portable client sources. No profiles, workspaces or credentials.
+        stream = io.BytesIO()
+        with zipfile.ZipFile(stream, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+            for name in ("campus_local.py", "campus_install.py", "campus_review.py",
+                         "dsh_kernel.py", "model_routing.py"):
+                archive.write(os.path.join(ROOT, name), name)
+        data = stream.getvalue()
+        self._audit_status = 200
+        self.send_response(200)
+        self.send_header("Content-Type", "application/zip")
+        self.send_header("Content-Disposition", 'attachment; filename="campus-client.zip"')
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _teaching(self, action):
+        try:
+            # One SQLite connection per request, including the audit record.
+            # Never share it across HTTP requests or hold a lock over model I/O.
+            conn = self._teaching_connection = db()
+            p = principal_from_token(_bearer(self.headers), conn)
+            self._audit_principal = p
+            if not p:
+                p = self._require_admin()
+            data = {}
+            if self.command == "POST":
+                limit = 32 * 1024 * 1024 if action in ("submit", "material-upload") else 512 * 1024
+                if int(self.headers.get("Content-Length", 0)) < 0:
+                    raise Problem(400, "请求长度无效")
+                data = json.loads(self._raw(limit) or b"{}")
+                if not isinstance(data, dict):
+                    raise Problem(400, "请求体必须为 JSON 对象")
+            result = teaching_api.dispatch(conn, p, action, data)
+        except Problem as exc:
+            return self._send(exc.status, {"error": exc.message})
+        except (ValueError, TypeError, OverflowError, RecursionError):
+            return self._send(400, {"error": "请求数据无效"})
+        except sqlite3.IntegrityError:
+            return self._send(409, {"error": "记录冲突，请刷新核对"})
+        except (OSError, sqlite3.OperationalError):
+            return self._send(503, {"error": "暂时无法完成，请核对回执后重试"})
+        return self._send(200, result)
+
     def do_GET(self):
         parsed = urllib.parse.urlparse(self.path)
         path = parsed.path
         query = urllib.parse.parse_qs(parsed.query)
         try:
+            if not COURSEWORK_DEMO:
+                if path == "/coursework/client.zip":
+                    return self._teaching_client()
+                if path.startswith("/api/coursework/"):
+                    action = path.removeprefix("/api/coursework/")
+                    if action == "bootstrap":
+                        return self._teaching(action)
+                    return self._send(405, {"error": "请使用 POST"})
+                if path.startswith(("/api/assignment", "/api/qa/", "/api/courseware")) or path == "/assignment-workbench.html":
+                    return self._send(410, {"error": "演示接口已停用，请进入课内工作台"})
             if path == "/api/v1/config":
                 return self._send(200, portal_service.public_config(db, self.headers))
             if path == "/api/v1/public/square":
@@ -1302,6 +1393,38 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 return self._send(200, {"productName": config.PRODUCT_NAME, "pilotOrgId": config.PILOT_ORG["id"],
                                         "demoLoginEnabled": _demo_login_enabled(),
                                         "onboarding": onboarding.public_config()})
+            if path == "/api/assignments":
+                principal = self._require_user()
+                return self._send(200, {"assignments": assignment_service.list_assignments(
+                    org_id=principal.get("org_id"))})
+            if path == "/api/coursework/bootstrap":
+                principal = self._require_user()
+                return self._send(200, coursework_service.bootstrap(
+                    principal.get("owner_ref"), principal.get("org_id"),
+                    principal.get("role")))
+            if path == "/api/courseware":
+                principal = self._require_user()
+                authz.require(principal, "courseware", "read_any",
+                              org_id=principal.get("org_id"))
+                conn = db()
+                try:
+                    rows = conn.execute(
+                        "SELECT id, scope, title, source_path, chunk_count, created_at "
+                        "FROM rag_documents ORDER BY created_at DESC").fetchall()
+                finally:
+                    conn.close()
+                return self._send(200, {"documents": [dict(r) for r in rows]})
+            if path == "/api/assignment/artifact":
+                principal = self._require_user()
+                attempt_id = (query.get("attempt_id") or [""])[0]
+                rel_path = (query.get("path") or [""])[0]
+                content = assignment_service.get_artifact(principal["owner_ref"], attempt_id, rel_path)
+                return self._send(200, {"path": rel_path, "content": content})
+            match = re.fullmatch(r"/api/assignments/([A-Za-z0-9_-]{1,32})", path)
+            if match:
+                self._require_user()
+                assignment = assignment_service._assignment(match.group(1))
+                return self._send(200, {"id": assignment["id"], "prompt": assignment["prompt"]})
             if path == "/api/me":
                 principal = self._require_user()
                 authz.require(principal, "profile", "read_self", owner_user_id=principal["user_id"])
@@ -1680,7 +1803,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 self.path = "/gallery.html"
             return super().do_GET()
         except (authz.AuthzError, importer.ImportError_, onboarding.OnboardingError, works_service.WorkError,
-                rewards_service.RewardError, ValueError) as exc:
+                rewards_service.RewardError, assignment_service.AssignmentError,
+                qa_service.QaError, coursework_service.CourseError, ValueError) as exc:
             return self._error(exc)
 
     def do_DELETE(self):
@@ -1784,6 +1908,12 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         path = parsed.path
         query = urllib.parse.parse_qs(parsed.query)
         try:
+            if not COURSEWORK_DEMO:
+                if path.startswith("/api/coursework/"):
+                    action = path.removeprefix("/api/coursework/")
+                    return self._teaching(action)
+                if path.startswith(("/api/assignment", "/api/qa/", "/api/courseware")) or path == "/assignment-workbench.html":
+                    return self._send(410, {"error": "演示接口已停用，请进入课内工作台"})
             if path == "/api/v1/auth/email/send-code":
                 data = self._body()
                 return self._send(*auth_otp_service.send_code(
@@ -1868,6 +1998,107 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     return self._send(*pat_service.create(conn, principal, data))
                 finally:
                     conn.close()
+            if path == "/api/assignment/start":
+                principal = self._require_user()
+                authz.require(principal, "assignments", "submit",
+                              owner_user_id=principal["user_id"])
+                data = self._body()
+                assignment_id = str(data.get("assignment_id") or "").strip()
+                result = assignment_service.start_attempt(
+                    principal["owner_ref"], assignment_id, org_id=principal.get("org_id"))
+                return self._send(200, result)
+            if path == "/api/assignment/chat":
+                principal = self._require_user()
+                authz.require(principal, "assignments", "submit",
+                              owner_user_id=principal["user_id"])
+                data = self._body()
+                attempt_id = str(data.get("attempt_id") or "").strip()
+                message = str(data.get("message") or "").strip()
+                result = assignment_service.chat(principal["owner_ref"], attempt_id, message)
+                return self._send(200, result)
+            if path == "/api/assignment/bundle":
+                principal = self._require_user()
+                authz.require(principal, "assignments", "submit",
+                              owner_user_id=principal["user_id"])
+                data = self._body()
+                attempt_id = str(data.get("attempt_id") or "").strip()
+                result = assignment_service.generate_bundle(principal["owner_ref"], attempt_id)
+                return self._send(200, result)
+            if path == "/api/assignment/dispatch":
+                principal = self._require_user()
+                authz.require(principal, "assignments", "create",
+                              org_id=principal.get("org_id"))
+                data = self._body()
+                title = str(data.get("title") or "").strip()
+                description = str(data.get("description") or "").strip()
+                kb_scope = str(data.get("kb_scope") or "").strip() or None
+                due_at = data.get("due_at")
+                due_at = int(due_at) if isinstance(due_at, int) else None
+                result = assignment_service.create_assignment(
+                    principal.get("org_id"), title, description,
+                    principal["user_id"], kb_scope=kb_scope, due_at=due_at)
+                return self._send(200, result)
+            if path == "/api/coursework/course":
+                principal = self._require_user()
+                authz.require(principal, "courses", "create",
+                              org_id=principal.get("org_id"))
+                data = self._body()
+                code = str(data.get("code") or "").strip()
+                name = str(data.get("name") or "").strip()
+                term = str(data.get("term") or "").strip()
+                kb_scope = str(data.get("kb_scope") or "").strip() or None
+                if not code or not name:
+                    return self._send(400, {"error": "课程编号与名称不能为空"})
+                result = coursework_service.create_course(
+                    principal.get("org_id"), code, name, term,
+                    principal["user_id"], kb_scope=kb_scope)
+                return self._send(200, result)
+            if path == "/api/coursework/join":
+                principal = self._require_user()
+                authz.require(principal, "courses", "join",
+                              owner_user_id=principal["user_id"])
+                data = self._body()
+                join_code = str(data.get("join_code") or "").strip().upper()
+                class_label = str(data.get("class_label") or "").strip()
+                if not join_code:
+                    return self._send(400, {"error": "课程码不能为空"})
+                result = coursework_service.join_course(
+                    principal["owner_ref"], join_code, class_label)
+                return self._send(200, result)
+            if path == "/api/qa/ask":
+                principal = self._require_user()
+                authz.require(principal, "qa", "ask", owner_user_id=principal["user_id"])
+                data = self._body()
+                message = str(data.get("message") or "").strip()
+                if not message:
+                    return self._send(400, {"error": "问题不能为空"})
+                scope = str(data.get("scope") or "global").strip()
+                mode = str(data.get("mode") or "answer").strip()
+                entry = str(data.get("entry") or "campus").strip()
+                qa_id = str(data.get("qa_id") or "").strip() or None
+                result = qa_service.ask(principal["owner_ref"], message, scope=scope,
+                                        mode=mode, entry=entry, qa_id=qa_id)
+                return self._send(200, result)
+            if path == "/api/courseware/upload":
+                principal = self._require_user()
+                authz.require(principal, "courseware", "upload",
+                              org_id=principal.get("org_id"))
+                data = self._body()
+                title = str(data.get("title") or "").strip()
+                content = str(data.get("content") or "")
+                scope = str(data.get("scope") or "global").strip()
+                source_path = str(data.get("source_path") or title).strip()
+                if not title or not content.strip():
+                    return self._send(400, {"error": "课件标题与内容不能为空"})
+                conn = db()
+                try:
+                    conn.execute("BEGIN IMMEDIATE")
+                    result = rag_service.ingest(conn, scope, title, source_path,
+                                                content, principal["user_id"])
+                    conn.execute("COMMIT")
+                finally:
+                    conn.close()
+                return self._send(200, result)
             if path == "/api/orgs":
                 principal = self._require_admin()
                 authz.require(principal, "organizations", "create")
@@ -2352,7 +2583,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 return self._send(*do_reset())
             return self._send(404, {"error": "未知接口"})
         except (authz.AuthzError, importer.ImportError_, onboarding.OnboardingError, works_service.WorkError,
-                rewards_service.RewardError, ValueError) as exc:
+                rewards_service.RewardError, assignment_service.AssignmentError,
+                qa_service.QaError, coursework_service.CourseError, ValueError) as exc:
             return self._error(exc)
 
 
@@ -2370,6 +2602,7 @@ def do_reset():
 
 
 class Server(socketserver.ThreadingMixIn, http.server.HTTPServer):
+    request_queue_size = 128
     daemon_threads = True
 
 

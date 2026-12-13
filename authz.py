@@ -1,5 +1,7 @@
 """表驱动的服务端权限矩阵。前端隐藏按钮不作为授权依据。"""
 
+import os
+
 PLATFORM_ADMIN = "platform_admin"
 ORG_ADMIN = "org_admin"
 ORG_OPERATOR = "org_operator"
@@ -147,6 +149,35 @@ _RULES = {
         ("rewards", "read"): "org",
     },
 }
+# Legacy teacher-as-operator permissions exist solely in the isolated demo process.
+# Live teaching rights are derived from qualification and class membership.
+if os.environ.get("CAMPUS_COURSEWORK_DEMO") == "1":
+    _RULES[PLATFORM_ADMIN].update({
+        ("assignments", "read_metadata"): "all",  # 平台管理员查看作业元数据（不含内容）
+    })
+    _RULES[ORG_OPERATOR].update({
+        ("assignments", "create"): "org",        # 教师创建作业
+        ("assignments", "read_any"): "org",      # 教师查看本组织所有作业
+        ("assignments", "update"): "org",        # 教师修改作业（限创建者或管理员）
+        ("assignments", "delete"): "org",        # 教师删除作业（限创建者或管理员）
+        ("assignments", "score"): "org",         # 教师对学生作业打分
+        ("assignments", "review"): "org",        # 教师审阅学生作业提交
+        ("courseware", "upload"): "org",         # 教师上传课件建知识库
+        ("courseware", "read_any"): "org",       # 教师查看本组织课件
+        ("courses", "create"): "org",            # 教师建课程
+        ("courses", "read_any"): "org",          # 教师查看本组织课程
+        ("qa", "ask"): "self",                   # 教师问答
+        ("assignments", "read_self"): "self",    # 学生查看分配给自己的作业
+        ("assignments", "submit"): "self",       # 学生提交作业尝试
+    })
+    _RULES[ORG_MEMBER].update({
+        ("qa", "ask"): "self",                   # 学生问答 Agent
+        ("courseware", "read_self"): "self",     # 学生查课件 wiki
+        ("courses", "join"): "self",             # 学生用课程码加入
+        ("courses", "read_self"): "self",        # 学生查看自己课程
+        ("assignments", "read_self"): "self",    # 学生查看分配给自己的作业
+        ("assignments", "submit"): "self",       # 学生提交作业尝试
+    })
 _RULES[ORG_ADMIN] = dict(_RULES[ORG_OPERATOR])
 
 

@@ -1,0 +1,157 @@
+/*
+ * review.css — 教师评分与学生交作业工作台样式（t6）
+ * 仅服务 coursework/review.js 挂载的 window.renderCourseReview。
+ * 所有新增类名前缀 cr-，沿用 coursework/styles.css 的 :root 调色板（带回退）。
+ */
+
+.cr-root {
+  font-family: inherit;
+  color: var(--ink, #17233c);
+  font-size: 14px;
+  line-height: 1.5;
+}
+.cr-root * { box-sizing: border-box; }
+
+.cr-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px 14px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--line, #e5eaf2);
+  margin-bottom: 14px;
+}
+.cr-title { font-size: 18px; font-weight: 700; }
+.cr-sub { color: var(--muted, #71809b); font-size: 13px; }
+.cr-sub + .cr-sub::before { content: "·"; margin: 0 8px; color: var(--line, #e5eaf2); }
+
+.cr-banner {
+  padding: 9px 12px;
+  border-radius: 8px;
+  margin-bottom: 12px;
+  font-size: 13px;
+  border: 1px solid transparent;
+}
+.cr-banner.cr-info { background: var(--blue-bg, #eef1ff); color: var(--ink, #17233c); border-color: var(--blue, #4968ed); }
+.cr-banner.cr-ok { background: var(--green-bg, #e6f6ee); color: var(--green-ink, #147754); border-color: var(--green, #17a673); }
+.cr-banner.cr-err { background: var(--red-bg, #fdecec); color: var(--red-ink, #a53138); border-color: var(--red, #e05c62); }
+.cr-banner.cr-warn { background: var(--amber-bg, #fff4de); color: var(--amber, #9a6100); border-color: var(--amber, #9a6100); }
+
+.cr-toolbar { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+
+.cr-card {
+  border: 1px solid var(--line, #e5eaf2);
+  border-radius: 10px;
+  background: #fff;
+  padding: 14px;
+  margin-bottom: 14px;
+}
+.cr-card-h { font-weight: 600; margin-bottom: 10px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.cr-card-h .cr-sub { font-weight: 400; }
+
+.cr-btn {
+  appearance: none;
+  border: 1px solid var(--line, #e5eaf2);
+  background: #fff;
+  color: var(--ink, #17233c);
+  border-radius: 7px;
+  padding: 6px 12px;
+  font-size: 13px;
+  cursor: pointer;
+  font-family: inherit;
+}
+.cr-btn:hover { border-color: var(--blue, #4968ed); color: var(--blue, #4968ed); }
+.cr-btn:disabled { opacity: .5; cursor: not-allowed; }
+.cr-btn.cr-primary { background: var(--blue, #4968ed); border-color: var(--blue, #4968ed); color: #fff; }
+.cr-btn.cr-primary:hover { background: var(--blue2, #667ff5); color: #fff; }
+.cr-btn.cr-danger { color: var(--red-ink, #a53138); border-color: var(--red, #e05c62); }
+.cr-btn.cr-danger:hover { background: var(--red-bg, #fdecec); color: var(--red-ink, #a53138); }
+.cr-btn.cr-sm { padding: 4px 9px; font-size: 12px; }
+
+.cr-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.cr-table th, .cr-table td {
+  text-align: left;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--line, #e5eaf2);
+  vertical-align: top;
+}
+.cr-table th { color: var(--muted, #71809b); font-weight: 600; white-space: nowrap; }
+.cr-table tbody tr:hover { background: var(--bg, #f5f7fb); }
+.cr-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+
+.cr-tag {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.cr-tag.cr-t-submitted { background: var(--blue-bg, #eef1ff); color: var(--blue, #4968ed); }
+.cr-tag.cr-t-scored { background: var(--green-bg, #e6f6ee); color: var(--green-ink, #147754); }
+.cr-tag.cr-t-returned { background: var(--amber-bg, #fff4de); color: var(--amber, #9a6100); }
+.cr-tag.cr-t-missing { background: var(--bg, #f5f7fb); color: var(--muted, #71809b); }
+.cr-tag.cr-t-review { background: var(--amber-bg, #fff4de); color: var(--amber, #9a6100); }
+.cr-tag.cr-t-failed { background: var(--red-bg, #fdecec); color: var(--red-ink, #a53138); }
+.cr-tag.cr-t-routine { background: var(--green-bg, #e6f6ee); color: var(--green-ink, #147754); }
+
+.cr-field { display: block; margin-bottom: 10px; }
+.cr-field > span { display: block; font-size: 12px; color: var(--muted, #71809b); margin-bottom: 4px; }
+.cr-input, .cr-area, .cr-select {
+  width: 100%;
+  border: 1px solid var(--line, #e5eaf2);
+  border-radius: 7px;
+  padding: 7px 9px;
+  font-size: 13px;
+  font-family: inherit;
+  color: var(--ink, #17233c);
+  background: #fff;
+}
+.cr-area { resize: vertical; min-height: 64px; }
+.cr-mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+.cr-input:focus, .cr-area:focus, .cr-select:focus { outline: none; border-color: var(--blue, #4968ed); }
+.cr-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; }
+.cr-row .cr-field { flex: 1 1 140px; margin-bottom: 0; }
+
+.cr-file {
+  border: 1px solid var(--line, #e5eaf2);
+  border-radius: 8px;
+  margin-bottom: 10px;
+  overflow: hidden;
+}
+.cr-file-h {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  background: var(--bg, #f5f7fb);
+  font-size: 13px;
+}
+.cr-file-name { font-weight: 600; word-break: break-all; }
+.cr-file-h .cr-grow { flex: 1; }
+.cr-file-body { padding: 10px; }
+.cr-file-body textarea { min-height: 120px; }
+
+.cr-note { font-size: 12px; color: var(--muted, #71809b); margin-top: 4px; }
+.cr-dim { color: var(--muted, #71809b); }
+.cr-score { font-weight: 700; }
+.cr-empty { color: var(--muted, #71809b); padding: 16px 0; text-align: center; }
+
+.cr-msg { padding: 7px 10px; border-radius: 7px; margin-bottom: 6px; font-size: 13px; }
+.cr-msg.cr-user { background: var(--blue-bg, #eef1ff); }
+.cr-msg.cr-assistant { background: var(--bg, #f5f7fb); }
+.cr-msg .cr-role { font-size: 11px; color: var(--muted, #71809b); font-weight: 600; display: block; margin-bottom: 2px; }
+.cr-msg .cr-content { white-space: pre-wrap; word-break: break-word; }
+
+.cr-event {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  padding: 4px 0;
+  border-bottom: 1px dashed var(--line, #e5eaf2);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.cr-event:last-child { border-bottom: 0; }
+
+.cr-detail { margin-top: 10px; }
+.cr-detail summary { cursor: pointer; font-weight: 600; margin-bottom: 8px; }
