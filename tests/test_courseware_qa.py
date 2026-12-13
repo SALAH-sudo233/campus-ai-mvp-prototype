@@ -10,7 +10,7 @@ PILOT = config.PILOT_ORG["id"]
 
 class CoursewareQaTests(unittest.TestCase):
     def setUp(self):
-        self.server = DemoServer()
+        self.server = DemoServer({"CAMPUS_COURSEWORK_DEMO":"1", "CAMPUS_EMBED_OFFLINE":"1"})
         self.server.__enter__()
         self.addCleanup(self.server.__exit__, None, None, None)
         self.platform = self.server.admin_token()

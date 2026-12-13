@@ -1,6 +1,8 @@
 """校园 AI 创作平台原型后端。标准库 + SQLite，旧接口保持兼容。"""
 import hashlib
 import hmac
+import io
+import zipfile
 import http.server
 import mimetypes
 import json
@@ -18,6 +20,8 @@ import assignment_service
 import qa_service
 import rag_service
 import coursework_service
+import teaching_api
+from teaching_core import Problem
 import auth_otp_service
 import authz
 import config
@@ -58,13 +62,16 @@ STATIC_FILES = {"/", "/index.html", "/overview.html", "/student-portal.html",
                 "/college-dashboard.html", "/school-ops.html", "/platform-admin.html",
                 "/coursework", "/coursework/", "/coursework/index.html",
                 "/coursework/styles.css", "/coursework/data.js", "/coursework/app.js",
-                "/coursework/api.js",
+                "/coursework/api.js", "/coursework/live.js", "/coursework/live.css",
+                "/coursework/review.js", "/coursework/review.css",
+                "/coursework/materials.js", "/coursework/materials.css",
                 "/tailwindcss.min.js",
                 "/admin", "/admin.html", "/teacher", "/teacher.html",
                 "/import", "/import.html", "/gallery", "/gallery.html", "/app.js", "/admin.js",
                 "/teacher.js", "/import.js", "/gallery.js", "/components.js", "/portal-api.js",
                 "/assignment-workbench.html",
                 "/styles.css", "/agent-tools.js", "/cli/campus-cli", "/skills/campus-platform/SKILL.md"}
+COURSEWORK_DEMO = os.environ.get("CAMPUS_COURSEWORK_DEMO") == "1"
 MAX_JSON_BODY = 65536
 MAX_IMPORT_BODY = importer.MAX_BYTES
 LOCK = threading.Lock()
@@ -85,6 +92,10 @@ def setup():
         migrate.migrate_assignments(conn_migrate)
         migrate.migrate_rag(conn_migrate)
         migrate.migrate_courses(conn_migrate)
+        if not COURSEWORK_DEMO:
+            teaching_api.migrate(conn_migrate)
+        elif conn_migrate.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='teacher_qualifications'").fetchone():
+            raise RuntimeError("请选择独立的演示数据库，正式教学库禁止启用旧演示接口")
     finally:
         conn_migrate.close()
     relay.init(RELAY_DB)
@@ -1288,11 +1299,67 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             conn.close()
         return org_id
 
+    def _teaching_client(self):
+        # Ship only the portable client sources. No profiles, workspaces or credentials.
+        stream = io.BytesIO()
+        with zipfile.ZipFile(stream, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+            for name in ("campus_local.py", "campus_install.py", "campus_review.py",
+                         "dsh_kernel.py", "model_routing.py"):
+                archive.write(os.path.join(ROOT, name), name)
+        data = stream.getvalue()
+        self._audit_status = 200
+        self.send_response(200)
+        self.send_header("Content-Type", "application/zip")
+        self.send_header("Content-Disposition", 'attachment; filename="campus-client.zip"')
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _teaching(self, action):
+        conn = None
+        try:
+            p = self._principal()
+            if not p:
+                p = self._require_admin()
+            data = {}
+            if self.command == "POST":
+                limit = 32 * 1024 * 1024 if action in ("submit", "material-upload") else 512 * 1024
+                if int(self.headers.get("Content-Length", 0)) < 0:
+                    raise Problem(400, "请求长度无效")
+                data = json.loads(self._raw(limit) or b"{}")
+                if not isinstance(data, dict):
+                    raise Problem(400, "请求体必须为 JSON 对象")
+            conn = db()
+            result = teaching_api.dispatch(conn, p, action, data)
+        except Problem as exc:
+            return self._send(exc.status, {"error": exc.message})
+        except (ValueError, TypeError, OverflowError, RecursionError):
+            return self._send(400, {"error": "请求数据无效"})
+        except sqlite3.IntegrityError:
+            return self._send(409, {"error": "记录冲突，请刷新核对"})
+        except (OSError, sqlite3.OperationalError):
+            return self._send(503, {"error": "暂时无法完成，请核对回执后重试"})
+        finally:
+            if conn is not None:
+                conn.close()
+        return self._send(200, result)
+
     def do_GET(self):
         parsed = urllib.parse.urlparse(self.path)
         path = parsed.path
         query = urllib.parse.parse_qs(parsed.query)
         try:
+            if not COURSEWORK_DEMO:
+                if path == "/coursework/client.zip":
+                    return self._teaching_client()
+                if path.startswith("/api/coursework/"):
+                    action = path.removeprefix("/api/coursework/")
+                    if action == "bootstrap":
+                        return self._teaching(action)
+                    return self._send(405, {"error": "请使用 POST"})
+                if path.startswith(("/api/assignment", "/api/qa/", "/api/courseware")) or path == "/assignment-workbench.html":
+                    return self._send(410, {"error": "演示接口已停用，请进入课内工作台"})
             if path == "/api/v1/config":
                 return self._send(200, portal_service.public_config(db, self.headers))
             if path == "/api/v1/public/square":
@@ -1837,6 +1904,12 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         path = parsed.path
         query = urllib.parse.parse_qs(parsed.query)
         try:
+            if not COURSEWORK_DEMO:
+                if path.startswith("/api/coursework/"):
+                    action = path.removeprefix("/api/coursework/")
+                    return self._teaching(action)
+                if path.startswith(("/api/assignment", "/api/qa/", "/api/courseware")) or path == "/assignment-workbench.html":
+                    return self._send(410, {"error": "演示接口已停用，请进入课内工作台"})
             if path == "/api/v1/auth/email/send-code":
                 data = self._body()
                 return self._send(*auth_otp_service.send_code(
@@ -2525,6 +2598,7 @@ def do_reset():
 
 
 class Server(socketserver.ThreadingMixIn, http.server.HTTPServer):
+    request_queue_size = 128
     daemon_threads = True
 
 

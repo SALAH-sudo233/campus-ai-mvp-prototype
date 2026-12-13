@@ -33,8 +33,7 @@ RELAY_DB = os.environ.get("DEMO_RELAY_DB", str(Path(DB_PATH).resolve().parent / 
 DATA_DIR = Path(os.path.dirname(os.path.abspath(DB_PATH)))
 JOBS_DIR = DATA_DIR / "assignment-jobs"
 ASSIGNMENT_DIR = ROOT / "assignment-data"
-KEYFILE = Path(os.environ.get("CAMPUS_DEV_KEYFILE",
-                             "/opt/codex-tasks/controller/credentials/unified-models-key"))
+KEYFILE = Path(os.environ.get("CAMPUS_DEV_KEYFILE") or os.devnull)
 # 生产 fail-closed：默认禁用共享 dev key 回退。仅显式置 1 的开发态允许回退。
 ALLOW_SHARED_KEY = os.environ.get("CAMPUS_ALLOW_SHARED_KEY") == "1"
 

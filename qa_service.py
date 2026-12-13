@@ -29,8 +29,7 @@ ROOT = Path(__file__).resolve().parent
 DB_PATH = os.environ.get("DEMO_DB", "demo-backend.sqlite")
 DATA_DIR = Path(os.path.dirname(os.path.abspath(DB_PATH)))
 QA_DIR = DATA_DIR / "qa-sessions"
-KEYFILE = Path(os.environ.get("CAMPUS_DEV_KEYFILE",
-                             "/opt/codex-tasks/controller/credentials/unified-models-key"))
+KEYFILE = Path(os.environ.get("CAMPUS_DEV_KEYFILE") or os.devnull)
 ALLOW_SHARED_KEY = os.environ.get("CAMPUS_ALLOW_SHARED_KEY") == "1"
 _LOG = logging.getLogger("campus.qa")
 

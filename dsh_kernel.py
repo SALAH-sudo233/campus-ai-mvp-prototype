@@ -41,11 +41,23 @@ _ALLOWED_EVENT_FIELDS = ("type", "sessionId", "phase", "usage", "reason",
                          "content", "text", "name", "args", "result")
 
 
-def dsh_version() -> str:
+# 固定 DSH 版本（npm @deepseek-ai/dsh），对齐 decisions.md / t4：师生本机复用同一版本。
+PINNED_VERSION = "0.2.2-rc.5"
+LOCAL_INSTALL_ROOT = Path(os.environ.get("CAMPUS_DSH_INSTALL_ROOT", str(Path.home() / ".campus-local" / "dsh")))
+LOCAL_DSH_ROOT = LOCAL_INSTALL_ROOT / "node_modules" / "@deepseek-ai" / "dsh"
+LOCAL_DSH_BIN = LOCAL_DSH_ROOT / "lib" / "bin.js"
+
+
+def dsh_version(local=False) -> str:
     try:
-        return json.loads((DSH_ROOT / "package.json").read_text(encoding="utf-8"))["version"]
+        return json.loads(((LOCAL_DSH_ROOT if local else DSH_ROOT) / "package.json").read_text(encoding="utf-8"))["version"]
     except (OSError, KeyError, json.JSONDecodeError):
         return "unknown"
+
+
+def verify_pinned(installed: str | None = None) -> bool:
+    """校验本机安装的 DSH 版本是否等于固定版本（供 campus_install / 客户端自检）。"""
+    return (installed if installed is not None else dsh_version()) == PINNED_VERSION
 
 
 def _now_ms() -> int:
@@ -64,6 +76,40 @@ def _prepare_profile(home: Path, purpose: str) -> Path:
     shutil.copytree(DSH_PROFILE_SRC, profile_home)
     model_routing.apply_profile_model(profile_home, purpose)
     return profile_home
+
+
+def _prepare_local_profile(home: Path, model: str) -> Path:
+    """Generate a credential-free profile; never read/copy a host profile.
+
+    DSH's workspace-write constrains writes only. Teaching rounds disable all
+    model filesystem/shell/session tools until a read-isolated tool adapter exists.
+    Retrieval is freshly authorized by PlatformClient before each invocation.
+    """
+    if not isinstance(model, str) or not model.strip() or len(model) > 200:
+        raise ValueError("invalid preflight model")
+    if BASE_URL != "https://models.aihuanxi.ai/v1":
+        raise ValueError("teaching requires the unified gateway")
+    profile = home / "dsh-profile"
+    target = profile / "profiles" / "headless"
+    target.mkdir(parents=True, exist_ok=True, mode=0o700)
+    # The native executor is infrastructure. Disable its individual tools, not the executor.
+    # Bundle IDs are part of the pinned npm artifact, not user configuration.
+    base = LOCAL_DSH_ROOT.parent / "dsh-base" / "cordis.patch.yml"
+    ids = re.findall(r"^    - id: ([\w-]+)$", base.read_text(), re.M)
+    disabled = [i for i in ids if (i.startswith("tool-") and i != "tool-executor-native") or i in {
+        "agent-instructions", "skill-filesystem", "plugin-manager", "settings", "config-editor",
+        "llm-deepseek", "llm-deepseek-account", "session-title-llm", "goal-round-driver",
+        "credentials", "authorization", "deepseek-account", "hmr", "session-telemetry-otel"}]
+    rows = [{"id": i, "disabled": True} for i in disabled]
+    rows += [{"id": "agent-default-model", "config": {"provider": "campus", "model": model}},
+             {"id": "llm-pi-ai", "config": {"providers": {"campus": {
+                 "api": "openai-completions", "baseURL": BASE_URL,
+                 "apiKeyEnv": "UNIFIED_MODELS_KEY", "models": [{"id": model}]}}}}]
+    (target / "package.json").write_text(json.dumps({"private": True, "type": "module",
+        "dsh": {"profile": {"bundles": ["@deepseek-ai/dsh-base", "@deepseek-ai/dsh-headless"]}}}))
+    (target / "cordis.yml").write_text("[]\n")
+    (target / "cordis.patch.yml").write_text(json.dumps(rows))  # JSON is YAML
+    return profile
 
 
 def _terminate_group(proc: subprocess.Popen) -> None:
@@ -89,6 +135,7 @@ def _terminate_group(proc: subprocess.Popen) -> None:
 
 _SECRET_PATTERNS = [
     re.compile(r"sk-[A-Za-z0-9_\-]{10,}"),
+    re.compile(r"cpat_[A-Za-z0-9_\-]{8,}"),
     re.compile(r"(?i)authorization\s*[:=]\s*\S+"),
     re.compile(r"(?i)bearer\s+[A-Za-z0-9._\-]{10,}"),
     re.compile(r"(?i)(api[_-]?key|token|secret)\s*[:=]\s*\S{8,}"),
@@ -142,7 +189,8 @@ def _install_kb_tool(workspace: Path, kb_index: dict) -> None:
 def execute(workspace: Path, home: Path, prompt: str, member_key: str,
             purpose: str = "assignment", session_id: str | None = None,
             add_dirs: list[Path] | None = None,
-            kb_index: dict | None = None) -> dict[str, Any]:
+            kb_index: dict | None = None, model: str | None = None,
+            local_mode: bool = False) -> dict[str, Any]:
     """执行一次 DSH 任务。member_key 仅进子进程 env，不落库/日志（A13）。
 
     kb_index 非空时，在 workspace 装入课件检索工具 kb-search + 本地索引，agent 按需调用；
@@ -151,11 +199,19 @@ def execute(workspace: Path, home: Path, prompt: str, member_key: str,
     返回 events / session_id / reason_kind / exit_code / timed_out / elapsed_ms / usage。
     """
     home.mkdir(parents=True, exist_ok=True)
-    profile_home = _prepare_profile(home, purpose)
+    if local_mode:
+        if not verify_pinned(dsh_version(local=True)) or not LOCAL_DSH_BIN.is_file():
+            raise ValueError("install pinned teaching DSH first")
+        if kb_index is not None or add_dirs:
+            raise ValueError("teaching does not export indexes or extra directories")
+        profile_home = _prepare_local_profile(home, model)
+    else:
+        profile_home = _prepare_profile(home, purpose)
     if kb_index is not None:
         _install_kb_tool(workspace, kb_index)
 
-    env = dict(os.environ)
+    env = ({"PATH": os.environ.get("PATH", os.defpath), "LANG": "C.UTF-8",
+            "DSH_TELEMETRY_DISABLED": "1"} if local_mode else dict(os.environ))
     env["UNIFIED_MODELS_KEY"] = member_key
     env["OPENAI_API_KEY"] = member_key
     env["LLM_API_KEY"] = member_key
@@ -164,9 +220,10 @@ def execute(workspace: Path, home: Path, prompt: str, member_key: str,
     env["HOME"] = str(home)
     env["DSH_HOME"] = str(profile_home)
     env["PYTHONUNBUFFERED"] = "1"
-    env["CAMPUS_APP_ROOT"] = str(ROOT)
+    if not local_mode:
+        env["CAMPUS_APP_ROOT"] = str(ROOT)
 
-    cmd = ["node", str(DSH_BIN), "--profile", "headless", "--json",
+    cmd = ["node", str(LOCAL_DSH_BIN if local_mode else DSH_BIN), "--profile", "headless", "--json",
            "--permission-mode", "workspace-write", "--approval-policy", "never"]
     if session_id:
         cmd += ["--session-id", session_id]
@@ -178,16 +235,30 @@ def execute(workspace: Path, home: Path, prompt: str, member_key: str,
     stderr_path = workspace.parent / "dsh-stderr.log"
     started = _now_ms()
     timed_out = False
-    with stdout_path.open("wb") as out, stderr_path.open("wb") as err:
+    if local_mode:
         proc = subprocess.Popen(cmd, cwd=str(workspace), env=env, stdin=subprocess.PIPE,
-                                stdout=out, stderr=err, start_new_session=True)
-        proc.stdin.write(prompt.encode("utf-8"))
-        proc.stdin.close()
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
         try:
-            proc.wait(timeout=WALL_TIMEOUT_S)
+            stdout, stderr = proc.communicate(prompt.encode("utf-8"), timeout=WALL_TIMEOUT_S)
         except subprocess.TimeoutExpired:
             timed_out = True
             _terminate_group(proc)
+            stdout, stderr = proc.communicate()
+        for path, raw in ((stdout_path, stdout), (stderr_path, stderr)):
+            text = raw.decode("utf-8", errors="replace").replace(member_key, "[REDACTED]")
+            path.write_text(_scrub(text), encoding="utf-8")
+            path.chmod(0o600)
+    else:
+        with stdout_path.open("wb") as out, stderr_path.open("wb") as err:
+            proc = subprocess.Popen(cmd, cwd=str(workspace), env=env, stdin=subprocess.PIPE,
+                                    stdout=out, stderr=err, start_new_session=True)
+            proc.stdin.write(prompt.encode("utf-8"))
+            proc.stdin.close()
+            try:
+                proc.wait(timeout=WALL_TIMEOUT_S)
+            except subprocess.TimeoutExpired:
+                timed_out = True
+                _terminate_group(proc)
     elapsed_ms = _now_ms() - started
     rc = None if timed_out else proc.returncode
 
@@ -221,17 +292,16 @@ def execute(workspace: Path, home: Path, prompt: str, member_key: str,
 
 
 def _usage_from_events(events: list[dict[str, Any]]) -> dict[str, Any]:
-    samples = [e.get("usage") for e in events
-               if e.get("type") == "status" and e.get("phase") == "step_end"
-               and isinstance(e.get("usage"), dict)]
-    if not samples:
+    steps = [e for e in events if e.get("type") == "status" and e.get("phase") == "step_end"]
+    samples = [e.get("usage") for e in steps if isinstance(e.get("usage"), dict)]
+    if not samples or len(samples) != len(steps):
         return {"status": "unknown", "input": None, "output": None, "total": None}
     keys = ["inputTokens", "outputTokens", "totalTokens", "cacheReadTokens",
             "cacheWriteTokens", "reasoningTokens"]
     sums: dict[str, int | None] = {}
     for key in keys:
         vals = [s.get(key) for s in samples]
-        sums[key] = sum(vals) if all(isinstance(v, int) for v in vals) else None
+        sums[key] = sum(vals) if all(type(v) is int and v >= 0 for v in vals) else None
     total = sums["totalTokens"]
     if total is None and None not in (sums["inputTokens"], sums["outputTokens"]):
         total = sums["inputTokens"] + sums["outputTokens"] + (sums["cacheReadTokens"] or 0)
