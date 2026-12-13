@@ -6,7 +6,6 @@ import base64
 import json
 import os
 from pathlib import Path
-import sqlite3
 import tempfile
 
 from campus_local import LocalClient, LocalStore, PlatformClient
@@ -28,7 +27,7 @@ def main():
             clients.append(PlatformClient(s.base,issued["token"]))
         teacher, student = clients
         t = teacher.bootstrap()["user"]
-        with sqlite3.connect(s.db_path) as db:
+        with s.connect() as db:
             db.execute("INSERT INTO teacher_qualifications(org_id,user_id,status) VALUES(?,?,'active')",
                        (t["org_id"],t["user_id"]))
         admin = s.admin_token()

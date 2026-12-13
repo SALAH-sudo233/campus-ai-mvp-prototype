@@ -96,7 +96,7 @@ def ranking(conn, org_id, limit=10, now=None):
         "COALESCE(SUM(-l.amount), 0) AS consumed FROM ledger l "
         "JOIN org_memberships m ON m.user_id = l.user_id AND m.org_id = ? "
         "LEFT JOIN users u ON u.id = l.user_id "
-        "WHERE l.org_id = m.org_id AND l.kind = 'use' AND l.created_at >= ? GROUP BY l.user_id "
+        "WHERE l.org_id = m.org_id AND l.kind = 'use' AND l.created_at >= ? GROUP BY l.user_id, m.org_id, m.user_id, u.id "
         "ORDER BY consumed DESC, name LIMIT ?", (org_id, now - 90 * 86400, limit)).fetchall()
     return [{"name": row["name"], "studentId": row["student_id"] or "", "consumed": int(row["consumed"])}
             for row in rows]

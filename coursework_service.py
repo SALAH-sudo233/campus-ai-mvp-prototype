@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
+import db_backend
 import time
 from pathlib import Path
 from typing import Any
@@ -74,9 +75,7 @@ def classify_behavior(stats: dict[str, Any]) -> str:
 
 
 def _db() -> sqlite3.Connection:
-    conn = sqlite3.connect(DB_PATH, timeout=15, isolation_level=None)
-    conn.row_factory = sqlite3.Row
-    return conn
+    return db_backend.connect(DB_PATH)
 
 
 def _attempt_stats(attempt_id: str) -> dict[str, Any]:

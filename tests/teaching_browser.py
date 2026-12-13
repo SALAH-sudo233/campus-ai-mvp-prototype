@@ -6,7 +6,6 @@ Requires playwright-core via NODE_PATH and /usr/bin/google-chrome.
 import json
 import os
 from pathlib import Path
-import sqlite3
 import subprocess
 
 from tests.support import DemoServer, register
@@ -23,8 +22,7 @@ def run():
                 raise RuntimeError("test registration failed (HTTP %s)" % code)
             accounts[role] = {"token": account["token"]}
             # Fixture authority exists only in this server's temporary database.
-            with sqlite3.connect(server.db_path) as conn:
-                conn.row_factory = sqlite3.Row
+            with server.connect() as conn:
                 person = conn.execute("SELECT user_id,org_id,owner_ref FROM students WHERE identity=?",
                                       (identity,)).fetchone()
                 accounts[role].update(dict(person))

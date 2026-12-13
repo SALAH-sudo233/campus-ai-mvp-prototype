@@ -15,6 +15,7 @@ import os
 import re
 import shutil
 import sqlite3
+import db_backend
 import threading
 import time
 import uuid
@@ -88,9 +89,7 @@ def _read_json(path: Path) -> Any:
 
 
 def _db():
-    conn = sqlite3.connect(DB_PATH, timeout=15, isolation_level=None)
-    conn.row_factory = sqlite3.Row
-    return conn
+    return db_backend.connect(DB_PATH)
 
 
 def _now() -> int:
@@ -131,9 +130,12 @@ def _record_bundle_row(attempt_id: str, bundle_dir: Path, manifest: dict[str, An
     try:
         files = manifest.get("bundle_files", {})
         conn.execute(
-            "INSERT OR REPLACE INTO assignment_bundles "
+            "INSERT INTO assignment_bundles "
             "(id, attempt_id, manifest_sha256, prompt_journal_sha256, trace_sha256, "
-            "artifacts_sha256, bundle_path, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            "artifacts_sha256, bundle_path, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) "
+            "ON CONFLICT(attempt_id) DO UPDATE SET id=excluded.id,manifest_sha256=excluded.manifest_sha256,"
+            "prompt_journal_sha256=excluded.prompt_journal_sha256,trace_sha256=excluded.trace_sha256,"
+            "artifacts_sha256=excluded.artifacts_sha256,bundle_path=excluded.bundle_path,created_at=excluded.created_at",
             ("bnd-" + uuid.uuid4().hex[:12], attempt_id,
              _sha256_file(bundle_dir / "manifest.json"),
              files.get("prompt_journal_sha256"), files.get("trace_sha256"),

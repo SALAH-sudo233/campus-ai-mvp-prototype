@@ -3,6 +3,7 @@ import hashlib
 import json
 import sqlite3
 
+import db_backend
 import authz
 import model_routing
 import teaching_classes
@@ -115,8 +116,12 @@ def dispatch(conn, p, action, data):
     if action in ("material-upload", "search"):
         teaching_core.require_active(conn, p)
         prepared = teaching_materials.prepare(conn, p, action, data)
-    conn.execute("BEGIN" if action in READ else "BEGIN IMMEDIATE")
     try:
+        if (isinstance(conn, db_backend.Postgres) and p.get("owner_ref") and
+                action in {"progress", "usage", "qa-log", "submit", "reward", "join"}):
+            conn.begin_member_write(p["owner_ref"])
+        else:
+            conn.execute("BEGIN" if action in READ else "BEGIN IMMEDIATE")
         teaching_core.require_active(conn, p)
         # Retry only metadata writes here. File submissions and usage have their own receipts.
         receipt = None

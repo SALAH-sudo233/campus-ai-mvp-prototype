@@ -16,6 +16,7 @@ from __future__ import annotations
 import logging
 import os
 import sqlite3
+import db_backend
 import threading
 import time
 import uuid
@@ -73,9 +74,7 @@ class QaError(Exception):
 
 
 def _db() -> sqlite3.Connection:
-    conn = sqlite3.connect(DB_PATH, timeout=15, isolation_level=None)
-    conn.row_factory = sqlite3.Row
-    return conn
+    return db_backend.connect(DB_PATH)
 
 
 def _now() -> int:

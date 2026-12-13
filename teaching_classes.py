@@ -105,7 +105,7 @@ def _membership(conn, p, action, data):
         if mode not in ("close", "open", "reset"):
             raise Problem(400, "班级码操作无效")
         code = _join_code(conn) if mode == "reset" else c["join_code"]
-        conn.execute("UPDATE courses SET join_code=?,join_open=? WHERE id=?", (code, mode != "close", cid))
+        conn.execute("UPDATE courses SET join_code=?,join_open=? WHERE id=?", (code, int(mode != "close"), cid))
         return {"join_code": code, "join_open": mode != "close"}
     elif action == "roster":
         members = conn.execute("""SELECT cm.owner_ref,s.user_id,u.display_name,m.student_id

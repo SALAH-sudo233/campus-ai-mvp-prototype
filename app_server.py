@@ -11,6 +11,7 @@ import re
 import secrets
 import socketserver
 import sqlite3
+import db_backend
 import threading
 import time
 import urllib.parse
@@ -78,11 +79,7 @@ LOCK = threading.Lock()
 
 
 def db():
-    conn = sqlite3.connect(DB_PATH, timeout=15, isolation_level=None)
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA foreign_keys = ON")
-    conn.execute("PRAGMA journal_mode = WAL")
-    return conn
+    return db_backend.connect(DB_PATH)
 
 
 def setup():
@@ -188,15 +185,17 @@ def new_admin_session(conn, demo=False):
     return token
 
 
-def admin_session_info(token):
+def admin_session_info(token, conn=None):
     if not token:
         return None
-    conn = db()
+    own = conn is None
+    conn = conn or db()
     try:
         row = conn.execute("SELECT user_id, expires_at, demo FROM admin_sessions WHERE token_hash = ?",
                            (token_digest(token),)).fetchone()
     finally:
-        conn.close()
+        if own:
+            conn.close()
     if row is None or row["expires_at"] < time.time():
         return None
     return {"demo": bool(row["demo"]), "user_id": row["user_id"]}
@@ -1259,15 +1258,15 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             raise authz.AuthzError(401, "请先登录")
         return principal
 
-    def _require_admin(self):
+    def _require_admin(self, conn=None):
         token = _bearer(self.headers)
-        info = admin_session_info(token)
+        info = admin_session_info(token, conn)
         if info is not None:
             principal = {"kind": "platform", "user_id": info.get("user_id"), "role": authz.PLATFORM_ADMIN,
                          "org_id": None, "org": None, "admission_status": None, "demo": info["demo"]}
             self._audit_principal = principal
             return principal
-        principal = self._principal()
+        principal = self._principal() if conn is None else None
         if principal:
             authz.require(principal, "console", "read", org_id=principal.get("org_id"))
             return principal
@@ -1323,13 +1322,13 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
     def _teaching(self, action):
         try:
-            # One SQLite connection per request, including the audit record.
+            # One database connection per request, including the audit record.
             # Never share it across HTTP requests or hold a lock over model I/O.
             conn = self._teaching_connection = db()
             p = principal_from_token(_bearer(self.headers), conn)
             self._audit_principal = p
             if not p:
-                p = self._require_admin()
+                p = self._require_admin(conn)
             data = {}
             if self.command == "POST":
                 limit = 32 * 1024 * 1024 if action in ("submit", "material-upload") else 512 * 1024
