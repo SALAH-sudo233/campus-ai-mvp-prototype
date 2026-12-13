@@ -90,6 +90,40 @@ class ClientTests(unittest.TestCase):
         self.assertNotIn('How do I debug this?', json.dumps(self.platform.calls))
         self.assertNotIn(FAKE_KEY, self.store.session_path('assignment', 'c1', 'a1').read_text())
 
+    def test_qa_followup_includes_previous_answer_but_resets_after_scope_change(self):
+        self.client.run_qa('c1','第一问','栈')
+        self.client.run_qa('c1','解释第二步')
+        prompt = self.runner.call_args.args[2]
+        self.assertIn('Try the edge case.',prompt)
+        self.assertIn('第一问',prompt)
+        self.assertEqual(next(v for a,v in self.platform.calls if a=='qa-log')['knowledge_point'],'栈')
+        original = self.platform.post
+        self.platform.post = lambda a,d: {'materials':[{'id':'different'}]} if a=='materials' else original(a,d)
+        self.client.run_qa('c1','换个问题')
+        self.assertNotIn('第一问',self.runner.call_args.args[2])
+
+    def test_failed_review_report_survives_restart_stops_next_student_and_retries_once(self):
+        import campus_review
+        task = dict(id='a1',course_id='c1',rubric={},state='published',description='实验')
+        self.platform.bootstrap = lambda: {'user': self.platform.user, 'assignments':[task]}
+        rows = [dict(attempt_id=i,is_current=True,final_score=None,
+                package={'files':[], 'dialogue':[], 'events':[]}) for i in ('s1','s2')]
+        post = self.platform.post
+        self.platform.post = lambda a,d: {'submissions':rows} if a=='submissions' else post(a,d)
+        self.platform.fail_usage = True
+        def factory(platform,store):
+            return LocalClient(platform,store,self.runner,lambda:FAKE_KEY)
+        for _ in range(2):
+            with self.assertRaises(LocalError):
+                campus_review.review(self.platform,'a1',client_factory=factory,store=LocalStore(self.temp.name))
+        self.assertEqual(self.runner.call_count,1)
+        self.assertFalse(self.runner.call_args.args[0].exists())
+        self.platform.fail_usage = False
+        resumed = factory(self.platform,LocalStore(self.temp.name))
+        self.assertEqual(resumed.retry_reports('teacher','c1')['pending'],0)
+        self.assertEqual(len(self.platform.used),1)
+        self.assertEqual(len([a for a,d in self.platform.calls if a=='usage']),3)
+
     def test_accounts_sites_roles_schools_and_classes_isolated(self):
         self.run_round()
         first = self.workspace()

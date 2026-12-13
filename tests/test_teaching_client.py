@@ -52,7 +52,7 @@ class TeachingClientHTTPTests(unittest.TestCase):
             aid = assignment['id']
             # Publishing a newer material must not replace the task's pinned original.
             action('material-upload', {'course_id': cid, 'title': 'Lab v2', 'filename': 'spec v2.md',
-                'shared': True, 'previous_id': did, 'content_base64': base64.b64encode(b'new instructions').decode()})
+                'shared': True, 'previous_id': did, 'content_base64': base64.b64encode(b'Lab task new instructions').decode()})
             admin = server.admin_token()
             action('pool', {'course_id': cid, 'total': 10000}, admin)
             with sqlite3.connect(server.db_path) as conn:
@@ -74,6 +74,7 @@ class TeachingClientHTTPTests(unittest.TestCase):
             self.assertNotIn(pats[0], output.getvalue())
             student._bind()
             self.assertEqual(Path(fetched['attachments'][0]).read_bytes(), b'lab instructions original')
+            self.assertTrue(student.search(cid, 'Lab task')['hits'])
             original_post = student.platform.post
             def lost_usage_receipt(action, payload):
                 result = original_post(action, payload)
@@ -84,6 +85,9 @@ class TeachingClientHTTPTests(unittest.TestCase):
                 round_result = student.run_assignment(cid, aid, 'Explain the lab')
             self.assertEqual(round_result['pending_reports'], 1)
             self.assertEqual(student.retry_reports('assignment', cid, aid)['pending'], 0)
+            prompt = student.runner.call_args.args[2]
+            self.assertIn("lab instructions original", prompt)
+            self.assertNotIn("new instructions", prompt)
             # Exactly 18 tokens consumed. Local editing/packing/submitting still works.
             ws = Path(fetched['workspace'])
             (ws / 'main.py').write_text('print(42)')
@@ -107,10 +111,15 @@ class TeachingClientHTTPTests(unittest.TestCase):
             self.assertEqual(teach_runner.call_args.kwargs['purpose'], 'problem_gen')
             action('material-share', {'course_id': cid, 'doc_id': did, 'shared': False})
             with self.assertRaises(LocalError): student.fetch_attachment(cid, aid, did)
+            action('allocate', {'course_id': cid, 'owner_ref':owner,'amount':36,'previous_amount':18})
+            student.run_assignment(cid,aid,'Can I see the handout?')
+            prompt = student.runner.call_args.args[2]
+            self.assertNotIn("lab instructions original", prompt)
+            self.assertNotIn("new instructions", prompt)
             action('archive', {'course_id': cid})
             with self.assertRaises(LocalError): student.submit_assignment(cid, aid)
             with sqlite3.connect(server.db_path) as conn:
-                self.assertEqual(conn.execute('SELECT count(*) FROM teaching_usage_events WHERE course_id=? AND owner_ref=?', (cid, owner)).fetchone()[0], 1)
+                self.assertEqual(conn.execute('SELECT count(*) FROM teaching_usage_events WHERE course_id=? AND owner_ref=?', (cid, owner)).fetchone()[0], 2)
 
 
 if __name__ == '__main__': unittest.main()

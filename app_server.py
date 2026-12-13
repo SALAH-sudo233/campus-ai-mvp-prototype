@@ -1148,6 +1148,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         context_token = org_service.AUTH_CONTEXT.set({"authMethod": "session", "patId": None})
         self._audit_principal = None
         self._audit_status = None
+        self._teaching_connection = None
         try:
             return super().handle_one_request()
         finally:
@@ -1155,7 +1156,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 if (self._audit_status is not None and getattr(self, "command", "GET") in
                         ("POST", "PATCH", "PUT", "DELETE") and _bearer(self.headers)):
                     principal = self._audit_principal or {}
-                    conn = db()
+                    conn = self._teaching_connection or db()
                     try:
                         org_service.audit(conn, principal.get("user_id"), principal.get("role"),
                                           principal.get("org_id"), "http." + self.command.lower(),
@@ -1163,8 +1164,12 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                                           metadata={"result": "success" if self._audit_status < 400 else "error",
                                                     "status": self._audit_status})
                     finally:
-                        conn.close()
+                        if conn is not self._teaching_connection:
+                            conn.close()
             finally:
+                if self._teaching_connection is not None:
+                    self._teaching_connection.close()
+                    self._teaching_connection = None
                 org_service.AUTH_CONTEXT.reset(context_token)
 
     def __init__(self, *args, **kwargs):
@@ -1317,9 +1322,12 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         self.wfile.write(data)
 
     def _teaching(self, action):
-        conn = None
         try:
-            p = self._principal()
+            # One SQLite connection per request, including the audit record.
+            # Never share it across HTTP requests or hold a lock over model I/O.
+            conn = self._teaching_connection = db()
+            p = principal_from_token(_bearer(self.headers), conn)
+            self._audit_principal = p
             if not p:
                 p = self._require_admin()
             data = {}
@@ -1330,7 +1338,6 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 data = json.loads(self._raw(limit) or b"{}")
                 if not isinstance(data, dict):
                     raise Problem(400, "请求体必须为 JSON 对象")
-            conn = db()
             result = teaching_api.dispatch(conn, p, action, data)
         except Problem as exc:
             return self._send(exc.status, {"error": exc.message})
@@ -1340,9 +1347,6 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self._send(409, {"error": "记录冲突，请刷新核对"})
         except (OSError, sqlite3.OperationalError):
             return self._send(503, {"error": "暂时无法完成，请核对回执后重试"})
-        finally:
-            if conn is not None:
-                conn.close()
         return self._send(200, result)
 
     def do_GET(self):

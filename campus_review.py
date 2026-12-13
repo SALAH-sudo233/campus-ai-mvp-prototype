@@ -3,7 +3,6 @@ import argparse
 import base64
 import json
 import math
-import tempfile
 
 from campus_local import LocalClient, LocalError, LocalStore, PlatformClient
 
@@ -39,7 +38,7 @@ def prompt(task, package):
             "score 为 0 到 100 的建议分，feedback 写明依据。\n" + data)
 
 
-def review(platform, assignment_id, attempt_id=None, client_factory=LocalClient):
+def review(platform, assignment_id, attempt_id=None, client_factory=LocalClient, store=None):
     data = platform.bootstrap()
     task = next((t for t in data["assignments"] if t["id"] == assignment_id and "rubric" in t), None)
     if not task or task["state"] != "published":
@@ -48,6 +47,9 @@ def review(platform, assignment_id, attempt_id=None, client_factory=LocalClient)
     rows = platform.post("submissions", query)["submissions"]
     if attempt_id and not any(row["attempt_id"] == attempt_id for row in rows):
         raise LocalError("提交已经更新或不存在", 409)
+    # One persistent per-account/course outbox. Each call starts a fresh DSH
+    # context and never includes a different student's review in the prompt.
+    client = client_factory(platform, store or LocalStore())
     results = []
     for row in rows:
         aid = row["attempt_id"]
@@ -58,9 +60,9 @@ def review(platform, assignment_id, attempt_id=None, client_factory=LocalClient)
             continue
         try:
             question = prompt(task, source[0]["package"])
-            with tempfile.TemporaryDirectory(prefix="campus-review-") as directory:
-                client = client_factory(platform, LocalStore(directory))
-                out = client.run_teacher(task["course_id"], question)
+            out = client.run_teacher(task["course_id"], question, review=True)
+            if out.get("pending_reports") or out.get("usage_unknown"):
+                raise LocalError("初评用量尚未登记，保留本机记录并暂停批量初评", 409)
             if not out["ok"]:
                 raise ValueError("初评未完成")
             advice = suggestion(out["response_text"])

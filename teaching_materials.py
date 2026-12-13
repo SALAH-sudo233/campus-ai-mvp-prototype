@@ -207,7 +207,7 @@ def prepare(conn, p, action, data):
     if action == "search":
         query = need_text(data, "query", limit=2000)
         # Authorize and select the corpus before making even a query request.
-        rows = _search_rows(conn, p, course_id)
+        rows = _search_rows(conn, p, course_id, data.get("assignment_id"))
         vec, model = rag_service.embedding_result(query, formal=True) if rows else (None, "keyword-only")
         return _Prepared(_signature(p, action, data), {"vector": vec, "model": model})
     title = need_text(data, "title")
@@ -258,15 +258,56 @@ def prepare(conn, p, action, data):
         upload_key=upload_key, upload_digest=digest))
 
 
-def _search_rows(conn, p, course_id):
+def _search_rows(conn, p, course_id, assignment_id=None):
     course = require_course(conn, p, course_id)
     teacher = _teacher(conn, p, course)
+    # Published attachment snapshots are supplied separately by preflight.
+    # Exclude newer editions of the same series from tutoring context.
+    condition, extra = "", []
+    if assignment_id is not None:
+        task = require_assignment(conn, p, assignment_id, "student")
+        if task["course_id"] != course_id:
+            raise Problem(404, "班级与作业不匹配")
+        extra = json.loads(task["attachments"])
+        if extra:
+            condition = (" AND d.series_id NOT IN (SELECT series_id FROM rag_documents WHERE id IN ("
+                         + ",".join("?" for _ in extra) + "))")
     return conn.execute(
         "SELECT c.id AS chunk_id,c.doc_id,c.chunk_index,c.text,c.embedding,c.embedding_dim,"
         "c.embedding_model,c.page_number,c.section,d.title,d.filename,d.version,d.shared "
         "FROM rag_chunks c JOIN rag_documents d ON d.id=c.doc_id "
-        "WHERE d.course_id=? AND d.is_current=1 AND d.withdrawn=0 AND (?=1 OR d.shared=1)",
-        (course_id, int(teacher))).fetchall()
+        "WHERE d.course_id=? AND d.is_current=1 AND d.withdrawn=0 AND (?=1 OR d.shared=1)" + condition,
+        (course_id, int(teacher), *extra)).fetchall()
+
+
+def pinned_context(conn, assignment):
+    """Return authorized excerpts of the published versions for local tutoring.
+
+    Assignment and class access have already been checked in this transaction.
+    Revoking a series also revokes access from old tasks. Do not substitute v2
+    for pinned v1 or return private text, even if a previous download exists.
+    """
+    ids = json.loads(assignment["attachments"])
+    result = []
+    per_document = 24000 // max(1, len(ids))
+    for doc_id in ids:
+        doc = conn.execute("""SELECT id,title,filename,version,shared,withdrawn FROM rag_documents
+            WHERE id=? AND course_id=?""", (doc_id,assignment["course_id"])).fetchone()
+        if not doc or doc["withdrawn"] or not doc["shared"]:
+            result.append({"doc_id":doc_id, "unavailable":True})
+            continue
+        remaining = per_document
+        chunks = []
+        for row in conn.execute("""SELECT text,page_number,section FROM rag_chunks
+                WHERE doc_id=? ORDER BY chunk_index""", (doc_id,)):
+            if remaining <= 0:
+                break
+            text = row["text"][:remaining]
+            chunks.append({"text":text, "page":row["page_number"], "section":row["section"]})
+            remaining -= len(text)
+        result.append({"doc_id":doc_id,"filename":doc["filename"],"version":doc["version"],
+                       "chunks":chunks,"truncated":remaining <= 0})
+    return result
 
 
 def validate_attachments(conn, course_id, doc_ids):
@@ -362,7 +403,7 @@ def handle(conn, p, action, data, prepared=None):
                 "content_base64": base64.b64encode(row["original_content"]).decode("ascii")}
     if action == "search":
         query = need_text(data, "query", limit=2000)
-        rows = [dict(r) for r in _search_rows(conn, p, course_id)]
+        rows = [dict(r) for r in _search_rows(conn, p, course_id, data.get("assignment_id"))]
         top_k = data.get("top_k", 5)
         if type(top_k) is not int or not 1 <= top_k <= 20:
             raise Problem(400, "top_k 必须为 1–20 的整数")

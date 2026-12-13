@@ -169,7 +169,8 @@ class TeachingHTTP(unittest.TestCase):
         class SimulatedDSH:
             def __init__(self,platform,store):
                 pass
-            def run_teacher(self,course_id,message):
+            def run_teacher(self,course_id,message,*,review):
+                test.assertTrue(review)
                 test.assertIn("检查边界",message)
                 return dict(ok=True,response_text=json.dumps(result))
         for result, expected in [({}, "failed"),({"state":"review","score":42,"feedback":"需核对"},"review"),

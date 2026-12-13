@@ -86,6 +86,7 @@ def preflight(conn, p, data):
     remaining = teaching_usage.check_budget(conn, p, cid, kind)
     purpose = {"qa": "qa_answer", "teacher": "problem_gen", "assignment": "assignment"}[kind]
     return {"ok": True, "remaining": remaining, "model": model_routing.model_for(purpose),
+            "attachments": teaching_materials.pinned_context(conn, a) if kind == "assignment" else [],
             "server_time": now(), "purpose": purpose}
 
 

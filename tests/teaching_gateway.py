@@ -61,7 +61,7 @@ def main():
         assert not teacher.post("submissions",query)["submissions"]
         received = lab.submit_assignment(cid,identifier,preview=preview)
         assert received["received"]
-        graded = review(teacher,identifier)
+        graded = review(teacher,identifier,store=LocalStore(home))
         row = student.post("submissions",query)["submissions"][0]
         assert row["final_score"] is None and "suggestion_score" not in row
         teacher.post("grade",dict(attempt_id=row["attempt_id"],score=80))
