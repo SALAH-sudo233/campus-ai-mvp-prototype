@@ -178,3 +178,97 @@ def migrate_assignments(conn):
     conn.execute("CREATE INDEX IF NOT EXISTS idx_scores_rubric ON assignment_scores(rubric_id)")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_reviews_attempt ON assignment_reviews(attempt_id)")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_reviews_reviewer ON assignment_reviews(reviewer_id)")
+
+
+# P1 RAG 知识库 + 问答会话 schema（校园行闭环：课件检索工具后端 + 问答落库）
+def migrate_rag(conn):
+    """幂等创建 RAG 知识库与问答会话表，适配 SQLite 并为 PG/pgvector 迁移预留空间。
+
+    设计约束与 migrate_assignments 一致：TEXT 随机 ID、整数秒时间戳、状态列 CHECK。
+    向量存储：原型用 embedding BLOB（float32 字节）+ numpy 余弦检索；
+    生产迁 PostgreSQL 时将 embedding BLOB 改为 pgvector 的 vector(dim)，检索改 <=> 余弦算子。
+    scope 列支持校内外共用知识库按范围过滤（course:xxx / global）。
+    """
+    # 1. rag_documents - 课件/教案文档
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS rag_documents (
+            id TEXT PRIMARY KEY,
+            scope TEXT NOT NULL DEFAULT 'global',  -- course:<id> 或 global，校内外共用按此过滤
+            title TEXT NOT NULL,
+            source_path TEXT NOT NULL,  -- 固化的来源路径，问答出处锚点
+            content_sha256 TEXT NOT NULL,
+            chunk_count INTEGER NOT NULL DEFAULT 0,
+            uploaded_by TEXT NOT NULL,  -- FK: users(id)，上传教师
+            created_at INTEGER NOT NULL
+        )
+    """)
+    # 2. rag_chunks - 切块 + 归一化向量 + 固化来源索引
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS rag_chunks (
+            id TEXT PRIMARY KEY,
+            doc_id TEXT NOT NULL,  -- FK: rag_documents(id)
+            scope TEXT NOT NULL DEFAULT 'global',
+            chunk_index INTEGER NOT NULL,  -- 块序号，固化来源位置
+            text TEXT NOT NULL,
+            embedding BLOB NOT NULL,  -- float32 归一化向量字节；PG 迁移改 vector(dim)
+            embedding_dim INTEGER NOT NULL,
+            embedding_model TEXT NOT NULL,  -- 嵌入模型名，便于重嵌/一致性校验
+            source_path TEXT NOT NULL,  -- 固化来源路径（冗余，便于检索直接返回）
+            created_at INTEGER NOT NULL,
+            UNIQUE (doc_id, chunk_index)
+        )
+    """)
+    # 3. qa_sessions - 问答会话（与作业会话隔离，独立落库）
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS qa_sessions (
+            id TEXT PRIMARY KEY,
+            owner_ref TEXT NOT NULL,  -- FK: students(owner_ref)
+            scope TEXT NOT NULL DEFAULT 'global',  -- 问答所挂知识库范围
+            entry TEXT NOT NULL CHECK (entry IN ('campus', 'ailab')),  -- 校内/校外入口
+            mode TEXT NOT NULL CHECK (mode IN ('answer', 'guide')),  -- 回答/引导模式
+            dsh_session_id TEXT,  -- DSH session，和作业 session 严格隔离
+            turn_count INTEGER NOT NULL DEFAULT 0,
+            created_at INTEGER NOT NULL,
+            updated_at INTEGER NOT NULL
+        )
+    """)
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_rag_docs_scope ON rag_documents(scope)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_rag_chunks_doc ON rag_chunks(doc_id)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_rag_chunks_scope ON rag_chunks(scope)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_qa_sessions_owner ON qa_sessions(owner_ref)")
+
+
+# P1 课程体系 schema（coursework 前端集成：课程码 + 课程-班级-作业关联）
+def migrate_courses(conn):
+    """幂等创建课程体系表，支撑 coursework 前端的课程码加入与师生双端联动。
+
+    与 assignments 表的关系：assignments.rubric_config.course_id 关联 courses.id；
+    课程码 join_code 是学生加入课程的 6 位码。为 PG 迁移预留（TEXT 主键、整数时间）。
+    """
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS courses (
+            id TEXT PRIMARY KEY,
+            org_id TEXT NOT NULL,              -- FK: organizations(id)
+            code TEXT NOT NULL,                -- 课程编号，如 CS102
+            join_code TEXT NOT NULL UNIQUE,    -- 6 位课程码，学生加入用
+            name TEXT NOT NULL,
+            term TEXT NOT NULL DEFAULT '',
+            kb_scope TEXT,                     -- 关联 RAG 知识库范围 course:<id>
+            teacher_id TEXT NOT NULL,          -- FK: users(id)
+            created_at INTEGER NOT NULL
+        )
+    """)
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS course_members (
+            id TEXT PRIMARY KEY,
+            course_id TEXT NOT NULL,           -- FK: courses(id)
+            owner_ref TEXT NOT NULL,           -- FK: students(owner_ref)
+            class_label TEXT NOT NULL DEFAULT '',
+            joined_at INTEGER NOT NULL,
+            UNIQUE (course_id, owner_ref)
+        )
+    """)
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_courses_org ON courses(org_id)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_courses_join ON courses(join_code)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_course_members_course ON course_members(course_id)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_course_members_owner ON course_members(owner_ref)")

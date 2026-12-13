@@ -10,41 +10,52 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
 import re
 import shutil
-import subprocess
+import sqlite3
 import threading
 import time
 import uuid
 from pathlib import Path
 from typing import Any
 
+import relay
+
+import dsh_kernel
+import model_routing
+import rag_service
+
 ROOT = Path(__file__).resolve().parent
-DATA_DIR = Path(os.path.dirname(os.path.abspath(os.environ.get("DEMO_DB", "demo-backend.sqlite"))))
+DB_PATH = os.environ.get("DEMO_DB", "demo-backend.sqlite")
+RELAY_DB = os.environ.get("DEMO_RELAY_DB", str(Path(DB_PATH).resolve().parent / "demo-relay.sqlite"))
+DATA_DIR = Path(os.path.dirname(os.path.abspath(DB_PATH)))
 JOBS_DIR = DATA_DIR / "assignment-jobs"
 ASSIGNMENT_DIR = ROOT / "assignment-data"
-KEYFILE = Path("/opt/codex-tasks/controller/credentials/unified-models-key")
+KEYFILE = Path(os.environ.get("CAMPUS_DEV_KEYFILE",
+                             "/opt/codex-tasks/controller/credentials/unified-models-key"))
+# 生产 fail-closed：默认禁用共享 dev key 回退。仅显式置 1 的开发态允许回退。
+ALLOW_SHARED_KEY = os.environ.get("CAMPUS_ALLOW_SHARED_KEY") == "1"
 
-RUNNER_ROOT = Path(os.environ.get(
-    "DSH_RUNNER_ROOT", "/opt/codex-tasks/controller/campus-harness-eval-20261208/runner"))
-DSH_ROOT = RUNNER_ROOT / "node_modules" / "@deepseek-ai" / "dsh"
-DSH_BIN = DSH_ROOT / "lib" / "bin.js"
-DSH_PROFILE_SRC = RUNNER_ROOT / "profile" / "profiles"
+MODEL = model_routing.model_for("assignment")
+BASE_URL = dsh_kernel.BASE_URL
 
-MODEL = "deepseek/deepseek-v4.1-flash"
-BASE_URL = "https://models.aihuanxi.ai/v1"
-WALL_TIMEOUT_S = int(os.environ.get("ASSIGNMENT_WALL_TIMEOUT_S", "600"))
-MAX_CONTINUATIONS = int(os.environ.get("ASSIGNMENT_MAX_CONTINUATIONS", "2"))
-MAX_PROMPT_CHARS = 6000
+_LOG = logging.getLogger("campus.assignment")
 
-RUN_LOCK = threading.Lock()
+# 按 attempt 加锁：覆盖同一 attempt 的读-改-写，避免并发 chat 丢数据；
+# 不同 attempt 可并行，不再全局串行化所有学生。
+_ATTEMPT_LOCKS: dict[str, threading.Lock] = {}
+_LOCKS_GUARD = threading.Lock()
 
-CONTINUATION_PROMPT = (
-    "上一条回复因为单步输出达到 max-tokens 上限而被截断。请从截断处继续，"
-    "不要重复已写入文件的内容；优先把完整成果写入工作区文件，再补全回复。"
-    "如果文件已经写完，直接回复完成并结束。"
-)
+
+def _attempt_lock(attempt_id: str) -> threading.Lock:
+    with _LOCKS_GUARD:
+        lock = _ATTEMPT_LOCKS.get(attempt_id)
+        if lock is None:
+            lock = threading.Lock()
+            _ATTEMPT_LOCKS[attempt_id] = lock
+        return lock
 
 
 class AssignmentError(Exception):
@@ -77,6 +88,67 @@ def _read_json(path: Path) -> Any:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+def _db():
+    conn = sqlite3.connect(DB_PATH, timeout=15, isolation_level=None)
+    conn.row_factory = sqlite3.Row
+    return conn
+
+
+def _now() -> int:
+    return int(time.time())
+
+
+def _record_attempt_row(attempt_id: str, assignment_id: str, owner_ref: str) -> None:
+    """落库 assignment_attempts：打通数据库环。连接失败记日志，不静默。"""
+    try:
+        conn = _db()
+    except sqlite3.Error as exc:
+        _LOG.error("assignment_attempts 连接失败 attempt=%s: %s", attempt_id, exc)
+        return
+    try:
+        row = conn.execute(
+            "SELECT COALESCE(MAX(attempt_number), 0) AS n FROM assignment_attempts "
+            "WHERE assignment_id = ? AND owner_ref = ?",
+            (assignment_id, owner_ref)).fetchone()
+        attempt_number = int(row["n"]) + 1 if row else 1
+        conn.execute(
+            "INSERT OR IGNORE INTO assignment_attempts "
+            "(id, assignment_id, owner_ref, attempt_number, started_at, status) "
+            "VALUES (?, ?, ?, ?, ?, 'in_progress')",
+            (attempt_id, assignment_id, owner_ref, attempt_number, _now()))
+    except sqlite3.Error as exc:
+        _LOG.error("assignment_attempts 落库失败 attempt=%s: %s", attempt_id, exc)
+    finally:
+        conn.close()
+
+
+def _record_bundle_row(attempt_id: str, bundle_dir: Path, manifest: dict[str, Any]) -> None:
+    """落库 assignment_bundles 并把 attempt 置 submitted：打通数据库环。"""
+    try:
+        conn = _db()
+    except sqlite3.Error as exc:
+        _LOG.error("assignment_bundles 连接失败 attempt=%s: %s", attempt_id, exc)
+        return
+    try:
+        files = manifest.get("bundle_files", {})
+        conn.execute(
+            "INSERT OR REPLACE INTO assignment_bundles "
+            "(id, attempt_id, manifest_sha256, prompt_journal_sha256, trace_sha256, "
+            "artifacts_sha256, bundle_path, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            ("bnd-" + uuid.uuid4().hex[:12], attempt_id,
+             _sha256_file(bundle_dir / "manifest.json"),
+             files.get("prompt_journal_sha256"), files.get("trace_sha256"),
+             manifest.get("artifacts_sha256"), str(bundle_dir), _now()))
+        conn.execute(
+            "UPDATE assignment_attempts SET status = 'submitted', submitted_at = ? "
+            "WHERE id = ? AND status = 'in_progress'",
+            (_now(), attempt_id))
+    except sqlite3.Error as exc:
+        _LOG.error("assignment_bundles 落库失败 attempt=%s: %s", attempt_id, exc)
+    finally:
+        conn.close()
+
+
 def token_name(owner_ref: str, request_id: str) -> str:
     """对齐 relay.py::token_name 的确定性命名。"""
     raw = "campus:%s:%s" % (owner_ref, request_id)
@@ -87,8 +159,25 @@ def token_name(owner_ref: str, request_id: str) -> str:
     return "campus:%s:%s" % (owner_hash, request_hash)
 
 
-def _member_key() -> str:
-    """占位发钥客户端：从 0600 凭据文件读入，仅返回给调用方内存使用。"""
+def _member_key(owner_ref: str | None = None) -> str:
+    """取学生在统一网关下的 New-API 明文密钥，仅返回给调用方内存使用。
+
+    网关环：走 relay.reveal_active_key，按 owner_ref 实时向 New-API 取该学生当前
+    active 密钥明文，绝不落库/日志/作业包（A13）。
+
+    生产 fail-closed：relay 不可用或该生无 active key 时，默认直接报错，不悄悄用
+    共享 dev key（否则用量归属会乱、A13 面扩大）。仅当 CAMPUS_ALLOW_SHARED_KEY=1
+    的显式开发态，才回退本机 KEYFILE，且回退会记日志。
+    """
+    if owner_ref:
+        try:
+            return relay.reveal_active_key(RELAY_DB, owner_ref)["key"]
+        except (relay.RelayUnavailable, sqlite3.Error) as exc:
+            if not ALLOW_SHARED_KEY:
+                raise AssignmentError("网关密钥不可用，作业执行暂停（relay: %s）" % exc, 503)
+            _LOG.warning("relay 取钥失败，按开发态回退共享 KEYFILE owner=%s: %s", owner_ref, exc)
+    elif not ALLOW_SHARED_KEY:
+        raise AssignmentError("缺少学生标识，无法取网关密钥", 500)
     key = KEYFILE.read_text(encoding="utf-8").strip()
     if not key:
         raise AssignmentError("成员密钥源为空，无法执行作业", 500)
@@ -96,30 +185,60 @@ def _member_key() -> str:
 
 
 def dsh_version() -> str:
+    return dsh_kernel.dsh_version()
+
+
+def list_assignments(org_id: str | None = None) -> list[dict[str, Any]]:
+    """作业列表：assignments 表（教师布置，权威）优先，静态 assignment-data/ 作兜底。
+
+    适配层：师生双端联动的布置→接收走数据库；静态目录是内置样例题，表为空时兜底，
+    两者按 id 去重（表优先）。
+    """
+    items: dict[str, dict[str, Any]] = {}
+    # 1) 静态目录样例题（兜底）
+    if ASSIGNMENT_DIR.is_dir():
+        for task_md in sorted(ASSIGNMENT_DIR.glob("*/task.md")):
+            text = task_md.read_text(encoding="utf-8")
+            title = next((line.lstrip("# ").strip() for line in text.splitlines()
+                          if line.startswith("# ")), task_md.parent.name)
+            input_dir = task_md.parent / "input"
+            files = (sorted(fp.name for fp in input_dir.iterdir() if fp.is_file())
+                     if input_dir.is_dir() else [])
+            items[task_md.parent.name] = {
+                "id": task_md.parent.name, "title": title, "prompt": text,
+                "inputFiles": files, "source": "builtin", "kb_scope": None,
+            }
+    # 2) 数据库布置的作业（权威，覆盖同名）
     try:
-        return _read_json(DSH_ROOT / "package.json")["version"]
-    except (OSError, KeyError, json.JSONDecodeError):
-        return "unknown"
-
-
-def list_assignments() -> list[dict[str, Any]]:
-    """只读作业列表：从 assignment-data/ 读取题目清单。"""
-    items = []
-    if not ASSIGNMENT_DIR.is_dir():
-        return items
-    for task_md in sorted(ASSIGNMENT_DIR.glob("*/task.md")):
-        text = task_md.read_text(encoding="utf-8")
-        title = next((line.lstrip("# ").strip() for line in text.splitlines()
-                      if line.startswith("# ")), task_md.parent.name)
-        input_dir = task_md.parent / "input"
-        files = sorted(p.name for p in input_dir.iterdir() if p.is_file()) if input_dir.is_dir() else []
-        items.append({
-            "id": task_md.parent.name,
-            "title": title,
-            "prompt": text,
-            "inputFiles": files,
-        })
-    return items
+        conn = _db()
+    except sqlite3.Error:
+        conn = None
+    if conn is not None:
+        try:
+            sql = ("SELECT id, org_id, title, description, rubric_config, due_at "
+                   "FROM assignments")
+            params: tuple = ()
+            if org_id:
+                sql += " WHERE org_id = ?"
+                params = (org_id,)
+            for row in conn.execute(sql, params).fetchall():
+                cfg = {}
+                try:
+                    cfg = json.loads(row["rubric_config"] or "{}")
+                except (json.JSONDecodeError, TypeError):
+                    cfg = {}
+                items[row["id"]] = {
+                    "id": row["id"], "title": row["title"],
+                    "prompt": row["description"], "inputFiles": [],
+                    "source": "dispatched", "org_id": row["org_id"],
+                    "due_at": row["due_at"],
+                    "kb_scope": cfg.get("kb_scope"),
+                }
+        except sqlite3.Error:
+            pass
+        finally:
+            conn.close()
+    return list(items.values())
 
 
 def _assignment(assignment_id: str) -> dict[str, Any]:
@@ -127,6 +246,29 @@ def _assignment(assignment_id: str) -> dict[str, Any]:
         if a["id"] == assignment_id:
             return a
     raise AssignmentError("作业不存在", 404)
+
+
+def create_assignment(org_id: str, title: str, description: str, created_by: str,
+                      kb_scope: str | None = None, due_at: int | None = None,
+                      rubric_config: dict | None = None) -> dict[str, Any]:
+    """教师布置作业：写入 assignments 表（权威）。师生双端联动的最小通路。"""
+    if not title.strip() or not description.strip():
+        raise AssignmentError("作业标题与说明不能为空", 400)
+    assignment_id = "asg-" + uuid.uuid4().hex[:12]
+    cfg = dict(rubric_config or {})
+    if kb_scope:
+        cfg["kb_scope"] = kb_scope
+    conn = _db()
+    try:
+        conn.execute(
+            "INSERT INTO assignments (id, org_id, title, description, rubric_config, "
+            "due_at, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (assignment_id, org_id, title.strip(), description.strip(),
+             json.dumps(cfg, ensure_ascii=False), due_at, created_by, _now()))
+    finally:
+        conn.close()
+    return {"id": assignment_id, "title": title.strip(), "kb_scope": kb_scope,
+            "due_at": due_at, "source": "dispatched"}
 
 
 def _attempt_dir(attempt_id: str) -> Path:
@@ -144,9 +286,21 @@ def _save_attempt(attempt_dir: Path, state: dict[str, Any]) -> None:
     _write_json(attempt_dir / "state.json", state)
 
 
-def start_attempt(owner_ref: str, assignment_id: str) -> dict[str, Any]:
-    """创建新的作业 attempt。"""
+def start_attempt(owner_ref: str, assignment_id: str,
+                  org_id: str | None = None) -> dict[str, Any]:
+    """创建新的作业 attempt。超过截止日期拒收（用户拍板）。
+
+    org 归属校验：数据库布置的作业（source=dispatched）必须属于学生所在组织，
+    堵跨组织 IDOR。内置样例题（source=builtin）无 org 维度，放行。
+    """
     assignment = _assignment(assignment_id)
+    if assignment.get("source") == "dispatched":
+        asg_org = assignment.get("org_id")
+        if org_id is not None and asg_org is not None and asg_org != org_id:
+            raise AssignmentError("无权访问此作业", 403)
+    due_at = assignment.get("due_at")
+    if due_at and _now() > int(due_at):
+        raise AssignmentError("作业已过截止时间，拒收", 409)
     attempt_id = "att-" + uuid.uuid4().hex[:12]
     attempt_dir = _attempt_dir(attempt_id)
     attempt_dir.mkdir(parents=True, exist_ok=True)
@@ -171,177 +325,121 @@ def start_attempt(owner_ref: str, assignment_id: str) -> dict[str, Any]:
         "model": MODEL,
         "base_url": BASE_URL,
         "harness_version": dsh_version(),
+        "kb_scope": assignment.get("kb_scope"),
         "created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "prompt_journal": [],
         "trace": [],
         "session_id": None,
     }
     _save_attempt(attempt_dir, state)
+    _record_attempt_row(attempt_id, assignment_id, owner_ref)
     
     return {"attempt_id": attempt_id, "assignment": assignment}
 
 
 def chat(owner_ref: str, attempt_id: str, message: str) -> dict[str, Any]:
-    """对话流接口：接收学生消息，调用 DSH，返回 agent 回复。"""
-    state = _load_attempt(attempt_id)
-    if state["owner_ref"] != owner_ref:
-        raise AssignmentError("无权访问此作业", 403)
-    
-    attempt_dir = _attempt_dir(attempt_id)
-    workspace = attempt_dir / "workspace"
-    home = attempt_dir / "home"
-    home.mkdir(exist_ok=True)
-    
-    # 准备 DSH profile
-    profile_dir = home / ".deepseek"
-    profile_dir.mkdir(parents=True, exist_ok=True)
-    for src in DSH_PROFILE_SRC.glob("*"):
-        if src.is_file():
-            shutil.copy2(src, profile_dir / src.name)
-    
-    # 记录到 prompt_journal
-    prompt_entry = {
-        "role": "user",
-        "content": message,
-        "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-        "sha256": _sha256_bytes(message.encode("utf-8")),
-    }
-    state["prompt_journal"].append(prompt_entry)
-    
-    # 执行 DSH
-    with RUN_LOCK:
-        result = _execute_dsh(workspace, home, message, state.get("session_id"))
-    
-    # 更新 session_id
-    if result.get("session_id"):
-        state["session_id"] = result["session_id"]
-    
-    # 记录 trace
-    state["trace"].extend(result.get("events", []))
-    
-    # 记录 agent 回复到 prompt_journal
-    response_text = _extract_response_text(result.get("events", []))
-    response_entry = {
-        "role": "assistant",
-        "content": response_text,
-        "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-        "sha256": _sha256_bytes(response_text.encode("utf-8")),
-    }
-    state["prompt_journal"].append(response_entry)
-    
-    # 收集产物
-    artifacts = _collect_artifacts(workspace)
-    
-    _save_attempt(attempt_dir, state)
-    
+    """作业对话流：接收学生消息，调用共享 DSH 内核，返回 agent 回复。
+
+    与问答会话严格隔离：作业有自己的 workspace/home/session，落 assignment_* 表。
+    作业对话也可挂课件检索工具（按需），但 scope 来自作业绑定的课程。
+    """
+    # 按 attempt 加锁，覆盖读-改-写全程：避免同一 attempt 并发 chat 互相覆盖丢数据。
+    # 不同 attempt 用不同锁，不再全局串行化所有学生。
+    with _attempt_lock(attempt_id):
+        state = _load_attempt(attempt_id)
+        if state["owner_ref"] != owner_ref:
+            raise AssignmentError("无权访问此作业", 403)
+
+        attempt_dir = _attempt_dir(attempt_id)
+        workspace = attempt_dir / "workspace"
+        home = attempt_dir / "home"
+
+        state["prompt_journal"].append({
+            "role": "user",
+            "content": message,
+            "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            "sha256": _sha256_bytes(message.encode("utf-8")),
+        })
+
+        kb_index = _kb_index_for_scope(state.get("kb_scope"))
+        result = dsh_kernel.execute(
+            workspace, home, message, _member_key(owner_ref),
+            purpose="assignment", session_id=state.get("session_id"),
+            kb_index=kb_index)
+
+        if result.get("session_id"):
+            state["session_id"] = result["session_id"]
+        state["trace"].extend(result.get("events", []))
+
+        # 持久化超限/异常状态，超时不得伪装成“执行完成”（可追溯）。
+        timed_out = bool(result.get("timed_out"))
+        reason_kind = result.get("reason_kind")
+        exit_code = result.get("exit_code")
+        state["last_run"] = {
+            "timed_out": timed_out, "reason_kind": reason_kind,
+            "exit_code": exit_code, "elapsed_ms": result.get("elapsed_ms"),
+            "usage": result.get("usage"),
+            "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        }
+        if timed_out:
+            response_text = "本轮执行超过时间上限（%ss）被中止，未正常完成。已保存当前进度，可继续。" % dsh_kernel.WALL_TIMEOUT_S
+        elif exit_code not in (0, None):
+            response_text = "本轮执行异常结束（exit=%s, reason=%s）。已保存当前进度，可重试。" % (exit_code, reason_kind)
+        else:
+            response_text = dsh_kernel.extract_response_text(result.get("events", []))
+
+        state["prompt_journal"].append({
+            "role": "assistant",
+            "content": response_text,
+            "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            "sha256": _sha256_bytes(response_text.encode("utf-8")),
+        })
+
+        artifacts = _collect_artifacts(workspace)
+        _save_attempt(attempt_dir, state)
+
     return {
         "response": response_text,
         "artifacts": [a["path"] for a in artifacts],
         "session_id": state.get("session_id"),
+        "usage": result.get("usage"),
+        "timed_out": timed_out,
+        "reason_kind": reason_kind,
     }
 
 
-def _execute_dsh(workspace: Path, home: Path, prompt: str, session_id: str = None) -> dict[str, Any]:
-    """执行 DSH，返回事件流和结果。"""
-    member_key = _member_key()
-    
-    env = os.environ.copy()
-    env["OPENAI_API_KEY"] = member_key
-    env["OPENAI_BASE_URL"] = BASE_URL
-    env["HOME"] = str(home)
-    
-    args = [
-        "node", str(DSH_BIN),
-        "--model", MODEL,
-        "--cwd", str(workspace),
-        "--timeout", str(WALL_TIMEOUT_S * 1000),
-    ]
-    
-    if session_id:
-        args.extend(["--session-id", session_id])
-    
-    args.append(prompt)
-    
-    output_file = workspace.parent / ("dsh-output-" + uuid.uuid4().hex[:8] + ".jsonl")
-    
+def _kb_index_for_scope(scope: str | None) -> dict | None:
+    """导出某 scope 的课件检索索引供 workspace 内 kb-search 使用；无课件返回 None。"""
+    if not scope:
+        return None
     try:
-        proc = subprocess.run(
-            args,
-            env=env,
-            cwd=str(workspace),
-            capture_output=True,
-            timeout=WALL_TIMEOUT_S + 10,
-        )
-        
-        # 解析 stderr 中的 JSONL 事件
-        events = []
-        for line in proc.stderr.decode("utf-8", errors="replace").splitlines():
-            line = line.strip()
-            if line.startswith("{"):
-                try:
-                    event = json.loads(line)
-                    # 字段白名单过滤
-                    filtered = _filter_event(event)
-                    if filtered:
-                        events.append(filtered)
-                except json.JSONDecodeError:
-                    pass
-        
-        session_id_found = None
-        reason_kind = "completed"
-        
-        for event in events:
-            if event.get("type") == "session" and event.get("sessionId"):
-                session_id_found = event["sessionId"]
-            if event.get("type") == "final":
-                reason = event.get("reason", {})
-                reason_kind = reason.get("kind", "completed")
-        
-        return {
-            "events": events,
-            "session_id": session_id_found,
-            "reason_kind": reason_kind,
-            "exit_code": proc.returncode,
-            "timed_out": False,
-            "elapsed_ms": 0,
-        }
-    
-    except subprocess.TimeoutExpired:
-        return {
-            "events": [],
-            "session_id": None,
-            "reason_kind": "timeout",
-            "exit_code": -1,
-            "timed_out": True,
-            "elapsed_ms": WALL_TIMEOUT_S * 1000,
-        }
+        conn = _db()
+    except sqlite3.Error:
+        return None
+    try:
+        index = rag_service.export_index(conn, scope)
+    except sqlite3.Error:
+        return None
+    finally:
+        conn.close()
+    return index if index.get("chunk_count") else None
 
 
-def _filter_event(event: dict[str, Any]) -> dict[str, Any] | None:
-    """字段白名单过滤：丢弃敏感信息。"""
-    event_type = event.get("type")
-    
-    # 基础字段白名单
-    allowed = ["type", "sessionId", "phase", "usage", "reason", "content", "name", "args", "result"]
-    filtered = {k: v for k, v in event.items() if k in allowed}
-    
-    # 检查内容中是否有敏感字段（虽然实测 DSH 不回传 Authorization/Cookie）
-    if "content" in filtered and isinstance(filtered["content"], str):
-        content = filtered["content"]
-        # 如果内容过长（>10000字符），截断
-        if len(content) > 10000:
-            filtered["content"] = content[:10000] + "... [truncated]"
-    
-    return filtered if filtered else None
+# 作业包/产物排除项：课件检索工具与本地索引是系统注入物，不是学生产物。
+# 排除可防止整课知识库(.kb-index.json)和服务器绝对路径(kb-search)外泄进每个学生作业包。
+_ARTIFACT_EXCLUDE = {"kb-search", ".kb-index.json", ".kb-config.json"}
 
 
-def _extract_response_text(events: list[dict[str, Any]]) -> str:
-    """从事件流中提取 agent 文本回复。"""
-    texts = []
-    for event in events:
-        if event.get("type") == "text" and event.get("content"):
-            texts.append(event["content"])
-    return "".join(texts) if texts else "执行完成"
+def _is_student_artifact(rel: Path) -> bool:
+    parts = rel.parts
+    if not parts:
+        return False
+    if parts[0] in _ARTIFACT_EXCLUDE:
+        return False
+    # 排除所有点文件/点目录（.kb-*, .git 等系统物）
+    if any(part.startswith(".") for part in parts):
+        return False
+    return True
 
 
 def _collect_artifacts(workspace: Path) -> list[dict[str, Any]]:
@@ -353,6 +451,8 @@ def _collect_artifacts(workspace: Path) -> list[dict[str, Any]]:
     for path in workspace.rglob("*"):
         if path.is_file():
             rel = path.relative_to(workspace)
+            if not _is_student_artifact(rel):
+                continue
             artifacts.append({
                 "path": str(rel),
                 "size": path.stat().st_size,
@@ -399,6 +499,8 @@ def generate_bundle(owner_ref: str, attempt_id: str) -> dict[str, Any]:
         for src in workspace.rglob("*"):
             if src.is_file():
                 rel = src.relative_to(workspace)
+                if not _is_student_artifact(rel):
+                    continue
                 dst = artifacts_dir / rel
                 dst.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(src, dst)
@@ -428,6 +530,7 @@ def generate_bundle(owner_ref: str, attempt_id: str) -> dict[str, Any]:
         "artifact_index": artifact_index,
     }
     _write_json(bundle_dir / "manifest.json", manifest)
+    _record_bundle_row(attempt_id, bundle_dir, manifest)
     
     # 计算 bundle sha256
     bundle_sha256 = hashlib.sha256()
@@ -458,7 +561,3 @@ def get_artifact(owner_ref: str, attempt_id: str, rel_path: str) -> str:
         raise AssignmentError("产物不存在", 404)
     
     return target.read_text(encoding="utf-8", errors="replace")
-
-
-def secrets_token() -> str:
-    return hashlib.sha256(os.urandom(16)).hexdigest()[:8]

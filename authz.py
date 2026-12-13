@@ -105,6 +105,11 @@ _RULES = {
         ("assignments", "delete"): "org",        # 教师删除作业（限创建者或管理员）
         ("assignments", "score"): "org",         # 教师对学生作业打分
         ("assignments", "review"): "org",        # 教师审阅学生作业提交
+        ("courseware", "upload"): "org",         # 教师上传课件建知识库
+        ("courseware", "read_any"): "org",       # 教师查看本组织课件
+        ("courses", "create"): "org",            # 教师建课程
+        ("courses", "read_any"): "org",          # 教师查看本组织课程
+        ("qa", "ask"): "self",                   # 教师问答
         ("profile", "read_self"): "self",
         ("assignments", "read_self"): "self",    # 学生查看分配给自己的作业
         ("assignments", "submit"): "self",       # 学生提交作业尝试
@@ -144,6 +149,12 @@ _RULES = {
         ("usage", "consume_self"): "self",
         ("sessions", "revoke_self"): "self",
         ("rewards", "read"): "org",
+        ("qa", "ask"): "self",                   # 学生问答 Agent
+        ("courseware", "read_self"): "self",     # 学生查课件 wiki
+        ("courses", "join"): "self",             # 学生用课程码加入
+        ("courses", "read_self"): "self",        # 学生查看自己课程
+        ("assignments", "read_self"): "self",    # 学生查看分配给自己的作业
+        ("assignments", "submit"): "self",       # 学生提交作业尝试
     },
     COLLEGE_VIEWER: {
         ("console", "read"): "org",
