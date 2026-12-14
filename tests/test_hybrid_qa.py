@@ -211,6 +211,20 @@ class HybridQATests(unittest.TestCase):
         self.assertEqual(len(self.reports("usage")), 2)
         self.assertEqual(len(self.reports("qa-log")), 2)
 
+    def test_citations_do_not_turn_a_refusal_into_evidence(self):
+        for n, reply in enumerate(("资料不足 [1]。", " **资料[1]不足** ",
+                                   "所给片段[1]未涉及该内容，无法回答。", "[1]"), 1):
+            with self.subTest(reply=reply):
+                hits = self.platform.context["hits"]
+                self.answer = reply
+                self.run_qa()
+                self.platform.context["hits"] = []
+                self.answer = "猜测 [1]"
+                self.assertEqual(self.run_qa("继续")["reason_kind"], "insufficient_evidence")
+                self.assertEqual(self.runner.call_count, n)
+                self.assertEqual(len(self.reports("usage")), n)
+                self.platform.context["hits"] = hits
+
     def test_truncated_citation_is_not_available_to_empty_followup(self):
         self.answer = "结论" * 1100 + " [1]。"
         self.assertTrue(self.run_qa()["ok"])

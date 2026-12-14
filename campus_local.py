@@ -76,6 +76,20 @@ def _qa_refusal(response):
     return response.strip().strip(" *。！!") in ("资料不足", QA_INSUFFICIENT.rstrip("。"))
 
 
+def _qa_usable_history(response, count):
+    # A valid reply and a usable basis for an empty-result follow-up are
+    # different things. Be conservative even on a partial refusal: a fresh
+    # hit can still answer the next question. Never infer support from a
+    # bracket number or Markdown formatting alone.
+    if not _qa_citations_valid(response, count) or _qa_refusal(response):
+        return False
+    body = re.sub(r"\[[^\[\]\n]*\]|[^\w]", "", response).replace("_", "")
+    return (len(body) >= 4 and not re.search(
+        r"不足|不够|不充分|未提供|未涉及|未提及|未包含|没有.{0,8}(资料|依据|证据|信息|内容)"
+        r"|无(法|相关|依据|证据|资料)|缺少|缺乏|不能(回答|确定|判断)|insufficient|notenough",
+        body, re.IGNORECASE))
+
+
 def _qa_citations_valid(response, count):
     # Recognize grouped citations and inclusive ranges without expanding them.
     prose = re.sub(r"```[\s\S]*?```|`[^`\n]*`", "", response)
@@ -553,8 +567,7 @@ class LocalClient:
                 # A refusal, an interrupted turn or a citation outside the
                 # retained 2,000 characters cannot substantiate a follow-up.
                 usable_prior = bool(sources and prior and prior[-1]["role"] == "assistant"
-                                    and not _qa_refusal(prior[-1]["content"])
-                                    and _qa_citations_valid(prior[-1]["content"], len(sources)))
+                                    and _qa_usable_history(prior[-1]["content"], len(sources)))
                 if qa_new and not context.get("hits") and not usable_prior:
                     self.store.save_session(kind, course_id, state)
                     return {"ok": True, "model": None, "response_text": QA_INSUFFICIENT,
@@ -657,8 +670,8 @@ class LocalClient:
                     response = "本轮未获得有效回答，请重新提问。"
                     qa_discarded = True
                 else:
-                    state["qa_sources"] = [] if _qa_refusal(response) else sources
-                    state["qa_bound"] = qa_new and not _qa_refusal(response)
+                    state["qa_bound"] = qa_new and _qa_usable_history(response, len(sources))
+                    state["qa_sources"] = sources if state["qa_bound"] else []
             if kind == "qa" and response.strip() and not qa_discarded:
                 self._queue(state, "qa-log", {"course_id": course_id, "request_id": request_id,
                     "question": dsh_kernel._scrub(_redact(message[:2000], self.platform.token, member_key)),
