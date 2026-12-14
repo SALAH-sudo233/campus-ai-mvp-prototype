@@ -189,6 +189,32 @@ class HybridQATests(unittest.TestCase):
             self.run_qa()
         self.assertEqual(self.runner.call_count, 1)
 
+    def test_missing_citation_discards_claim_but_not_usage(self):
+        self.answer = "栈总是后进先出。"
+        self.assert_charged_without_log(self.run_qa())
+
+    def test_unqualified_refusal_needs_no_citation(self):
+        self.answer = "资料不足。"
+        self.assertTrue(self.run_qa()["ok"])
+        self.assertEqual(len(self.reports("usage")), 1)
+
+    def test_prior_numbers_never_rebound_to_a_different_handout(self):
+        self.platform.materials.append(dict(self.platform.materials[0], id="d2"))
+        first = self.run_qa("第一问")
+        self.assertEqual(first["sources"][0]["doc_id"], "d1")
+        self.platform.context["hits"][0].update(doc_id="d2", chunk_id="h2", title="队列", text="队首")
+        self.answer = "先处理队首 [1]。"
+        second = self.run_qa("第二问")
+        self.assertEqual(second["sources"][0]["doc_id"], "d2")
+        self.assertNotIn("先处理栈顶", self.runner.call_args.args[2])
+        self.platform.context["hits"] = []
+        third = self.run_qa("追问")
+        self.assertEqual(second["sources"], third["sources"])
+        prompt = self.runner.call_args.args[2]
+        self.assertIn("先处理队首", prompt)
+        self.assertNotIn("先处理栈顶", prompt)
+        self.assertNotIn("第一问", prompt)
+
     def test_invalid_zero_ranges_and_huge_citations_keep_usage(self):
         for citation in ("[0]", "[2]", "[1-2]", "[2-1]", "[1, 99]", "[1][99]",
                          "[-1]", "[" + "9" * 5000 + "]"):
