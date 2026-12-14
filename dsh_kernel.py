@@ -212,6 +212,9 @@ def execute(workspace: Path, home: Path, prompt: str, member_key: str,
 
     env = ({"PATH": os.environ.get("PATH", os.defpath), "LANG": "C.UTF-8",
             "DSH_TELEMETRY_DISABLED": "1"} if local_mode else dict(os.environ))
+    # Teaching retrieval belongs to the platform, including in legacy demo mode.
+    for name in ("CAMPUS_EMBEDDING_API_KEY", "CAMPUS_JEV_API_KEY"):
+        env.pop(name, None)
     env["UNIFIED_MODELS_KEY"] = member_key
     env["OPENAI_API_KEY"] = member_key
     env["LLM_API_KEY"] = member_key

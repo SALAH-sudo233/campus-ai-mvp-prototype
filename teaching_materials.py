@@ -29,6 +29,7 @@ import binascii
 import hashlib
 import io
 import json
+import os
 import re
 import sqlite3
 import zipfile
@@ -39,7 +40,9 @@ from xml.etree import ElementTree as ET
 import numpy as np
 
 import rag_service
-from teaching_core import Problem, require_course, require_assignment, need_text, new_id, now, is_teacher
+import teaching_retrieval
+import teaching_usage
+from teaching_core import require_active, Problem, require_course, require_assignment, need_text, new_id, now, is_teacher
 
 MAX_BYTES = 12 * 1024 * 1024
 MAX_TEXT = 200_000
@@ -206,10 +209,20 @@ def prepare(conn, p, action, data):
                    write=action == "material-upload")
     if action == "search":
         query = need_text(data, "query", limit=2000)
-        # Authorize and select the corpus before making even a query request.
-        rows = _search_rows(conn, p, course_id, data.get("assignment_id"))
+        qa = _bool(data, "qa")
+        top_k = data.get("top_k", 3 if qa else 5)
+        if type(top_k) is not int or not 1 <= top_k <= 20:
+            raise Problem(400, "top_k 必须为 1–20 的整数")
+        if qa and data.get("assignment_id") is not None:
+            raise Problem(400, "作业与课程答疑不能混用")
+        if qa:
+            _authorize_qa(conn, p, course_id)
+        rows = _search_rows(conn, p, course_id, data.get("assignment_id"), shared_only=qa)
         vec, model = rag_service.embedding_result(query, formal=True) if rows else (None, "keyword-only")
-        return _Prepared(_signature(p, action, data), {"vector": vec, "model": model})
+        value = dict(vector=vec, model=model, top_k=min(top_k, 3) if qa else top_k, qa=qa)
+        if qa and rows and value["top_k"] > 1:
+            _supplement(conn, p, course_id, query, value)
+        return _Prepared(_signature(p, action, data), value)
     title = need_text(data, "title")
     filename = need_text(data, "filename")
     if filename != PurePath(filename).name or "\\" in filename or any(ord(c) < 32 for c in filename):
@@ -258,7 +271,37 @@ def prepare(conn, p, action, data):
         upload_key=upload_key, upload_digest=digest))
 
 
-def _search_rows(conn, p, course_id, assignment_id=None):
+def _authorize_qa(conn, p, course_id):
+    require_active(conn, p)
+    require_course(conn, p, course_id, role="student", write=True)
+    teaching_usage.check_budget(conn, p, course_id, "qa")
+
+
+def _snapshot(rows):
+    # Original and chunk IDs are immutable within an uploaded version.
+    return frozenset((r["doc_id"], r["version"], r["chunk_id"]) for r in rows)
+
+
+def _supplement(conn, p, course_id, query, value):
+    # Outside the transaction. Authorization may change while embedding or
+    # scoring; never reuse a decision made over a different visible corpus.
+    def current():
+        _authorize_qa(conn, p, course_id)
+        return _search_rows(conn, p, course_id, shared_only=True)
+
+    rows = [dict(r) for r in current()]
+    hits = rag_service.rank_chunks(rows, query, value["vector"], value["model"], value["top_k"])
+    reason = teaching_retrieval.reason(query, hits, rows)
+    value["reason"] = reason
+    if reason not in ("compound", "explicit") or not os.environ.get("CAMPUS_JEV_API_KEY"):
+        return
+    import teaching_sag
+    scope = _snapshot(rows)
+    selected = teaching_sag.search(query, rows, lambda: _snapshot(current()) == scope)
+    value.update(scope=scope, selected=selected)
+
+
+def _search_rows(conn, p, course_id, assignment_id=None, *, shared_only=False):
     course = require_course(conn, p, course_id)
     teacher = _teacher(conn, p, course)
     # Published attachment snapshots are supplied separately by preflight.
@@ -277,7 +320,7 @@ def _search_rows(conn, p, course_id, assignment_id=None):
         "c.embedding_model,c.page_number,c.section,d.title,d.filename,d.version,d.shared "
         "FROM rag_chunks c JOIN rag_documents d ON d.id=c.doc_id "
         "WHERE d.course_id=? AND d.is_current=1 AND d.withdrawn=0 AND (?=1 OR d.shared=1)" + condition,
-        (course_id, int(teacher), *extra)).fetchall()
+        (course_id, int(teacher and not shared_only), *extra)).fetchall()
 
 
 def pinned_context(conn, assignment):
@@ -409,15 +452,22 @@ def handle(conn, p, action, data, prepared=None):
                 "content_base64": base64.b64encode(row["original_content"]).decode("ascii")}
     if action == "search":
         query = need_text(data, "query", limit=2000)
-        rows = [dict(r) for r in _search_rows(conn, p, course_id, data.get("assignment_id"))]
-        top_k = data.get("top_k", 5)
-        if type(top_k) is not int or not 1 <= top_k <= 20:
-            raise Problem(400, "top_k 必须为 1–20 的整数")
-        hits = rag_service.rank_chunks(rows, query, value["vector"], value["model"], top_k)
+        qa = value["qa"]
+        if qa:
+            _authorize_qa(conn, p, course_id)
+        rows = [dict(r) for r in _search_rows(conn, p, course_id, data.get("assignment_id"), shared_only=qa)]
+        hits = rag_service.rank_chunks(rows, query, value["vector"], value["model"], value["top_k"])
+        extra = {}
+        if qa:
+            selected = value.get("selected") if value.get("scope") == _snapshot(rows) else None
+            original = hits
+            hits = teaching_retrieval.merge(hits, rows, selected, value["top_k"])
+            extra = {"qa_evidence": True, "supplemented": hits != original,
+                     "route": value.get("reason", "rag")}
         for hit in hits:
             hit["shared"] = bool(hit["shared"])
             hit["location"] = ("第 " + str(hit["page_number"]) + " 页" if hit["page_number"] else hit["section"] or hit["filename"])
-        return {"hits": hits, "mode": "hybrid" if value["vector"] is not None and any(
+        return {**extra, "hits": hits, "mode": "hybrid" if value["vector"] is not None and any(
             r["embedding_model"] == value["model"] and r["embedding_dim"] == len(value["vector"])
             for r in rows) else "keyword-only"}
     raise Problem(404, "未知资料操作")
