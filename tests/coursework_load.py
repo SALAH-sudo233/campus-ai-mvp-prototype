@@ -26,7 +26,6 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 import json
 import math
-import sqlite3
 import sys
 import threading
 import time
@@ -37,10 +36,11 @@ from tests.support import DemoServer, TEST_AUTH_VALUE
 
 PILOT_ORG = config.PILOT_ORG["id"]
 STUDENT_BASE = 2024001001
-TEACHER_IDS = ("2024001198", "2024001199")
-EXTRA_STUDENT_ID = "2024001197"
 MIN_STUDENTS = 30
-MAX_STUDENTS = 180
+MAX_STUDENTS = 360
+# Reserved outside the entire student range, including the double-size drill.
+TEACHER_IDS = tuple(str(STUDENT_BASE + MAX_STUDENTS + i) for i in (1, 2))
+EXTRA_STUDENT_ID = str(STUDENT_BASE + MAX_STUDENTS + 3)
 
 
 class ScenarioError(RuntimeError):
@@ -187,10 +187,34 @@ def run_parallel(items: list[Any], worker: Callable[[Any], Any], workers: int) -
         return list(pool.map(guarded, items))
 
 
-def db_connect(server: DemoServer) -> sqlite3.Connection:
-    conn = sqlite3.connect(server.db_path, timeout=30)
-    conn.row_factory = sqlite3.Row
-    return conn
+def db_connect(server: DemoServer):
+    return server.connect(role="main")
+
+
+def import_accounts(server: DemoServer, platform_token: str, identities: list[str]) -> None:
+    """Admit synthetic identities through the real roster import API.
+
+    The built-in roster has only 200 members. Expanding it in application code
+    would change registration policy; this fixture instead imports its own list.
+    """
+    with server.connect(role="main") as conn:
+        existing = {row[0] for row in conn.execute(
+            "SELECT student_id FROM org_memberships WHERE org_id=?", (PILOT_ORG,)).fetchall()}
+    identities = [identity for identity in identities if identity not in existing]
+    if not identities:
+        return
+    raw = ("external_ref,student_id,email,name,role,status\n" + "".join(
+        f"load-{identity},{identity},,压测成员{index},org_member,active\n"
+        for index, identity in enumerate(identities))).encode("utf-8")
+    status, preview = server.request("POST", f"/api/orgs/{PILOT_ORG}/imports/preview",
+                                     raw=raw, token=platform_token)
+    if status != 200 or preview.get("counts", {}).get("accepted") != len(identities):
+        raise ScenarioError(f"fixture import preview failed: HTTP {status}")
+    status, result = server.post(
+        f"/api/orgs/{PILOT_ORG}/imports/{preview['batchId']}/commit",
+        {"requestId": "load-fixture-import"}, platform_token)
+    if status != 200 or result.get("counts", {}).get("accepted") != len(identities):
+        raise ScenarioError(f"fixture import commit failed: HTTP {status}")
 
 
 def register_accounts(server: DemoServer, http: Http, identities: list[str], workers: int) -> dict[str, str]:
@@ -279,6 +303,8 @@ def run(students: int = MIN_STUDENTS, workers: int | None = None,
         raise SystemExit(f"--students must be at least {MIN_STUDENTS}")
     if students > MAX_STUDENTS:
         raise SystemExit(f"--students must be at most {MAX_STUDENTS}")
+    if workers is not None and workers < 1:
+        raise SystemExit("--workers must be positive")
     workers = workers or students
     metrics = Metrics()
     checks = Checks()
@@ -286,9 +312,11 @@ def run(students: int = MIN_STUDENTS, workers: int | None = None,
 
     student_ids = [str(STUDENT_BASE + i) for i in range(students)]
     all_ids = student_ids + list(TEACHER_IDS) + [EXTRA_STUDENT_ID]
-    with DemoServer(env_overrides={"CAMPUS_COURSEWORK_DEMO": "0"}) as server:
+    checks.require(len(set(all_ids)) == len(all_ids), "student and teacher identities do not overlap")
+    with DemoServer(env_overrides={"CAMPUS_COURSEWORK_DEMO": "0", "CAMPUS_EMBED_OFFLINE": "1"}) as server:
         http = Http(server, metrics)
         platform_token = server.admin_token()
+        import_accounts(server, platform_token, all_ids)
         tokens = register_accounts(server, http, all_ids, min(workers, 16))
 
         with db_connect(server) as conn:
@@ -341,7 +369,7 @@ def run(students: int = MIN_STUDENTS, workers: int | None = None,
                                 state="join-closed-code", expected=404)
         checks.check(status == 404, "closed join code rejected", f"HTTP {status}")
 
-        # 30 students join concurrently, then retry the same code (deduplicated).
+        # Students join concurrently, then retry the same code (deduplicated).
         join_counts = {"first": 0, "second": 0}
         join_lock = threading.Lock()
 
@@ -436,16 +464,18 @@ def run(students: int = MIN_STUDENTS, workers: int | None = None,
         progress_results = run_parallel(student_ids, progress, workers)
         checks.check(all(code == 200 for code in progress_results), "progress writes",
                      str([code for code in progress_results if code != 200][:5]))
-        status, stale_view = http.action("progress-list", {"course_id": course_id,
+        status, stale_view = http.action("progress-list", {"course_id": course_id, "limit": students,
                                                            "assignment_id": assignments["all"]},
                                          teacher_token, state="progress-list-stale", expected=200)
         stale_rows = {row["owner_ref"]: row for row in stale_view.get("progress", [])} \
             if isinstance(stale_view, dict) else {}
-        checks.check(status == 200
-                     and stale_rows.get(accounts[student_ids[0]]["owner_ref"], {}).get("version") == 3
-                     and stale_rows.get(accounts[student_ids[0]]["owner_ref"], {}).get("stage") == "packed",
-                     "stale progress does not rewind", str(stale_rows.get(
-                         accounts[student_ids[0]]["owner_ref"])))
+        checks.check(status == 200 and len(stale_rows) == students,
+                     "progress covers all learners", f"rows={len(stale_rows)}")
+        for index, identity in enumerate(student_ids):
+            row = stale_rows.get(accounts[identity]["owner_ref"], {})
+            expected = (3, "packed") if index < 10 else (2, "edited")
+            checks.check((row.get("version"), row.get("stage")) == expected,
+                         "stale progress does not rewind", f"student index {index}")
         status, _ = http.action("progress", {"assignment_id": assignments["deleted"],
                                              "request_id": "p-deleted-source", "version": 1,
                                              "stage": "started"}, tokens[student_ids[2]],
@@ -471,7 +501,7 @@ def run(students: int = MIN_STUDENTS, workers: int | None = None,
                                    "answer_summary": "先用边界用例和调试器核对下标。",
                                    "knowledge_point": ("数组边界", "内存释放", "调试方法")[index % 3]},
                         tokens[identity], state="qa-log-replay", expected=200)
-        status, teacher_logs = http.action("qa-logs", {"course_id": course_id, "limit": 200},
+        status, teacher_logs = http.action("qa-logs", {"course_id": course_id, "limit": students},
                                            teacher_token, state="qa-logs-teacher", expected=200)
         checks.check(status == 200 and teacher_logs.get("viewer") == "teacher"
                      and len(teacher_logs.get("logs", [])) == students
@@ -1004,6 +1034,7 @@ def run(students: int = MIN_STUDENTS, workers: int | None = None,
         unexpected = metrics.unexpected()
         report = {
             "config": {"students": students, "workers": workers, "temporary_database": True,
+                       "backend": "postgresql" if server.dsns[0] else "sqlite",
                        "fake_upstream_only": True, "model_calls": 0},
             "elapsed_seconds": round(elapsed, 3),
             "requests": len(metrics.samples),

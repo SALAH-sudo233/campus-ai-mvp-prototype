@@ -358,7 +358,7 @@ def _handle_allocate(conn, p, data):
         "(id, org_id, course_id, owner_ref, amount, allocated_by, created_at, teacher) "
         "VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(course_id,owner_ref) DO UPDATE SET "
         "amount=excluded.amount,allocated_by=excluded.allocated_by,created_at=excluded.created_at",
-        (new_id("talloc"), course["org_id"], course_id, owner_ref, amount, _actor(p), now(), platform),
+        (new_id("talloc"), course["org_id"], course_id, owner_ref, amount, _actor(p), now(), int(platform)),
     )
     view = _personal_view(conn, course_id, owner_ref)
     return {

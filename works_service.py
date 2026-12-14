@@ -141,6 +141,18 @@ def _validate_external_url(url):
     return text
 
 
+_UPDATE_ARTIFACT = (
+    "ON CONFLICT(id) DO UPDATE SET owner_user_id=excluded.owner_user_id,"
+    "org_id=excluded.org_id,"
+    "software_type=excluded.software_type,"
+    "file_name=excluded.file_name,"
+    "file_size=excluded.file_size,"
+    "storage_path=excluded.storage_path,"
+    "entry_path=excluded.entry_path,"
+    "created_at=excluded.created_at"
+)
+
+
 def ensure_social_tables(conn, data_dir=None):
     conn.execute(
         "CREATE TABLE IF NOT EXISTS work_upvotes ("
@@ -244,8 +256,8 @@ def ensure_showcase_artifacts(conn, data_dir):
             fh.write(html)
         size = os.path.getsize(index_path)
         conn.execute(
-            "INSERT OR REPLACE INTO work_artifacts (id, owner_user_id, org_id, software_type, file_name, file_size, storage_path, entry_path, created_at) "
-            "VALUES (?, NULL, NULL, 'web', 'index.html', ?, ?, 'index.html', ?)",
+            "INSERT INTO work_artifacts (id, owner_user_id, org_id, software_type, file_name, file_size, storage_path, entry_path, created_at) "
+            "VALUES (?, NULL, NULL, 'web', 'index.html', ?, ?, 'index.html', ?) " + _UPDATE_ARTIFACT,
             (work_id, size, d, time.time()),
         )
         target = {
@@ -269,8 +281,8 @@ def ensure_showcase_artifacts(conn, data_dir):
         {"manifest.json": json.dumps({"app": "campus-homework-helper", "platform": "Android", "version": "1.0.3"}, ensure_ascii=False, indent=2)},
     )
     conn.execute(
-        "INSERT OR REPLACE INTO work_artifacts (id, owner_user_id, org_id, software_type, file_name, file_size, storage_path, entry_path, created_at) "
-        "VALUES ('demo-homework-list', NULL, NULL, 'app', ?, ?, ?, NULL, ?)",
+        "INSERT INTO work_artifacts (id, owner_user_id, org_id, software_type, file_name, file_size, storage_path, entry_path, created_at) "
+        "VALUES ('demo-homework-list', NULL, NULL, 'app', ?, ?, ?, NULL, ?) " + _UPDATE_ARTIFACT,
         (app_pkg_name, app_size, app_pkg_path, time.time()),
     )
     app_target = {
@@ -294,8 +306,8 @@ def ensure_showcase_artifacts(conn, data_dir):
         {"version.txt": "0.9.4\n"},
     )
     conn.execute(
-        "INSERT OR REPLACE INTO work_artifacts (id, owner_user_id, org_id, software_type, file_name, file_size, storage_path, entry_path, created_at) "
-        "VALUES ('demo-club-poster', NULL, NULL, 'pc', ?, ?, ?, NULL, ?)",
+        "INSERT INTO work_artifacts (id, owner_user_id, org_id, software_type, file_name, file_size, storage_path, entry_path, created_at) "
+        "VALUES ('demo-club-poster', NULL, NULL, 'pc', ?, ?, ?, NULL, ?) " + _UPDATE_ARTIFACT,
         (pc_pkg_name, pc_size, pc_pkg_path, time.time()),
     )
     pc_target = {

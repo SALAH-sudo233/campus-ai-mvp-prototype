@@ -3,14 +3,63 @@ import base64
 import io
 import json
 import os
-import sqlite3
+import subprocess
+import sys
+import types
 import unittest
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
+from unittest.mock import Mock, patch
 
 from campus_review import review
 from tests.coursework_load import PILOT_ORG, STUDENT_BASE, package
 from tests.support import DemoServer, register
+
+
+class DemoServerIsolationTests(unittest.TestCase):
+    def test_host_dsns_cannot_select_either_fixture_database(self):
+        inherited = {"CAMPUS_MAIN_DSN": "invalid-host-main",
+                     "CAMPUS_RELAY_DSN": "invalid-host-relay",
+                     "CAMPUS_TEST_PG_SOCKET": ""}
+        with patch.dict(os.environ, inherited), patch(
+                "tests.support.subprocess.Popen", wraps=subprocess.Popen) as spawn:
+            with DemoServer() as server:
+                child_env = spawn.call_args.kwargs["env"]
+                self.assertEqual(child_env["CAMPUS_MAIN_DSN"], "")
+                self.assertEqual(child_env["CAMPUS_RELAY_DSN"], "")
+                paths = []
+                for role in ("main", "relay"):
+                    conn = server.connect(role=role)
+                    try:
+                        paths.append(conn.execute("PRAGMA database_list").fetchone()[2])
+                    finally:
+                        conn.close()
+                self.assertEqual(paths, [server.db_path, server.relay_path])
+                self.assertNotEqual(paths[0], paths[1])
+
+    def test_parent_pg_connection_uses_fixture_dsns_explicitly(self):
+        server = DemoServer()
+        self.addCleanup(server.__exit__, None, None, None)
+        server.dsns = ("synthetic-main", "synthetic-relay")
+        server._pg_admin_dsn = "synthetic-admin"
+        connect = Mock()
+        with patch.dict(sys.modules, {"db_backend": types.SimpleNamespace(connect=connect)}):
+            for role, path in (("main", server.db_path), ("relay", server.relay_path)):
+                server.connect(role=role)
+                connect.assert_called_with(path, role=role, timeout=30, dsns=server.dsns)
+
+    def test_explicit_application_dsns_are_rejected(self):
+        for variable in ("CAMPUS_MAIN_DSN", "CAMPUS_RELAY_DSN"):
+            with self.subTest(variable=variable), self.assertRaises(ValueError):
+                with DemoServer({variable: "synthetic-unapproved-dsn"}):
+                    self.fail("unapproved DSN was accepted")
+
+    def test_unapproved_pg_socket_is_rejected_before_connecting(self):
+        server = DemoServer()
+        self.addCleanup(server.__exit__, None, None, None)
+        with self.assertRaises(ValueError):
+            server._create_pg_databases("/tmp/unapproved-campus-cluster")
+        self.assertEqual(server._pg_databases, [])
 
 
 class TeachingHTTP(unittest.TestCase):
@@ -27,8 +76,7 @@ class TeachingHTTP(unittest.TestCase):
             if status != 201:
                 raise RuntimeError("test account setup failed")
             cls.tokens[who] = data["token"]
-            with sqlite3.connect(cls.server.db_path) as db:
-                db.row_factory = sqlite3.Row
+            with cls.server.connect(role="main") as db:
                 person = db.execute("""SELECT s.owner_ref,s.user_id,m.student_id FROM students s
                     JOIN org_memberships m ON m.user_id=s.user_id WHERE s.identity=?""", (identity,)).fetchone()
                 cls.people[who] = dict(person)

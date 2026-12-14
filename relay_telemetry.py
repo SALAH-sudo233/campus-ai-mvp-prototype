@@ -165,7 +165,7 @@ def _trim_recent_health(conn, owner_ref):
         "DELETE FROM relay_recent_health "
         "WHERE owner_ref = ? AND id NOT IN ("
         "SELECT id FROM relay_recent_health WHERE owner_ref = ? "
-        "ORDER BY created_at DESC, rowid DESC LIMIT ?)",
+        "ORDER BY created_at DESC, id DESC LIMIT ?)",
         (owner_ref, owner_ref, RECENT_HEALTH_LIMIT),
     )
 
@@ -421,7 +421,7 @@ def get_owner_telemetry(relay_db, owner_ref, now=None):
         ).fetchall()
         health_rows = conn.execute(
             "SELECT status_code, created_at, latency_ms FROM relay_recent_health "
-            "WHERE owner_ref = ? ORDER BY created_at DESC, rowid DESC LIMIT ?",
+            "WHERE owner_ref = ? ORDER BY created_at DESC, id DESC LIMIT ?",
             (owner_ref, RECENT_HEALTH_LIMIT),
         ).fetchall()
         events_24h = conn.execute(

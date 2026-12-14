@@ -69,7 +69,7 @@ def members(conn, org_id, query=None):
         sql += "AND (m.name LIKE ? OR m.student_id LIKE ? OR m.email LIKE ?) "
         like = "%" + query + "%"
         params.extend([like, like, like])
-    sql += "GROUP BY m.user_id ORDER BY m.role = 'org_admin' DESC, display_name, m.user_id"
+    sql += "GROUP BY m.org_id, m.user_id, u.id ORDER BY m.role = 'org_admin' DESC, display_name, m.user_id"
     rows = conn.execute(sql, tuple(params)).fetchall()
     result = []
     for row in rows:

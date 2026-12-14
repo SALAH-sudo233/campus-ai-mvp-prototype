@@ -3,10 +3,11 @@ import os
 import secrets
 import shutil
 import socket
+import sqlite3
 import subprocess
 import sys
 import tempfile
-import time
+import threading
 import urllib.error
 import urllib.request
 
@@ -22,6 +23,16 @@ def free_port():
     return port
 
 
+def check_test_socket(socket_path):
+    from pathlib import Path
+    directory = Path(socket_path)
+    marker = directory / "campus-test-only"
+    if (not directory.is_absolute() or not marker.is_file()
+            or marker.read_text().strip() != str(directory.resolve())
+            or not (directory / ".s.PGSQL.5432").is_socket()):
+        raise ValueError("CAMPUS_TEST_PG_SOCKET must name an isolated test cluster")
+
+
 class DemoServer:
     def __init__(self, env_overrides=None, new_api_enabled=True):
         self.dir = tempfile.mkdtemp(prefix="campus-test-")
@@ -33,6 +44,10 @@ class DemoServer:
         self.new_api = FakeNewApi()
         self.admin_user = "test-admin"
         self.admin_value = "test-" + secrets.token_urlsafe(24)
+        self.dsns = ("", "")
+        self._pg_databases = []
+        self._pg_admin_dsn = None
+        self._output_thread = None
 
     @property
     def db_path(self):
@@ -42,9 +57,71 @@ class DemoServer:
     def relay_path(self):
         return os.path.join(self.dir, "relay.sqlite")
 
+    def connect(self, role="main"):
+        """Connect to this fixture only, never to inherited application DSNs."""
+        if role not in ("main", "relay"):
+            raise ValueError("unknown test database role")
+        path = self.db_path if role == "main" else self.relay_path
+        if self._pg_admin_dsn:
+            import db_backend
+            return db_backend.connect(path, role=role, timeout=30, dsns=self.dsns)
+        conn = sqlite3.connect(path, timeout=30)
+        conn.row_factory = sqlite3.Row
+        return conn
+
+    def _create_pg_databases(self, socket_path):
+        # Only the owner-provided, isolated cluster is permitted for this drill.
+        check_test_socket(socket_path)
+        import psycopg2
+        from psycopg2 import sql
+        from psycopg2.extensions import make_dsn
+        self._pg_admin_dsn = make_dsn(host=socket_path, port=5432, user="postgres",
+                                      dbname="postgres", connect_timeout=5)
+        admin = psycopg2.connect(self._pg_admin_dsn)
+        try:
+            admin.autocommit = True
+            with admin.cursor() as cursor:
+                names = []
+                for role in ("main", "relay"):
+                    name = "campus_test_" + secrets.token_hex(12) + "_" + role
+                    cursor.execute(sql.SQL("CREATE DATABASE {} TEMPLATE template0").format(sql.Identifier(name)))
+                    self._pg_databases.append(name)
+                    names.append(make_dsn(host=socket_path, port=5432, user="postgres",
+                                          dbname=name, connect_timeout=5))
+                self.dsns = tuple(names)
+        finally:
+            admin.close()
+
+    def _drop_pg_databases(self):
+        if not self._pg_databases:
+            return
+        import psycopg2
+        from psycopg2 import sql
+        admin = psycopg2.connect(self._pg_admin_dsn)
+        try:
+            admin.autocommit = True
+            with admin.cursor() as cursor:
+                for name in list(self._pg_databases):
+                    cursor.execute(sql.SQL("DROP DATABASE {} WITH (FORCE)").format(sql.Identifier(name)))
+                    self._pg_databases.remove(name)
+        finally:
+            admin.close()
+
     def __enter__(self):
+        try:
+            return self._start()
+        except BaseException:
+            self.__exit__(*sys.exc_info())
+            raise
+
+    def _start(self):
         self.new_api.__enter__()
-        env = os.environ.copy()
+        # Do not even copy a host DSN into the child. Explicit DSN overrides are
+        # also rejected: opting into PG always allocates two new databases.
+        if {"CAMPUS_MAIN_DSN", "CAMPUS_RELAY_DSN"} & self.env_overrides.keys():
+            raise ValueError("use CAMPUS_TEST_PG_SOCKET instead of application DSNs")
+        env = {key: value for key, value in os.environ.items()
+               if key not in ("CAMPUS_MAIN_DSN", "CAMPUS_RELAY_DSN")}
         env.update({
             "DEMO_DB": self.db_path,
             "DEMO_RELAY_DB": self.relay_path,
@@ -61,19 +138,29 @@ class DemoServer:
             "PORT": str(self.port),
         })
         env.update({str(key): str(value) for key, value in self.env_overrides.items()})
+        socket_path = env.get("CAMPUS_TEST_PG_SOCKET", "")
+        if socket_path:
+            self._create_pg_databases(socket_path)
+        env["CAMPUS_MAIN_DSN"], env["CAMPUS_RELAY_DSN"] = self.dsns
         self.proc = subprocess.Popen([sys.executable, "server.py"], cwd=ROOT, env=env,
                                      stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-        deadline = time.time() + 20
-        while time.time() < deadline:
-            try:
-                data = self.get("/api/health")
-                if data[0] == 200:
-                    return self
-            except OSError:
-                pass
-            time.sleep(0.1)
-        output = self.proc.stdout.read().decode("utf-8", "replace") if self.proc.stdout else ""
-        raise RuntimeError("server did not start: " + output)
+        ready = threading.Event()
+        started = threading.Event()
+
+        def drain_output():
+            for line in self.proc.stdout:
+                if line.startswith(b"prototype backend on http://"):
+                    started.set()
+                    ready.set()
+            ready.set()  # EOF also wakes failed startup, without polling.
+
+        self._output_thread = threading.Thread(target=drain_output, daemon=True)
+        self._output_thread.start()
+        if not ready.wait(20) or not started.is_set():
+            raise RuntimeError("test server failed before its ready event")
+        if self.get("/api/health")[0] != 200:
+            raise RuntimeError("test server health check failed")
+        return self
 
     def __exit__(self, exc_type, exc, tb):
         if self.proc and self.proc.poll() is None:
@@ -82,10 +169,16 @@ class DemoServer:
                 self.proc.wait(timeout=5)
             except subprocess.TimeoutExpired:
                 self.proc.kill()
+                self.proc.wait(timeout=5)
+        if self._output_thread:
+            self._output_thread.join(timeout=5)
         if self.proc and self.proc.stdout:
             self.proc.stdout.close()
         self.new_api.__exit__(exc_type, exc, tb)
-        shutil.rmtree(self.dir, ignore_errors=True)
+        try:
+            self._drop_pg_databases()
+        finally:
+            shutil.rmtree(self.dir, ignore_errors=True)
 
     def request(self, method, path, body=None, token=None, raw=None, content_type=None):
         data = None

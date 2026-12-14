@@ -11,6 +11,7 @@ import os
 import secrets
 import socket
 import sqlite3
+import db_backend
 import time
 import urllib.error
 import urllib.parse
@@ -189,11 +190,7 @@ class NewApiConfig:
 
 
 def connect(path):
-    conn = sqlite3.connect(path, timeout=10, isolation_level=None)
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA foreign_keys = ON")
-    conn.execute("PRAGMA journal_mode = WAL")
-    return conn
+    return db_backend.connect(path, role="relay", timeout=10)
 
 
 def _truthy(value):
@@ -1505,6 +1502,8 @@ def upsert_account(path, owner_ref, mode, identity, name, user_id=None, org_id=N
 
 def relay_cutover(client, relay_db=None, apply=False, backup_dir=None, confirm=None):
     """只清理 New-API 中 campus: 前缀 token。默认 dry-run；apply 需显式确认并先备份。"""
+    if apply and db_backend.targets():
+        raise ValueError("SQLite relay cutover cannot run on PostgreSQL")
     tokens = client.list_tokens()
     campus = [{"id": token.get("id"), "name": token.get("name")} for token in tokens
               if str(token.get("name") or "").startswith(KEY_PREFIX)]

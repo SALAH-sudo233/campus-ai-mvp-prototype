@@ -3,6 +3,7 @@ import hashlib
 import os
 import secrets
 import sqlite3
+import db_backend
 import time
 
 import authz
@@ -110,12 +111,8 @@ INDEXES = [
 ]
 
 
-def connect(path):
-    conn = sqlite3.connect(path, timeout=15, isolation_level=None)
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA foreign_keys = ON")
-    conn.execute("PRAGMA journal_mode = WAL")
-    return conn
+def connect(path, role="main"):
+    return db_backend.connect(path, role=role)
 
 
 def _columns(conn, table):
@@ -399,7 +396,7 @@ def _migration_11(conn):
 
 def _migration_12(conn):
     conn.execute("ALTER TABLE pat_tokens ADD COLUMN owner_ref TEXT")
-    conn.execute("UPDATE pat_tokens SET owner_ref = (SELECT s.owner_ref FROM students s "
+    conn.execute("UPDATE pat_tokens SET owner_ref = (SELECT MIN(s.owner_ref) FROM students s "
                  "WHERE pat_tokens.org_snapshot IS NOT NULL "
                  "AND s.user_id = pat_tokens.user_id AND s.org_id = pat_tokens.org_snapshot "
                  "GROUP BY s.user_id, s.org_id HAVING COUNT(*) = 1)")
@@ -595,10 +592,10 @@ def ensure_org(conn, slug, name, admin_label="教师", member_label="学生", qu
 
 def backfill_relay(relay_db, main_db):
     """把旧中转站台账按 owner_ref 关联到新用户与组织，可重复执行。"""
-    if not os.path.exists(relay_db):
+    if not db_backend.targets() and not os.path.exists(relay_db):
         return
     main = connect(main_db)
-    relay_conn = connect(relay_db)
+    relay_conn = connect(relay_db, role="relay")
     try:
         mappings = {r["owner_ref"]: (r["user_id"], r["org_id"])
                     for r in main.execute("SELECT owner_ref, user_id, org_id FROM students").fetchall()}
@@ -620,9 +617,9 @@ def fold_relay_email_case(relay_db):
     之后调用。主库迁移已把 students.owner_ref 改成同一口径，这里不跟上的话旧账户的密钥
     会挂在不存在的 owner_ref 上，登录后看起来像没有密钥。
     """
-    if not os.path.exists(relay_db):
+    if not db_backend.targets() and not os.path.exists(relay_db):
         return 0
-    conn = connect(relay_db)
+    conn = connect(relay_db, role="relay")
     moved = 0
     try:
         conn.execute("BEGIN IMMEDIATE")
