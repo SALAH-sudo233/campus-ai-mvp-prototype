@@ -72,6 +72,10 @@ def _qa_hits(context, materials, student=True):
             and hit.get("version") == current[hit["doc_id"]].get("version")]
 
 
+def _qa_refusal(response):
+    return response.strip().strip(" *。！!") in ("资料不足", QA_INSUFFICIENT.rstrip("。"))
+
+
 def _qa_citations_valid(response, count):
     # Recognize grouped citations and inclusive ranges without expanding them.
     prose = re.sub(r"```[\s\S]*?```|`[^`\n]*`", "", response)
@@ -88,7 +92,7 @@ def _qa_citations_valid(response, count):
             start, end = int(match[1]), int(match[2] or match[1])
             if not 1 <= start <= end <= count:
                 return False
-    return found or response.strip().rstrip("。！!") in ("资料不足", QA_INSUFFICIENT.rstrip("。"))
+    return found or _qa_refusal(response)
 
 
 class LocalError(Exception):
@@ -546,8 +550,11 @@ class LocalClient:
                         state["qa_start"] = len(state["dialogue"])
                 else:
                     state["qa_bound"] = False
-                usable_prior = sources and any(t["role"] == "assistant" and t["content"].strip()
-                                               for t in prior)
+                # A refusal, an interrupted turn or a citation outside the
+                # retained 2,000 characters cannot substantiate a follow-up.
+                usable_prior = bool(sources and prior and prior[-1]["role"] == "assistant"
+                                    and not _qa_refusal(prior[-1]["content"])
+                                    and _qa_citations_valid(prior[-1]["content"], len(sources)))
                 if qa_new and not context.get("hits") and not usable_prior:
                     self.store.save_session(kind, course_id, state)
                     return {"ok": True, "model": None, "response_text": QA_INSUFFICIENT,
@@ -638,6 +645,10 @@ class LocalClient:
                 if qa_discarded:
                     response = "资料版本或可见范围已变化，请重新提问。"
                     state.update(qa_scope=_qa_scope(latest), qa_start=len(state["dialogue"]), qa_sources=[])
+                elif qa_new and (result.get("timed_out") or result.get("exit_code") != 0
+                                 or result.get("reason_kind") in ("error", "failed", "cancelled")):
+                    response = "本轮未获得完整回答，请重新提问。"
+                    qa_discarded = True
                 elif qa_new and not _qa_citations_valid(response, len(sources)):
                     response = "回答引用无法通过校验，请重新提问。"
                     qa_discarded = True
@@ -646,8 +657,8 @@ class LocalClient:
                     response = "本轮未获得有效回答，请重新提问。"
                     qa_discarded = True
                 else:
-                    state["qa_sources"] = sources
-                    state["qa_bound"] = qa_new
+                    state["qa_sources"] = [] if _qa_refusal(response) else sources
+                    state["qa_bound"] = qa_new and not _qa_refusal(response)
             if kind == "qa" and response.strip() and not qa_discarded:
                 self._queue(state, "qa-log", {"course_id": course_id, "request_id": request_id,
                     "question": dsh_kernel._scrub(_redact(message[:2000], self.platform.token, member_key)),

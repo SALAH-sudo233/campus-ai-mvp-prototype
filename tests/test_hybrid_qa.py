@@ -198,6 +198,26 @@ class HybridQATests(unittest.TestCase):
         self.assertTrue(self.run_qa()["ok"])
         self.assertEqual(len(self.reports("usage")), 1)
 
+    def test_pure_refusal_does_not_authorize_a_followup_without_hits(self):
+        self.run_qa("有依据的第一问")
+        self.answer = "资料不足。"
+        self.assertTrue(self.run_qa("第二问")["ok"])
+        self.platform.context["hits"] = []
+        self.answer = "无根据的回答 [1]。"
+        result = self.run_qa("继续")
+        self.assertEqual(result["reason_kind"], "insufficient_evidence")
+        self.assertNotIn("无根据", result["response_text"])
+        self.assertEqual(self.runner.call_count, 2)
+        self.assertEqual(len(self.reports("usage")), 2)
+        self.assertEqual(len(self.reports("qa-log")), 2)
+
+    def test_truncated_citation_is_not_available_to_empty_followup(self):
+        self.answer = "结论" * 1100 + " [1]。"
+        self.assertTrue(self.run_qa()["ok"])
+        self.platform.context["hits"] = []
+        self.assertEqual(self.run_qa("继续")["reason_kind"], "insufficient_evidence")
+        self.assertEqual(self.runner.call_count, 1)
+
     def test_prior_numbers_never_rebound_to_a_different_handout(self):
         self.platform.materials.append(dict(self.platform.materials[0], id="d2"))
         first = self.run_qa("第一问")
@@ -299,6 +319,8 @@ class HybridQATests(unittest.TestCase):
         self.assertFalse(result["ok"])
         self.assertTrue(result["timed_out"])
         self.assertEqual(len(self.reports("usage")), 1)
+        self.assertFalse(self.reports("qa-log"))
+        self.assertFalse(self.state()["dialogue"])
 
     def test_missing_member_key_never_invokes_model_or_creates_usage(self):
         self.key_provider.side_effect = LocalError("missing_member_key", 401)
