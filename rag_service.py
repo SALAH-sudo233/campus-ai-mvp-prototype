@@ -71,13 +71,18 @@ def _pseudo_embed(text: str) -> np.ndarray:
     return vec / norm if norm > 0 else vec
 
 
+class _NoEmbeddingRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
 def _request_embedding(text: str, model: str, key: str, base_url: str) -> np.ndarray | None:
     payload = json.dumps({"model": model, "input": text}).encode("utf-8")
     req = urllib.request.Request(
         base_url.rstrip("/") + "/embeddings", data=payload,
         headers={"Authorization": "Bearer " + key, "Content-Type": "application/json"})
     try:
-        with urllib.request.urlopen(req, timeout=30) as resp:
+        with urllib.request.build_opener(_NoEmbeddingRedirect()).open(req, timeout=30) as resp:
             data = json.loads(resp.read().decode("utf-8"))
         vec = np.asarray(data["data"][0]["embedding"], dtype=np.float32)
         if vec.ndim != 1 or not vec.size or not np.isfinite(vec).all():
