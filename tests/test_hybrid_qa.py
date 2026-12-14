@@ -259,10 +259,25 @@ class HybridQATests(unittest.TestCase):
     def test_flush_rechecks_log_after_usage_delivery_revokes_access(self):
         self.platform.on_usage = lambda: self.platform.materials.clear()
         result = self.run_qa()
-        self.assertTrue(result["ok"])
-        self.assertEqual(len(self.reports("usage")), 1)
-        self.assertFalse(self.reports("qa-log"))
+        self.assert_charged_without_log(result)
+        self.assertNotIn("sources", result)
+        self.assertNotIn("先处理栈顶", result["response_text"])
         self.assertFalse(self.state()["pending"])
+
+    def test_recheck_before_showing_answer_after_log(self):
+        def check(number):
+            return {"materials": [] if number == 4 else copy.deepcopy(self.platform.materials)}
+        self.platform.on_materials = check
+        result = self.run_qa()
+        self.assertFalse(result["ok"])
+        self.assertNotIn("sources", result)
+        self.assertNotIn("先处理栈顶", result["response_text"])
+        self.assertFalse(self.state()["dialogue"])
+        self.assertEqual(len(self.reports("usage")), 1)
+
+    def test_reference_attached_to_english_word(self):
+        self.answer = "队列采用 FIFO[2]，对照栈 [1]。"
+        self.assert_charged_without_log(self.run_qa())
 
     def test_failed_usage_is_retained_and_retry_does_not_upload_revoked_log(self):
         self.platform.fail_usage = True
