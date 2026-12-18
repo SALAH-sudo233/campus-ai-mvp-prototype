@@ -66,6 +66,8 @@ STATIC_FILES = {"/", "/index.html", "/overview.html", "/student-portal.html",
                 "/coursework/api.js", "/coursework/live.js", "/coursework/live.css",
                 "/coursework/review.js", "/coursework/review.css",
                 "/coursework/materials.js", "/coursework/materials.css",
+                "/token-platform", "/token-platform/", "/token-platform/index.html",
+                "/token-platform/styles.css", "/token-platform/data.js", "/token-platform/app.js",
                 "/tailwindcss.min.js",
                 "/admin", "/admin.html", "/teacher", "/teacher.html",
                 "/import", "/import.html", "/gallery", "/gallery.html", "/app.js", "/admin.js",
@@ -1792,6 +1794,13 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 return
             if path == "/coursework/":
                 self.path = "/coursework/index.html"
+            if path == "/token-platform":
+                self.send_response(302)
+                self.send_header("Location", "token-platform/")
+                self.end_headers()
+                return
+            if path == "/token-platform/":
+                self.path = "/token-platform/index.html"
             if path == "/admin":
                 self.path = "/admin.html"
             if path == "/teacher":

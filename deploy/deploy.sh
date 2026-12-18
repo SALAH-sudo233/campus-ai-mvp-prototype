@@ -61,6 +61,14 @@ if [ -d "${SRC_DIR}/coursework" ]; then
     [ -f "${asset}" ] && install -o "${SERVICE_USER}" -g "${SERVICE_USER}" -m 0640 "${asset}" "${APP_DIR}/coursework/$(basename "${asset}")"
   done
 fi
+if [ -d "${SRC_DIR}/token-platform" ]; then
+  mkdir -p "${APP_DIR}/token-platform"
+  chown "${SERVICE_USER}:${SERVICE_USER}" "${APP_DIR}/token-platform"
+  chmod 0750 "${APP_DIR}/token-platform"
+  for asset in "${SRC_DIR}"/token-platform/*; do
+    [ -f "${asset}" ] && install -o "${SERVICE_USER}" -g "${SERVICE_USER}" -m 0640 "${asset}" "${APP_DIR}/token-platform/$(basename "${asset}")"
+  done
+fi
 
 echo "==> 3/5 准备配置目录 ${CONF_DIR} 和数据目录 ${DATA_DIR}"
 mkdir -p "${CONF_DIR}" "${DATA_DIR}"
