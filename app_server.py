@@ -36,6 +36,7 @@ import portal_service
 import relay
 import rewards_service
 import roster
+import tp_service
 import works_service
 from identity import normalize_identity, owner_ref_of
 
@@ -91,6 +92,7 @@ def setup():
         migrate.migrate_assignments(conn_migrate)
         migrate.migrate_rag(conn_migrate)
         migrate.migrate_courses(conn_migrate)
+        tp_service.ensure_tables(conn_migrate)
         if not COURSEWORK_DEMO:
             teaching_api.migrate(conn_migrate)
         elif conn_migrate.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='teacher_qualifications'").fetchone():
@@ -1222,12 +1224,12 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self._send(400, {"error": str(exc)})
         raise exc
 
-    def _body(self):
+    def _body(self, limit=MAX_JSON_BODY):
         try:
             length = int(self.headers.get("Content-Length", 0))
         except ValueError:
             return {}
-        if length > MAX_JSON_BODY:
+        if length <= 0 or length > limit:
             return {}
         raw = self.rfile.read(length) if length else b"{}"
         try:
@@ -1235,6 +1237,177 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         except json.JSONDecodeError:
             return {}
         return data if isinstance(data, dict) else {}
+
+    def _tp_user(self, expected_role=None):
+        user = tp_service.require_tp_user(db, token_digest, _bearer(self.headers), expected_role=expected_role)
+        self._audit_principal = {"user_id": user["id"], "role": "tp_" + user["role"], "org_id": None}
+        return user
+
+    def _handle_tp_get(self, path):
+        if path == "/api/tp/v1/config":
+            self._send(200, tp_service.public_config(self.headers))
+            return True
+        if path == "/api/tp/v1/me":
+            self._send(*tp_service.get_me(db, token_digest, _bearer(self.headers)))
+            return True
+        if path == "/api/tp/v1/teacher/bootstrap":
+            teacher = self._tp_user("teacher")
+            self._send(*tp_service.teacher_bootstrap(db, RELAY_DB, teacher, self.headers))
+            return True
+        if path == "/api/tp/v1/teacher/pool/ledger.csv":
+            teacher = self._tp_user("teacher")
+            csv_bytes, fname = tp_service.teacher_export_ledger_csv(db, teacher)
+            self._send_csv(200, csv_bytes, fname)
+            return True
+        match = re.match(r"^/api/tp/v1/teacher/classes/([^/]+)/export\.csv$", path)
+        if match:
+            teacher = self._tp_user("teacher")
+            csv_bytes, fname = tp_service.teacher_export_class_csv(db, teacher, urllib.parse.unquote(match.group(1)))
+            self._send_csv(200, csv_bytes, fname)
+            return True
+        match = re.match(r"^/api/tp/v1/teacher/classes/([^/]+)/members/([^/]+)$", path)
+        if match:
+            teacher = self._tp_user("teacher")
+            self._send(*tp_service.teacher_get_member_detail(
+                db, RELAY_DB, teacher, urllib.parse.unquote(match.group(1)), urllib.parse.unquote(match.group(2))
+            ))
+            return True
+        match = re.match(r"^/api/tp/v1/teacher/classes/([^/]+)$", path)
+        if match:
+            teacher = self._tp_user("teacher")
+            self._send(*tp_service.teacher_get_class(db, RELAY_DB, teacher, urllib.parse.unquote(match.group(1))))
+            return True
+        if path == "/api/tp/v1/student/bootstrap":
+            student = self._tp_user("student")
+            self._send(*tp_service.student_bootstrap(db, RELAY_DB, student, self.headers))
+            return True
+        match = re.match(r"^/api/tp/v1/student/courses/([^/]+)$", path)
+        if match:
+            student = self._tp_user("student")
+            self._send(*tp_service.student_get_course(
+                db, RELAY_DB, student, urllib.parse.unquote(match.group(1)), self.headers
+            ))
+            return True
+        if path == "/api/tp/v1/admin/applications":
+            principal = self._require_admin()
+            self._send(*tp_service.admin_list_applications(db, principal))
+            return True
+        return False
+
+    def _handle_tp_post(self, path):
+        if path == "/api/tp/v1/teacher/register":
+            self._send(*tp_service.teacher_register(db, LOCK, hash_password, token_digest, self._body()))
+            return True
+        if path == "/api/tp/v1/teacher/login":
+            self._send(*tp_service.teacher_login(db, LOCK, hash_password, token_digest, self._body()))
+            return True
+        if path == "/api/tp/v1/student/register":
+            self._send(*tp_service.student_register(db, LOCK, hash_password, token_digest, self._body()))
+            return True
+        if path == "/api/tp/v1/student/login":
+            self._send(*tp_service.student_login(db, LOCK, hash_password, token_digest, self._body()))
+            return True
+        if path == "/api/tp/v1/logout":
+            self._send(*tp_service.logout(db, LOCK, token_digest, _bearer(self.headers)))
+            return True
+        if path == "/api/tp/v1/teacher/pool/applications":
+            teacher = self._tp_user("teacher")
+            self._send(*tp_service.teacher_apply_pool(db, LOCK, teacher, self._body()))
+            return True
+        match = re.match(r"^/api/tp/v1/teacher/pool/applications/([^/]+)/demo-approve$", path)
+        if match:
+            teacher = self._tp_user("teacher")
+            self._send(*tp_service.teacher_demo_approve_application(
+                db, LOCK, teacher, urllib.parse.unquote(match.group(1))
+            ))
+            return True
+        if path == "/api/tp/v1/teacher/classes":
+            teacher = self._tp_user("teacher")
+            self._send(*tp_service.teacher_create_class(db, LOCK, teacher, self._body()))
+            return True
+        match = re.match(r"^/api/tp/v1/teacher/classes/([^/]+)/roster/import$", path)
+        if match:
+            teacher = self._tp_user("teacher")
+            self._send(*tp_service.teacher_import_roster(
+                db, LOCK, teacher, urllib.parse.unquote(match.group(1)), self._body(limit=2 * 1024 * 1024)
+            ))
+            return True
+        match = re.match(r"^/api/tp/v1/teacher/classes/([^/]+)/quota/batch-align$", path)
+        if match:
+            teacher = self._tp_user("teacher")
+            self._send(*tp_service.teacher_batch_align(
+                db, LOCK, RELAY_DB, teacher, urllib.parse.unquote(match.group(1)), self._body()
+            ))
+            return True
+        match = re.match(r"^/api/tp/v1/teacher/classes/([^/]+)/quota/lab-reward$", path)
+        if match:
+            teacher = self._tp_user("teacher")
+            self._send(*tp_service.teacher_lab_reward(
+                db, LOCK, RELAY_DB, teacher, urllib.parse.unquote(match.group(1)), self._body()
+            ))
+            return True
+        match = re.match(r"^/api/tp/v1/teacher/classes/([^/]+)/members/([^/]+)/adjust$", path)
+        if match:
+            teacher = self._tp_user("teacher")
+            self._send(*tp_service.teacher_adjust_member(
+                db, LOCK, RELAY_DB, teacher,
+                urllib.parse.unquote(match.group(1)), urllib.parse.unquote(match.group(2)), self._body()
+            ))
+            return True
+        match = re.match(r"^/api/tp/v1/teacher/classes/([^/]+)/members/([^/]+)/reclaim-unclaimed$", path)
+        if match:
+            teacher = self._tp_user("teacher")
+            self._send(*tp_service.teacher_reclaim_unclaimed(
+                db, LOCK, teacher,
+                urllib.parse.unquote(match.group(1)), urllib.parse.unquote(match.group(2)), self._body()
+            ))
+            return True
+        match = re.match(r"^/api/tp/v1/teacher/classes/([^/]+)/members/([^/]+)/toggle-pause$", path)
+        if match:
+            teacher = self._tp_user("teacher")
+            self._send(*tp_service.teacher_toggle_pause(
+                db, LOCK, RELAY_DB, teacher,
+                urllib.parse.unquote(match.group(1)), urllib.parse.unquote(match.group(2))
+            ))
+            return True
+        match = re.match(r"^/api/tp/v1/teacher/classes/([^/]+)/archive-settle$", path)
+        if match:
+            teacher = self._tp_user("teacher")
+            self._send(*tp_service.teacher_archive_settle(
+                db, LOCK, RELAY_DB, teacher, urllib.parse.unquote(match.group(1)), self._body()
+            ))
+            return True
+        if path == "/api/tp/v1/student/claim":
+            student = self._tp_user("student")
+            self._send(*tp_service.student_claim(db, LOCK, RELAY_DB, student, self._body()))
+            return True
+        match = re.match(r"^/api/tp/v1/student/courses/([^/]+)/key/reveal$", path)
+        if match:
+            student = self._tp_user("student")
+            self._send(*tp_service.student_reveal_key(
+                db, LOCK, RELAY_DB, student, urllib.parse.unquote(match.group(1))
+            ))
+            return True
+        match = re.match(r"^/api/tp/v1/student/courses/([^/]+)/key/rotate$", path)
+        if match:
+            student = self._tp_user("student")
+            self._send(*tp_service.student_rotate_key(
+                db, LOCK, RELAY_DB, student, urllib.parse.unquote(match.group(1)), self._body()
+            ))
+            return True
+        match = re.match(r"^/api/tp/v1/admin/applications/([^/]+)/(approve|reject)$", path)
+        if match:
+            principal = self._require_admin()
+            if match.group(2) == "approve":
+                self._send(*tp_service.admin_approve_application(
+                    db, LOCK, principal, urllib.parse.unquote(match.group(1)), self._body()
+                ))
+            else:
+                self._send(*tp_service.admin_reject_application(
+                    db, LOCK, principal, urllib.parse.unquote(match.group(1)), self._body()
+                ))
+            return True
+        return False
 
     def _raw(self, limit):
         try:
@@ -1365,6 +1538,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     return self._send(405, {"error": "请使用 POST"})
                 if path.startswith(("/api/assignment", "/api/qa/", "/api/courseware")) or path == "/assignment-workbench.html":
                     return self._send(410, {"error": "演示接口已停用，请进入课内工作台"})
+            if path.startswith("/api/tp/v1/") and self._handle_tp_get(path):
+                return
             if path == "/api/v1/config":
                 return self._send(200, portal_service.public_config(db, self.headers))
             if path == "/api/v1/public/square":
@@ -1835,6 +2010,13 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         parsed = urllib.parse.urlparse(self.path)
         path = parsed.path
         try:
+            match = re.match(r"^/api/tp/v1/teacher/classes/([^/]+)/guardrails$", path)
+            if match:
+                teacher = self._tp_user("teacher")
+                data = self._body()
+                return self._send(*tp_service.teacher_update_guardrails(
+                    db, LOCK, RELAY_DB, teacher, urllib.parse.unquote(match.group(1)), data
+                ))
             match = re.match(r"^/api/v1/admin/colleges/([^/]+)/policy$", path)
             if match:
                 principal = self._require_admin()
@@ -1922,6 +2104,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     return self._teaching(action)
                 if path.startswith(("/api/assignment", "/api/qa/", "/api/courseware")) or path == "/assignment-workbench.html":
                     return self._send(410, {"error": "演示接口已停用，请进入课内工作台"})
+            if path.startswith("/api/tp/v1/") and self._handle_tp_post(path):
+                return
             if path == "/api/v1/auth/email/send-code":
                 data = self._body()
                 return self._send(*auth_otp_service.send_code(
@@ -2614,6 +2798,17 @@ class Server(socketserver.ThreadingMixIn, http.server.HTTPServer):
     daemon_threads = True
 
 
+def _on_telemetry_tick():
+    try:
+        portal_service.evaluate_risk_and_daily_caps(db, LOCK, RELAY_DB)
+    except Exception:
+        pass
+    try:
+        tp_service.evaluate_daily_caps(db, RELAY_DB, lock=LOCK)
+    except Exception:
+        pass
+
+
 def main():
     setup()
     if relay_telemetry and callable(getattr(relay_telemetry, "start_background_sync", None)):
@@ -2625,7 +2820,7 @@ def main():
             RELAY_DB,
             interval_sec=max(5, interval),
             nginx_v1_log_path=os.environ.get("NGINX_V1_LOG_PATH"),
-            on_tick=lambda: portal_service.evaluate_risk_and_daily_caps(db, LOCK, RELAY_DB),
+            on_tick=_on_telemetry_tick,
         )
     port = int(os.environ.get("PORT", "8080"))
     host = os.environ.get("HOST", "127.0.0.1")
