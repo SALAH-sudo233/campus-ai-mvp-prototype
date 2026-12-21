@@ -187,12 +187,24 @@ class TpPlatformTests(unittest.TestCase):
             self.assertEqual(code, 200, adj)
             _assert_pool_invariants(self, server, tok_a)
 
-            # 模拟中转站消费：张三 500,000，李四极端流式超耗 950,000（高于 800,000）
+            # 模拟中转站实时 token used_quota 领先于 /api/log/ 遥测，验证缓存单调不回退
             with server.connect("relay") as rconn:
                 rkeys = rconn.execute("SELECT owner_ref, provider_token_id FROM relay_keys WHERE state='active'").fetchall()
                 by_ref = {r["owner_ref"]: int(r["provider_token_id"]) for r in rkeys}
             ref_s1 = tp_service.course_owner_ref_of(cid, "202401001")
             ref_s2 = tp_service.course_owner_ref_of(cid, "202401002")
+            with server.new_api.lock:
+                server.new_api.tokens[by_ref[ref_s1]]["used_quota"] = 123456
+                server.new_api.tokens[by_ref[ref_s1]]["remain_quota"] = 1500000 - 123456
+            code, sc1 = server.get(f"/api/tp/v1/student/courses/{cid}", token=s1_tok)
+            self.assertEqual(code, 200, sc1)
+            self.assertEqual(sc1["member"]["usedTokens"], 123456)
+            code, tc1 = server.get(f"/api/tp/v1/teacher/classes/{cid}", token=tok_a)
+            self.assertEqual(code, 200, tc1)
+            m1_row = [r for r in tc1["roster"] if r["id"] == m1_id][0]
+            self.assertEqual(m1_row["usedTokens"], 123456)
+
+            # 模拟中转站消费：张三 500,000，李四极端流式超耗 950,000（高于 800,000）
             with server.new_api.lock:
                 server.new_api.tokens[by_ref[ref_s1]]["used_quota"] = 500000
                 server.new_api.tokens[by_ref[ref_s1]]["remain_quota"] = 1000000

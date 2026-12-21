@@ -709,6 +709,19 @@ def _class_dict(cls_row, stats=None):
     return data
 
 
+def _update_member_telemetry_cache(conn, member_id, used_tokens, today_used, prompt_tokens,
+                                   completion_tokens, call_count, last_call_at):
+    u = max(0, int(used_tokens or 0))
+    conn.execute(
+        "UPDATE tp_class_members SET "
+        "used_tokens_cached = CASE WHEN ? > used_tokens_cached THEN ? ELSE used_tokens_cached END, "
+        "today_used_cached = ?, prompt_tokens_cached = ?, completion_tokens_cached = ?, "
+        "call_count_cached = ?, last_call_at = COALESCE(?, last_call_at) WHERE id = ?",
+        (u, u, max(0, int(today_used or 0)), max(0, int(prompt_tokens or 0)),
+         max(0, int(completion_tokens or 0)), max(0, int(call_count or 0)), last_call_at, member_id),
+    )
+
+
 def _sync_active_class_telemetry(db_fn, relay_db, class_rows):
     """从 Relay 批量拉取在开班级成员的实时用量并刷新本地缓存。"""
     active_cids = [c["id"] for c in class_rows if c["lifecycle"] == "active"]
@@ -756,12 +769,7 @@ def _sync_active_class_telemetry(db_fn, relay_db, class_rows):
         try:
             conn.execute("BEGIN IMMEDIATE")
             for uq, tq, pq, cq, cc, lca, mid in updates:
-                conn.execute(
-                    "UPDATE tp_class_members SET used_tokens_cached = ?, today_used_cached = ?, "
-                    "prompt_tokens_cached = ?, completion_tokens_cached = ?, call_count_cached = ?, "
-                    "last_call_at = COALESCE(?, last_call_at) WHERE id = ?",
-                    (uq, tq, pq, cq, cc, lca, mid),
-                )
+                _update_member_telemetry_cache(conn, mid, uq, tq, pq, cq, cc, lca)
             conn.execute("COMMIT")
         except BaseException:
             if conn.in_transaction:
@@ -1320,13 +1328,11 @@ def teacher_get_class(db_fn, relay_db, teacher_user, class_id):
             for m in members:
                 ot = per_owner.get(m["course_owner_ref"])
                 if ot:
-                    conn.execute(
-                        "UPDATE tp_class_members SET used_tokens_cached = ?, today_used_cached = ?, "
-                        "prompt_tokens_cached = ?, completion_tokens_cached = ?, call_count_cached = ?, "
-                        "last_call_at = COALESCE(?, last_call_at) WHERE id = ?",
-                        (int(ot.get("used_tokens") or 0), int(ot.get("today_used_tokens") or 0),
-                         int(ot.get("prompt_tokens_total") or 0), int(ot.get("completion_tokens_total") or 0),
-                         int(ot.get("call_count") or 0), ot.get("last_call_at"), m["id"]),
+                    _update_member_telemetry_cache(
+                        conn, m["id"],
+                        ot.get("used_tokens"), ot.get("today_used_tokens"),
+                        ot.get("prompt_tokens_total"), ot.get("completion_tokens_total"),
+                        ot.get("call_count"), ot.get("last_call_at"),
                     )
             members = conn.execute(
                 "SELECT * FROM tp_class_members WHERE class_id = ? ORDER BY created_at ASC", (class_id,)
@@ -2306,13 +2312,11 @@ def student_bootstrap(db_fn, relay_db, student_user, headers=None):
             for r in claimed_rows:
                 ot = tel_map.get(r["course_owner_ref"])
                 if ot and r["lifecycle"] == "active":
-                    conn.execute(
-                        "UPDATE tp_class_members SET used_tokens_cached = ?, today_used_cached = ?, "
-                        "prompt_tokens_cached = ?, completion_tokens_cached = ?, call_count_cached = ?, "
-                        "last_call_at = COALESCE(?, last_call_at) WHERE id = ?",
-                        (int(ot.get("used_tokens") or 0), int(ot.get("today_used_tokens") or 0),
-                         int(ot.get("prompt_tokens_total") or 0), int(ot.get("completion_tokens_total") or 0),
-                         int(ot.get("call_count") or 0), ot.get("last_call_at"), r["id"]),
+                    _update_member_telemetry_cache(
+                        conn, r["id"],
+                        ot.get("used_tokens"), ot.get("today_used_tokens"),
+                        ot.get("prompt_tokens_total"), ot.get("completion_tokens_total"),
+                        ot.get("call_count"), ot.get("last_call_at"),
                     )
             claimed_rows = conn.execute(
                 "SELECT m.*, c.course_name, c.class_name, c.term_label, c.claim_code, c.lifecycle, "
@@ -2514,26 +2518,28 @@ def student_get_course(db_fn, relay_db, student_user, class_id, headers=None):
         conn.close()
 
     owner_ref = row["course_owner_ref"]
+    sync_total_used = 0
     if row["lifecycle"] == "active" and row["status"] in ("active", "paused"):
         _telemetry_sync_once(relay_db)
         try:
-            _relay_sync_owner_quota(relay_db, owner_ref, int(row["total_quota"] or 0), desired_enabled=(row["status"] == "active"))
+            sres = _relay_sync_owner_quota(
+                relay_db, owner_ref, int(row["total_quota"] or 0), desired_enabled=(row["status"] == "active")
+            )
+            sync_total_used = int((sres or {}).get("total_used") or 0)
         except Exception:
             pass
     tel = _telemetry_get_course_member(relay_db, owner_ref, recent_limit=30)
     mu = _normalize_model_usage(tel.get("model_usage"))
+    effective_used = max(sync_total_used, int(tel.get("used_tokens") or 0))
 
     if row["lifecycle"] == "active":
         conn = db_fn()
         try:
             conn.execute("BEGIN IMMEDIATE")
-            conn.execute(
-                "UPDATE tp_class_members SET used_tokens_cached = ?, today_used_cached = ?, "
-                "prompt_tokens_cached = ?, completion_tokens_cached = ?, call_count_cached = ?, "
-                "last_call_at = COALESCE(?, last_call_at) WHERE id = ?",
-                (int(tel.get("used_tokens") or 0), int(tel.get("today_used_tokens") or 0),
-                 int(tel.get("prompt_tokens_total") or 0), int(tel.get("completion_tokens_total") or 0),
-                 int(tel.get("call_count") or 0), tel.get("last_call_at"), row["id"]),
+            _update_member_telemetry_cache(
+                conn, row["id"], effective_used,
+                tel.get("today_used_tokens"), tel.get("prompt_tokens_total"),
+                tel.get("completion_tokens_total"), tel.get("call_count"), tel.get("last_call_at"),
             )
             row = _require_student_course(conn, sid, class_id)
             quota_logs, _, _ = _member_quota_logs_formatted(conn, row["id"])
@@ -2885,13 +2891,10 @@ def evaluate_daily_caps(db_or_fn, relay_db, lock=None, now=None):
                 total_used = int(ot.get("used_tokens") or 0)
                 daily_limit = int(r["daily_limit_per_student"] or 0)
 
-                wconn.execute(
-                    "UPDATE tp_class_members SET used_tokens_cached = ?, today_used_cached = ?, "
-                    "prompt_tokens_cached = ?, completion_tokens_cached = ?, call_count_cached = ?, "
-                    "last_call_at = COALESCE(?, last_call_at) WHERE id = ?",
-                    (total_used, today_used, int(ot.get("prompt_tokens_total") or 0),
-                     int(ot.get("completion_tokens_total") or 0), int(ot.get("call_count") or 0),
-                     ot.get("last_call_at"), r["id"]),
+                _update_member_telemetry_cache(
+                    wconn, r["id"], total_used, today_used,
+                    ot.get("prompt_tokens_total"), ot.get("completion_tokens_total"),
+                    ot.get("call_count"), ot.get("last_call_at"),
                 )
 
                 fresh = wconn.execute(
