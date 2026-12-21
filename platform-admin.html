@@ -468,24 +468,57 @@
               </div>
             </div>
 
-            <!-- Sub 1: Approval Queue Table -->
-            <div id="qsub-approvals" class="adm-panel overflow-hidden text-xs">
-              <div class="overflow-x-auto">
-                <table class="w-full text-left border-collapse adm-table">
-                  <thead>
-                    <tr>
-                      <th class="px-4 py-2.5">审批单号</th>
-                      <th class="px-3 py-2.5">申请学院</th>
-                      <th class="px-3 py-2.5">申请追加</th>
-                      <th class="px-3 py-2.5">当前激励池余量</th>
-                      <th class="px-3 py-2.5">学院剩余总预算</th>
-                      <th class="px-3 py-2.5">近30天作品</th>
-                      <th class="px-3 py-2.5">申请事由</th>
-                      <th class="px-4 py-2.5 text-right">状态 / 操作</th>
-                    </tr>
-                  </thead>
-                  <tbody id="approvalsTableBody"></tbody>
-                </table>
+            <!-- Sub 1: Approval Queue Tables -->
+            <div id="qsub-approvals" class="space-y-4 text-xs">
+              <!-- Course Teacher Pool Expansion Applications -->
+              <div class="adm-panel overflow-hidden">
+                <div class="px-4 py-3 border-b border-[#E5E8F0] flex flex-wrap items-center justify-between gap-2">
+                  <div class="flex items-center gap-2">
+                    <h2 class="text-[13px] font-semibold text-[#1E2238]">课程教师算力总池扩容审批</h2>
+                    <span id="tpAppPendingBadge" class="adm-badge mono" style="background:var(--warn-soft); color:var(--warn);">待审 0 笔</span>
+                  </div>
+                  <button type="button" onclick="refreshTpApplicationsOnly()" class="adm-btn px-2.5 py-1 text-[11px]">↻ 刷新列表</button>
+                </div>
+                <div class="overflow-x-auto">
+                  <table class="w-full text-left border-collapse adm-table">
+                    <thead>
+                      <tr>
+                        <th class="px-4 py-2.5">申请单号 / 时间</th>
+                        <th class="px-3 py-2.5">申请教师 / 院系</th>
+                        <th class="px-3 py-2.5">申请追加额度</th>
+                        <th class="px-3 py-2.5">当前总池概况</th>
+                        <th class="px-3 py-2.5">申请用途说明</th>
+                        <th class="px-3 py-2.5">状态 / 备注</th>
+                        <th class="px-4 py-2.5 text-right">操作</th>
+                      </tr>
+                    </thead>
+                    <tbody id="tpApplicationsBody"></tbody>
+                  </table>
+                </div>
+              </div>
+
+              <!-- Legacy College Incentive Pool Topup Approvals -->
+              <div class="adm-panel overflow-hidden">
+                <div class="px-4 py-3 border-b border-[#E5E8F0] flex items-center justify-between">
+                  <h2 class="text-[13px] font-semibold text-[#1E2238]">学院激励池增池审批单</h2>
+                </div>
+                <div class="overflow-x-auto">
+                  <table class="w-full text-left border-collapse adm-table">
+                    <thead>
+                      <tr>
+                        <th class="px-4 py-2.5">审批单号</th>
+                        <th class="px-3 py-2.5">申请学院</th>
+                        <th class="px-3 py-2.5">申请追加</th>
+                        <th class="px-3 py-2.5">当前激励池余量</th>
+                        <th class="px-3 py-2.5">学院剩余总预算</th>
+                        <th class="px-3 py-2.5">近30天作品</th>
+                        <th class="px-3 py-2.5">申请事由</th>
+                        <th class="px-4 py-2.5 text-right">状态 / 操作</th>
+                      </tr>
+                    </thead>
+                    <tbody id="approvalsTableBody"></tbody>
+                  </table>
+                </div>
               </div>
             </div>
 
@@ -590,6 +623,24 @@
 
         </div>
       </main>
+    </div>
+  </div>
+
+  <!-- Reject Teacher Pool Application Modal -->
+  <div id="tpRejectModal" class="hidden fixed inset-0 z-50 drawer-backdrop flex items-center justify-center p-4" onclick="if(event.target===this) closeTpRejectModal()">
+    <div class="bg-white rounded-xl border border-[#E5E8F0] shadow-xl w-full max-w-md p-5 space-y-4 text-xs">
+      <div>
+        <h3 class="text-sm font-semibold" style="color:var(--coral);">驳回教师总池扩容申请</h3>
+        <p id="tpRejectTargetDesc" class="mt-1.5 leading-relaxed text-[#4E5569]"></p>
+      </div>
+      <div>
+        <label class="block font-medium text-[#4E5569] mb-1.5">驳回说明（将反馈给申请教师）</label>
+        <input id="tpRejectNoteInput" type="text" placeholder="例如：请补充本学期授课班级规模说明后重新提交" class="adm-input w-full px-3 py-2" />
+      </div>
+      <div class="flex justify-end gap-2 pt-1">
+        <button onclick="closeTpRejectModal()" class="adm-btn px-3.5 py-1.5">取消</button>
+        <button id="tpRejectConfirmBtn" onclick="confirmTpReject()" class="adm-btn-danger px-4 py-1.5">确认驳回</button>
+      </div>
     </div>
   </div>
 
@@ -713,6 +764,8 @@
     let talents = [];
     let colleges = [];
     let approvals = [];
+    let tpApplications = [];
+    let tpRejectTargetAppId = null;
     let risks = [];
     let auditLogs = [];
 
@@ -771,6 +824,7 @@
       risks = [];
       auditLogs = [];
       approvals = [];
+      tpApplications = [];
       showAdminAuthGate('');
       showToast('已退出平台管理端');
     }
@@ -787,7 +841,8 @@
       await Promise.all([
         loadAdminColleges(),
         loadAdminRiskAlerts(),
-        loadAdminAuditEvents()
+        loadAdminAuditEvents(),
+        loadTpApplications()
       ]);
       renderBadges();
       renderHeaderBar();
@@ -802,6 +857,43 @@
         renderRisks();
         renderAuditLogs();
       }
+    }
+
+    async function loadTpApplications() {
+      try {
+        const res = await adminApi.request('/api/tp/v1/admin/applications');
+        const raw = Array.isArray(res.applications) ? res.applications : [];
+        tpApplications = raw.map(a => ({
+          id: a.id || a.appId || '',
+          teacherId: a.teacherId || '',
+          teacherName: a.teacherName || (a.teacher && a.teacher.name) || a.teacherEmail || a.teacherId || '—',
+          teacherTitle: a.teacherTitle || (a.teacher && a.teacher.title) || '',
+          teacherSchool: a.teacherSchool || a.school || (a.teacher && a.teacher.school) || '',
+          teacherEmail: a.teacherEmail || (a.teacher && a.teacher.email) || '',
+          requestedTokens: Number(a.requestedTokens || 0),
+          reason: a.reason || '',
+          status: a.status || 'pending',
+          createdAt: formatAdminTime(a.createdAt),
+          approvedAt: formatAdminTime(a.approvedAt || a.reviewedAt),
+          reviewNote: a.reviewNote || '',
+          grantedTotal: a.grantedTotal !== undefined ? Number(a.grantedTotal) : (a.poolStats ? Number(a.poolStats.grantedTotal || 0) : null),
+          poolAvailable: a.poolAvailable !== undefined ? Number(a.poolAvailable) : (a.poolStats ? Number(a.poolStats.poolAvailable || 0) : null)
+        }));
+      } catch (err) {
+        if (err && err.status === 404) {
+          tpApplications = [];
+          return;
+        }
+        showToast(err.message || '加载课程教师总池扩容申请失败');
+      }
+    }
+
+    async function refreshTpApplicationsOnly() {
+      await loadTpApplications();
+      renderBadges();
+      renderHeaderBar();
+      renderTpApplications();
+      showToast('已刷新教师扩容申请列表');
     }
 
     async function loadAdminColleges() {
@@ -900,7 +992,7 @@
     }
 
     function renderHeaderBar() {
-      const pendApp = approvals.filter(a => a.status === 'pending').length;
+      const pendApp = approvals.filter(a => a.status === 'pending').length + tpApplications.filter(a => a.status === 'pending').length;
       const openRisks = risks.filter(r => r.status === 'open').length;
 
       let subCrumb = '';
@@ -983,7 +1075,7 @@
       document.getElementById('kpiBudgetUsedText').innerHTML = `${totalUsed.toFixed(1)}M <span class="text-xs font-normal text-[#848CA4]">/ ${totalCap.toFixed(0)}M</span>`;
       document.getElementById('kpiBudgetBar').style.width = Math.min(100, Number(pct)) + '%';
 
-      const pendApp = approvals.filter(a => a.status === 'pending').length;
+      const pendApp = approvals.filter(a => a.status === 'pending').length + tpApplications.filter(a => a.status === 'pending').length;
       document.getElementById('badgeApprovals').textContent = pendApp;
 
       const openRisks = risks.filter(r => r.status === 'open' || r.status === 'review' || r.riskStatus === 'frozen').length;
@@ -1260,8 +1352,125 @@
       ['approvals', 'policies'].forEach(k => document.getElementById('qsub-' + k).classList.toggle('hidden', k !== s));
       document.querySelectorAll('.qsub-btn').forEach(b => b.classList.toggle('active', b.dataset.qsub === s));
       renderHeaderBar();
-      if (s === 'approvals') renderApprovals();
+      if (s === 'approvals') {
+        renderTpApplications();
+        renderApprovals();
+      }
       if (s === 'policies') populatePolicySelect();
+    }
+
+    function renderTpApplications() {
+      const tbody = document.getElementById('tpApplicationsBody');
+      const badge = document.getElementById('tpAppPendingBadge');
+      if (!tbody) return;
+      const pendCnt = tpApplications.filter(a => a.status === 'pending').length;
+      if (badge) badge.textContent = `待审 ${pendCnt} 笔`;
+
+      if (!tpApplications.length) {
+        tbody.innerHTML = `<tr><td colspan="7" class="px-4 py-8 text-center text-[#848CA4]">暂无课程教师算力总池扩容申请</td></tr>`;
+        return;
+      }
+
+      tbody.innerHTML = tpApplications.map(a => {
+        const isPending = a.status === 'pending';
+        const isApproved = a.status === 'approved';
+        const statusBadge = isPending
+          ? `<span class="adm-badge" style="background:var(--warn-soft); color:var(--warn);">待审批</span>`
+          : isApproved
+            ? `<span class="adm-badge" style="background:var(--accent-soft); color:var(--accent-ink);">已入账</span>`
+            : `<span class="adm-badge" style="background:var(--coral-soft); color:var(--coral);">已驳回</span>`;
+
+        const poolInfo = (a.grantedTotal !== null || a.poolAvailable !== null)
+          ? `<div class="mono text-[11px] text-[#4E5569]">已获 ${PortalAPI.formatCompact(a.grantedTotal || 0)} · 可用 ${PortalAPI.formatCompact(a.poolAvailable || 0)}</div>`
+          : `<span class="text-[11px] text-[#848CA4]">—</span>`;
+
+        const actionHtml = isPending
+          ? `<div class="inline-flex items-center gap-1.5">
+               <button type="button" data-tp-app-id="${escHtml(a.id)}" class="adm-btn-primary px-2.5 py-1 text-[11px] js-tp-approve">通过（入账总池）</button>
+               <button type="button" data-tp-app-id="${escHtml(a.id)}" class="adm-btn px-2.5 py-1 text-[11px] js-tp-reject">驳回</button>
+             </div>`
+          : `<span class="text-[11px] text-[#848CA4]">${escHtml(a.approvedAt || '已处理')}</span>`;
+
+        return `
+          <tr>
+            <td class="px-4 py-3">
+              <div class="mono font-semibold text-[#1E2238]">${escHtml(a.id)}</div>
+              <div class="text-[11px] text-[#848CA4]">${escHtml(a.createdAt)}</div>
+            </td>
+            <td class="px-3 py-3">
+              <div class="font-medium text-[#1E2238]">${escHtml(a.teacherName)} ${a.teacherTitle ? `<span class="text-[11px] text-[#848CA4]">${escHtml(a.teacherTitle)}</span>` : ''}</div>
+              <div class="text-[11px] text-[#848CA4]">${escHtml(a.teacherSchool || a.teacherEmail || '')}</div>
+            </td>
+            <td class="px-3 py-3 mono font-semibold" style="color:var(--primary);">+${PortalAPI.formatNum(a.requestedTokens)}</td>
+            <td class="px-3 py-3">${poolInfo}</td>
+            <td class="px-3 py-3 text-[#4E5569] max-w-xs">${escHtml(a.reason)}</td>
+            <td class="px-3 py-3">
+              <div>${statusBadge}</div>
+              ${a.reviewNote ? `<div class="text-[11px] text-[#848CA4] mt-1">${escHtml(a.reviewNote)}</div>` : ''}
+            </td>
+            <td class="px-4 py-3 text-right whitespace-nowrap">${actionHtml}</td>
+          </tr>
+        `;
+      }).join('');
+
+      tbody.querySelectorAll('.js-tp-approve').forEach(btn => {
+        btn.addEventListener('click', () => approveTpApplication(btn.dataset.tpAppId, btn));
+      });
+      tbody.querySelectorAll('.js-tp-reject').forEach(btn => {
+        btn.addEventListener('click', () => openTpRejectModal(btn.dataset.tpAppId));
+      });
+    }
+
+    async function approveTpApplication(appId, btnEl) {
+      if (!appId) return;
+      if (btnEl) { btnEl.disabled = true; btnEl.textContent = '入账中...'; }
+      try {
+        await adminApi.request(`/api/tp/v1/admin/applications/${encodeURIComponent(appId)}/approve`, {
+          method: 'POST',
+          body: { reviewNote: '平台管理员审批通过入账' }
+        });
+        await refreshAllAdminData();
+        showToast(`申请单 ${appId} 已通过并入账教师算力总池`);
+      } catch (err) {
+        showToast(err.message || '审批通过失败');
+        if (btnEl) { btnEl.disabled = false; btnEl.textContent = '通过（入账总池）'; }
+      }
+    }
+
+    function openTpRejectModal(appId) {
+      const app = tpApplications.find(x => String(x.id) === String(appId));
+      if (!app) return;
+      tpRejectTargetAppId = app.id;
+      document.getElementById('tpRejectTargetDesc').textContent =
+        `申请单 ${app.id}：${app.teacherName} 申请追加 +${PortalAPI.formatNum(app.requestedTokens)} Token。`;
+      document.getElementById('tpRejectNoteInput').value = '';
+      document.getElementById('tpRejectModal').classList.remove('hidden');
+    }
+
+    function closeTpRejectModal() {
+      tpRejectTargetAppId = null;
+      document.getElementById('tpRejectModal').classList.add('hidden');
+    }
+
+    async function confirmTpReject() {
+      if (!tpRejectTargetAppId) return;
+      const appId = tpRejectTargetAppId;
+      const reviewNote = (document.getElementById('tpRejectNoteInput').value || '').trim() || '平台管理员暂予驳回';
+      const btn = document.getElementById('tpRejectConfirmBtn');
+      if (btn) { btn.disabled = true; btn.textContent = '提交中...'; }
+      try {
+        await adminApi.request(`/api/tp/v1/admin/applications/${encodeURIComponent(appId)}/reject`, {
+          method: 'POST',
+          body: { reviewNote }
+        });
+        closeTpRejectModal();
+        await refreshAllAdminData();
+        showToast(`已驳回申请单 ${appId}`);
+      } catch (err) {
+        showToast(err.message || '驳回申请失败');
+      } finally {
+        if (btn) { btn.disabled = false; btn.textContent = '确认驳回'; }
+      }
     }
 
     function renderApprovals() {
@@ -1280,26 +1489,33 @@
         return `
           <tr>
             <td class="px-4 py-3">
-              <div class="mono font-semibold text-[#1E2238]">${a.id}</div>
-              <div class="text-[11px] text-[#848CA4]">${a.time}</div>
+              <div class="mono font-semibold text-[#1E2238]">${escHtml(a.id)}</div>
+              <div class="text-[11px] text-[#848CA4]">${escHtml(a.time)}</div>
             </td>
-            <td class="px-3 py-3 font-medium text-[#1E2238]">${a.college}</td>
+            <td class="px-3 py-3 font-medium text-[#1E2238]">${escHtml(a.college)}</td>
             <td class="px-3 py-3 mono font-semibold" style="color:var(--primary);">+${(a.amount / 1000000).toFixed(0)}M</td>
-            <td class="px-3 py-3 mono text-[11px] text-[#4E5569]">${a.poolLeft}</td>
-            <td class="px-3 py-3 mono text-[#1E2238]">${a.budgetLeft}</td>
-            <td class="px-3 py-3 mono" style="color:var(--accent-ink);">${a.works30d} 件</td>
-            <td class="px-3 py-3 text-[#4E5569] max-w-xs">${a.reason}</td>
+            <td class="px-3 py-3 mono text-[11px] text-[#4E5569]">${escHtml(a.poolLeft)}</td>
+            <td class="px-3 py-3 mono text-[#1E2238]">${escHtml(a.budgetLeft)}</td>
+            <td class="px-3 py-3 mono" style="color:var(--accent-ink);">${escHtml(a.works30d)} 件</td>
+            <td class="px-3 py-3 text-[#4E5569] max-w-xs">${escHtml(a.reason)}</td>
             <td class="px-4 py-3 text-right whitespace-nowrap">
               ${a.status === 'pending' ? `
                 <div class="inline-flex items-center gap-1.5">
-                  <button onclick="openApproveModal('${a.id}')" class="adm-btn-primary px-2.5 py-1 text-[11px]">通过</button>
-                  <button onclick="rejectTopup('${a.id}')" class="adm-btn px-2.5 py-1 text-[11px]">驳回</button>
+                  <button type="button" data-legacy-app-id="${escHtml(a.id)}" class="adm-btn-primary px-2.5 py-1 text-[11px] js-legacy-approve">通过</button>
+                  <button type="button" data-legacy-app-id="${escHtml(a.id)}" class="adm-btn px-2.5 py-1 text-[11px] js-legacy-reject">驳回</button>
                 </div>
               ` : statusBadge}
             </td>
           </tr>
         `;
       }).join('');
+
+      tbody.querySelectorAll('.js-legacy-approve').forEach(btn => {
+        btn.addEventListener('click', () => openApproveModal(btn.dataset.legacyAppId));
+      });
+      tbody.querySelectorAll('.js-legacy-reject').forEach(btn => {
+        btn.addEventListener('click', () => rejectTopup(btn.dataset.legacyAppId));
+      });
     }
 
     function openApproveModal(id) {
@@ -1307,8 +1523,8 @@
       const a = approvals.find(x => x.id === id);
       if (!a) return;
       document.getElementById('approveSummaryBox').innerHTML = `
-        <div class="flex justify-between py-1"><span class="text-[#848CA4]">审批单号</span><span class="mono font-semibold text-[#1E2238]">${a.id}</span></div>
-        <div class="flex justify-between py-1"><span class="text-[#848CA4]">申请学院</span><span class="font-medium text-[#1E2238]">${a.college}</span></div>
+        <div class="flex justify-between py-1"><span class="text-[#848CA4]">审批单号</span><span class="mono font-semibold text-[#1E2238]">${escHtml(a.id)}</span></div>
+        <div class="flex justify-between py-1"><span class="text-[#848CA4]">申请学院</span><span class="font-medium text-[#1E2238]">${escHtml(a.college)}</span></div>
         <div class="flex justify-between py-1"><span class="text-[#848CA4]">追加额度</span><span class="mono font-semibold" style="color:var(--primary);">+${a.amount.toLocaleString('zh-CN')} Token</span></div>
       `;
       document.getElementById('approveModal').classList.remove('hidden');

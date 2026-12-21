@@ -1,30 +1,100 @@
 (function () {
   "use strict";
 
-  var rawSource = window.TEACHER_TOKEN_PLATFORM_DATA;
-  if (!rawSource) {
+  var IS_PROTO_DEBUG = (function () {
+    try {
+      return new URLSearchParams(window.location.search || "").get("proto_debug") === "1";
+    } catch (e) {
+      return false;
+    }
+  })();
+
+  var API_PREFIX = (function () {
+    var p = (window.location && window.location.pathname) || "";
+    return p === "/app" || p.startsWith("/app/") ? "/app" : "";
+  })();
+
+  var TEACHER_TOKEN_KEY = "tp_teacher_token";
+  var STUDENT_TOKEN_KEY = "tp_student_token";
+  var ACTIVE_ROLE_KEY = "tp_active_role";
+
+  var rawSource = IS_PROTO_DEBUG ? window.TEACHER_TOKEN_PLATFORM_DATA : null;
+  if (IS_PROTO_DEBUG && !rawSource) {
     document.getElementById("app-root").innerHTML =
-      '<div style="padding:40px;text-align:center;color:#DC2626;">未加载到数据文件 data.js</div>';
+      '<div style="padding:40px;text-align:center;color:#DC2626;">未加载到演示数据文件 data.js</div>';
     return;
   }
 
-  var db = JSON.parse(JSON.stringify(rawSource));
+  var db = IS_PROTO_DEBUG ? JSON.parse(JSON.stringify(rawSource)) : null;
+
+  var realState = {
+    booting: !IS_PROTO_DEBUG,
+    configLoaded: false,
+    configError: "",
+    config: {
+      relayBaseUrl: "",
+      allowedModels: ["deepseek-chat", "deepseek-reasoner"],
+      defaultTrialQuota: 5000000,
+      requireTeacherInviteCode: false,
+      allowDemoSelfApprove: false
+    },
+    teacher: null,
+    teacherRelayBaseUrl: "",
+    allowDemoSelfApprove: false,
+    poolStats: {
+      grantedTotal: 0,
+      activeAllocated: 0,
+      archivedConsumed: 0,
+      poolAvailable: 0
+    },
+    classes: [],
+    ledgerLogs: [],
+    quotaApplications: [],
+    classDetailsById: {},
+    classLoadingId: null,
+    student: null,
+    studentRelayBaseUrl: "",
+    claimedCourses: [],
+    pendingCourses: [],
+    studentCourseDetailsById: {},
+    studentCourseLoadingId: null,
+    busyAction: false
+  };
+
+  function getInitialRoleMode() {
+    try {
+      var qs = new URLSearchParams(window.location.search || "");
+      var r = qs.get("role");
+      if (r === "student" || r === "teacher") return r;
+    } catch (e) {}
+    if (!IS_PROTO_DEBUG) {
+      try {
+        var savedRole = window.localStorage ? window.localStorage.getItem(ACTIVE_ROLE_KEY) : "";
+        if (savedRole === "student" || savedRole === "teacher") return savedRole;
+      } catch (e) {}
+      if (getStoredToken("teacher")) return "teacher";
+      if (getStoredToken("student")) return "student";
+    }
+    return "teacher";
+  }
 
   var state = {
-    roleMode: "teacher",
-    immersive: false,
-    authView: false,
+    roleMode: getInitialRoleMode(),
+    immersive: !IS_PROTO_DEBUG,
+    authView: !IS_PROTO_DEBUG,
     authTab: "login",
     authForm: {
-      email: "mz.zhou@hust.edu.cn",
-      password: "demo",
+      email: IS_PROTO_DEBUG ? "mz.zhou@hust.edu.cn" : "",
+      password: IS_PROTO_DEBUG ? "demo" : "",
       regName: "",
       regTitle: "讲师",
       regSchool: "",
       regEmail: "",
-      regPassword: ""
+      regPassword: "",
+      regInviteCode: "",
+      error: ""
     },
-    currentTeacherId: "t_zhou",
+    currentTeacherId: IS_PROTO_DEBUG ? "t_zhou" : null,
     teacherNav: "classes",
     classListFilter: "all",
     openedClassId: null,
@@ -35,30 +105,32 @@
     poolTab: "logs",
     poolLogFilter: "all",
     studentState: {
-      authView: false,
+      authView: !IS_PROTO_DEBUG,
       authTab: "login",
       authForm: {
-        identity: "202401001",
-        password: "demo",
+        identity: IS_PROTO_DEBUG ? "202401001" : "",
+        password: IS_PROTO_DEBUG ? "demo" : "",
         regNo: "",
         regName: "",
         regSchool: "",
         regEmail: "",
-        regPassword: ""
+        regPassword: "",
+        error: ""
       },
-      currentStudentUserId: "suser_202401001",
-      selectedCourseId: "cls_se2401",
+      currentStudentUserId: IS_PROTO_DEBUG ? "suser_202401001" : null,
+      selectedCourseId: IS_PROTO_DEBUG ? "cls_se2401" : null,
       viewMode: "course",
       courseTab: "logs",
+      ephemeralPlainKeyByClassId: {},
       revealedKeyClassIds: {},
-      expandedSnippetClassIds: { cls_se2401: true },
+      expandedSnippetClassIds: IS_PROTO_DEBUG ? { cls_se2401: true } : {},
       snippetTabByClassId: {}
     },
     modal: null
   };
 
   /* ========================================================================
-     基础格式化与工具函数
+     基础格式化、Token 存储与网络请求工具
      ======================================================================== */
   function escapeHtml(val) {
     if (val === null || val === undefined) return "";
@@ -135,18 +207,25 @@
     return out;
   }
 
-  function generateApiKey(claimCode) {
+  function makeRequestId() {
+    if (window.crypto && typeof window.crypto.randomUUID === "function") {
+      return window.crypto.randomUUID();
+    }
+    return "req-" + Date.now().toString(36) + "-" + randomHex(8);
+  }
+
+  function generateDemoApiKey(claimCode) {
     var hex = randomHex(20);
     var prefix = (claimCode || "cls").toLowerCase().replace(/[^a-z0-9]/g, "");
-    var plain = "sk-hx-" + prefix + "-" + hex;
-    var masked = "sk-hx-****..." + hex.slice(-4);
+    var plain = "sk-demo-" + prefix + "-" + hex;
+    var masked = "sk-demo-****..." + hex.slice(-4);
     return { plain: plain, masked: masked };
   }
 
   function generateClaimCode() {
     var chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
     var existing = {};
-    db.classes.forEach(function (c) {
+    (db ? db.classes : realState.classes).forEach(function (c) {
       existing[c.claimCode] = true;
     });
     for (var attempt = 0; attempt < 50; attempt++) {
@@ -160,13 +239,24 @@
   }
 
   function buildZeroTrend14d() {
-    var base = [
-      "12-04", "12-05", "12-06", "12-07", "12-08", "12-09", "12-10",
-      "12-11", "12-12", "12-13", "12-14", "12-15", "12-16", "12-17"
-    ];
-    return base.map(function (date) {
-      return { date: date, prompt: 0, completion: 0, total: 0 };
-    });
+    if (IS_PROTO_DEBUG) {
+      var base = [
+        "12-04", "12-05", "12-06", "12-07", "12-08", "12-09", "12-10",
+        "12-11", "12-12", "12-13", "12-14", "12-15", "12-16", "12-17"
+      ];
+      return base.map(function (date) {
+        return { date: date, prompt: 0, completion: 0, total: 0 };
+      });
+    }
+    var out = [];
+    var now = new Date();
+    for (var i = 13; i >= 0; i--) {
+      var d = new Date(now.getTime() - i * 86400000);
+      var mm = String(d.getMonth() + 1).padStart(2, "0");
+      var dd = String(d.getDate()).padStart(2, "0");
+      out.push({ date: mm + "-" + dd, prompt: 0, completion: 0, total: 0 });
+    }
+    return out;
   }
 
   function buildZeroClassTrend14d() {
@@ -194,32 +284,50 @@
     }, 3400);
   }
 
-  function copyToClipboard(text, successMsg) {
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard.writeText(text).then(function () {
-        showToast(successMsg || "已复制到剪贴板", "success");
-      }).catch(function () {
-        fallbackCopy(text, successMsg);
-      });
-    } else {
-      fallbackCopy(text, successMsg);
-    }
+  function fallbackCopy(text) {
+    return new Promise(function (resolve, reject) {
+      try {
+        var ta = document.createElement("textarea");
+        ta.value = text;
+        ta.setAttribute("readonly", "readonly");
+        ta.style.position = "fixed";
+        ta.style.top = "-9999px";
+        ta.style.left = "-9999px";
+        document.body.appendChild(ta);
+        ta.focus();
+        ta.select();
+        ta.setSelectionRange(0, text.length);
+        var ok = document.execCommand("copy");
+        document.body.removeChild(ta);
+        if (ok) resolve();
+        else reject(new Error("copy_failed"));
+      } catch (err) {
+        reject(err);
+      }
+    });
   }
 
-  function fallbackCopy(text, successMsg) {
-    var ta = document.createElement("textarea");
-    ta.value = text;
-    ta.style.position = "fixed";
-    ta.style.left = "-9999px";
-    document.body.appendChild(ta);
-    ta.select();
-    try {
-      document.execCommand("copy");
-      showToast(successMsg || "已复制到剪贴板", "success");
-    } catch (e) {
-      showToast("复制失败，请手动选中复制", "warn");
+  function copyToClipboard(text, successMsg) {
+    var str = String(text === null || text === undefined ? "" : text);
+    var p;
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+      p = navigator.clipboard.writeText(str).catch(function () {
+        return fallbackCopy(str);
+      });
+    } else {
+      p = fallbackCopy(str);
     }
-    document.body.removeChild(ta);
+    return p.then(function () {
+      if (successMsg !== null) {
+        showToast(successMsg || "已复制到剪贴板", "success");
+      }
+      return true;
+    }).catch(function () {
+      if (successMsg !== null) {
+        showToast("复制失败，请手动选中复制", "warn");
+      }
+      return false;
+    });
   }
 
   function downloadCsv(filename, rows) {
@@ -246,10 +354,533 @@
     }, 1000);
   }
 
+  function getTokenStorageKey(role) {
+    return role === "student" ? STUDENT_TOKEN_KEY : TEACHER_TOKEN_KEY;
+  }
+
+  function getStoredToken(role) {
+    var key = getTokenStorageKey(role);
+    try {
+      var lVal = window.localStorage ? window.localStorage.getItem(key) : "";
+      if (lVal) return lVal;
+      var sVal = window.sessionStorage ? window.sessionStorage.getItem(key) : "";
+      return sVal || "";
+    } catch (e) {
+      return "";
+    }
+  }
+
+  function setStoredToken(role, token) {
+    var key = getTokenStorageKey(role);
+    clearStoredToken(role);
+    if (!token) return;
+    try {
+      if (window.localStorage) window.localStorage.setItem(key, token);
+      else if (window.sessionStorage) window.sessionStorage.setItem(key, token);
+    } catch (e) {}
+  }
+
+  function clearStoredToken(role) {
+    var key = getTokenStorageKey(role);
+    try {
+      if (window.localStorage) window.localStorage.removeItem(key);
+    } catch (e) {}
+    try {
+      if (window.sessionStorage) window.sessionStorage.removeItem(key);
+    } catch (e) {}
+  }
+
+  function saveActiveRole(role) {
+    try {
+      if (window.localStorage) window.localStorage.setItem(ACTIVE_ROLE_KEY, role);
+    } catch (e) {}
+  }
+
+  function tpRequest(path, options) {
+    var opts = options || {};
+    var role = opts.role || state.roleMode || "teacher";
+    var useAuth = opts.auth !== false;
+    var url = API_PREFIX + path;
+    var headers = {};
+    if (opts.headers) {
+      Object.keys(opts.headers).forEach(function (k) {
+        headers[k] = opts.headers[k];
+      });
+    }
+    var body = opts.body;
+    if (body !== undefined && body !== null && typeof body !== "string") {
+      headers["Content-Type"] = "application/json";
+      body = JSON.stringify(body);
+    }
+    if (useAuth) {
+      var tok = getStoredToken(role);
+      if (tok) headers.Authorization = "Bearer " + tok;
+    }
+
+    return fetch(url, {
+      method: opts.method || "GET",
+      headers: headers,
+      body: body
+    }).then(function (resp) {
+      return resp.json().catch(function () {
+        return {};
+      }).then(function (data) {
+        if (!resp.ok) {
+          if (resp.status === 401 && useAuth) {
+            clearStoredToken(role);
+            if (role === "teacher") {
+              realState.teacher = null;
+              realState.classes = [];
+              realState.ledgerLogs = [];
+              realState.quotaApplications = [];
+              realState.classDetailsById = {};
+              state.authView = true;
+            } else {
+              realState.student = null;
+              realState.claimedCourses = [];
+              realState.pendingCourses = [];
+              realState.studentCourseDetailsById = {};
+              state.studentState.authView = true;
+              state.studentState.ephemeralPlainKeyByClassId = {};
+              state.studentState.revealedKeyClassIds = {};
+            }
+            if (!opts.silentAuthError) {
+              renderApp();
+            }
+          }
+          var msg = (data && (data.error || data.message)) || ("请求失败 (" + resp.status + ")");
+          var err = new Error(msg);
+          err.status = resp.status;
+          err.data = data;
+          throw err;
+        }
+        return data;
+      });
+    });
+  }
+
   /* ========================================================================
-     数据查询与 V3 算力总池 4 项资金恒等式计算
+     真实接口数据标准化映射
+     ======================================================================== */
+  function getModelMeta(modelId) {
+    if (modelId === "deepseek-chat") {
+      return { id: "deepseek-chat", label: "DeepSeek-V3（日常编码 / 实验主力）", short: "DeepSeek-V3" };
+    }
+    if (modelId === "deepseek-reasoner") {
+      return { id: "deepseek-reasoner", label: "DeepSeek-R1（复杂算法 / 深度推理）", short: "DeepSeek-R1" };
+    }
+    return { id: String(modelId || ""), label: String(modelId || ""), short: String(modelId || "") };
+  }
+
+  function normalizeAllowedModels(list) {
+    var raw = Array.isArray(list) && list.length ? list : ["deepseek-chat", "deepseek-reasoner"];
+    return raw.map(function (item) {
+      if (item && typeof item === "object") {
+        var mid = item.id || item.model || "";
+        var meta = getModelMeta(mid);
+        return {
+          id: mid,
+          label: item.label || meta.label,
+          short: item.short || meta.short,
+          badge: item.badge || ""
+        };
+      }
+      return getModelMeta(item);
+    }).filter(function (m) { return !!m.id; });
+  }
+
+  function getSupportedModels() {
+    if (IS_PROTO_DEBUG) {
+      return normalizeAllowedModels(db.platformConfig.supportedModels);
+    }
+    return normalizeAllowedModels(realState.config.allowedModels);
+  }
+
+  function getSupportedModelIds() {
+    return getSupportedModels().map(function (m) { return m.id; });
+  }
+
+  function getModelShort(modelId) {
+    return getModelMeta(modelId).short;
+  }
+
+  function getRelayBaseUrl() {
+    if (IS_PROTO_DEBUG) {
+      return db.platformConfig.apiBaseUrl;
+    }
+    var url = "";
+    if (state.roleMode === "student") {
+      url = realState.studentRelayBaseUrl || realState.config.relayBaseUrl;
+    } else {
+      url = realState.teacherRelayBaseUrl || realState.config.relayBaseUrl;
+    }
+    if (!url) {
+      url = (window.location ? window.location.origin : "") + "/v1";
+    }
+    return url;
+  }
+
+  function getPlatformConfig() {
+    if (IS_PROTO_DEBUG) return db.platformConfig;
+    return {
+      productName: "课程算力管理平台",
+      teacherAppName: "教师端 · 课程 Token 管理后台",
+      studentAppName: "学生端 · 额度认领与用量中心",
+      brandWatermark: "Powered by 浣溪 Labs",
+      defaultTrialQuota: Number(realState.config.defaultTrialQuota) || 5000000,
+      apiBaseUrl: getRelayBaseUrl(),
+      requireTeacherInviteCode: !!realState.config.requireTeacherInviteCode,
+      allowDemoSelfApprove: realState.teacher ? !!realState.allowDemoSelfApprove : !!realState.config.allowDemoSelfApprove,
+      quotaRefHint: "经验参考：基础编程实验课约 70 万 Token/人/学期，软件工程或综合课设约 1,000 万 Token/人/学期。",
+      supportedModels: getSupportedModels()
+    };
+  }
+
+  function normalizeModelUsage(raw) {
+    var out = {};
+    if (Array.isArray(raw)) {
+      raw.forEach(function (item) {
+        if (!item) return;
+        var key = item.model || item.id || item.name;
+        if (key) {
+          out[key] = (Number(out[key]) || 0) + (Number(item.tokens !== undefined ? item.tokens : (item.totalTokens || 0)) || 0);
+        }
+      });
+      return out;
+    }
+    if (raw && typeof raw === "object") {
+      Object.keys(raw).forEach(function (k) {
+        out[k] = Number(raw[k]) || 0;
+      });
+    }
+    return out;
+  }
+
+  function normalizeTrend14d(list) {
+    if (!Array.isArray(list) || list.length === 0) return buildZeroTrend14d();
+    return list.map(function (d) {
+      var p = Number(d.prompt !== undefined ? d.prompt : (d.promptTokens || 0)) || 0;
+      var c = Number(d.completion !== undefined ? d.completion : (d.completionTokens || 0)) || 0;
+      var t = Number(d.total !== undefined ? d.total : (d.totalTokens !== undefined ? d.totalTokens : p + c)) || 0;
+      return {
+        date: String(d.date || ""),
+        prompt: p,
+        completion: c,
+        total: t,
+        activeStudents: Number(d.activeStudents || 0),
+        calls: Number(d.calls || 0)
+      };
+    });
+  }
+
+  function normalizeClassObj(c) {
+    if (!c) return null;
+    return {
+      id: c.id || c.classId,
+      teacherId: c.teacherId || (realState.teacher && realState.teacher.id) || "",
+      className: c.className || "",
+      courseName: c.courseName || "",
+      termTag: c.termTag || c.termLabel || "",
+      claimCode: c.claimCode || "",
+      lifecycle: c.lifecycle || "active",
+      suggestedPerStudent: Number(c.suggestedPerStudent || 0),
+      dailyLimitPerStudent: Number(c.dailyLimitPerStudent || 0),
+      lowBalanceWarnPct: Number(c.lowBalanceWarnPct || 15),
+      allowedModels: Array.isArray(c.allowedModels) && c.allowedModels.length ? c.allowedModels.slice() : getSupportedModelIds(),
+      createdAt: c.createdAt || "",
+      archivedAt: c.archivedAt || null,
+      originalAllocatedBeforeArchive: c.originalAllocatedBeforeArchive !== undefined
+        ? c.originalAllocatedBeforeArchive
+        : (c.originalAllocated !== undefined ? c.originalAllocated : null),
+      reclaimedOnArchive: c.reclaimedOnArchive !== undefined
+        ? c.reclaimedOnArchive
+        : (c.reclaimedTotal !== undefined ? c.reclaimedTotal : null),
+      stats: c.stats || null,
+      allocated: c.allocated !== undefined ? Number(c.allocated) : undefined,
+      used: c.used !== undefined ? Number(c.used) : undefined,
+      totalStudents: c.totalStudents !== undefined ? Number(c.totalStudents) : undefined,
+      claimedCount: c.claimedCount !== undefined ? Number(c.claimedCount) : undefined,
+      pendingCount: c.pendingCount !== undefined ? Number(c.pendingCount) : undefined,
+      zeroQuotaCount: c.zeroQuotaCount !== undefined ? Number(c.zeroQuotaCount) : undefined,
+      zeroUsedCount: c.zeroUsedCount !== undefined ? Number(c.zeroUsedCount) : undefined,
+      lowBalanceCount: c.lowBalanceCount !== undefined ? Number(c.lowBalanceCount) : undefined,
+      pausedCount: c.pausedCount !== undefined ? Number(c.pausedCount) : undefined
+    };
+  }
+
+  function normalizeMemberObj(m, classId) {
+    if (!m) return null;
+    var baseQ = Number(m.baseQuota || 0);
+    var rewardQ = Number(m.rewardQuotaTotal || 0);
+    var totalQ = m.totalQuota !== undefined ? Number(m.totalQuota) : (baseQ + rewardQ);
+    return {
+      id: m.id || m.memberId || "",
+      classId: m.classId || classId || "",
+      studentNo: m.studentNo || "",
+      name: m.name || "",
+      email: m.email || "",
+      status: m.status || "pending_claim",
+      claimedAt: m.claimedAt || null,
+      baseQuota: baseQ,
+      rewardQuotaTotal: rewardQ,
+      totalQuota: totalQ,
+      usedTokens: Number(m.usedTokens || 0),
+      todayUsedTokens: Number(m.todayUsedTokens || 0),
+      promptTokensTotal: Number(m.promptTokensTotal || 0),
+      completionTokensTotal: Number(m.completionTokensTotal || 0),
+      callCount: Number(m.callCount || 0),
+      lastCallAt: m.lastCallAt || null,
+      apiKeyMasked: m.apiKeyMasked || m.keyHint || null,
+      originalTotalQuota: m.originalTotalQuota !== undefined ? Number(m.originalTotalQuota) : undefined,
+      reclaimedQuota: m.reclaimedQuota !== undefined ? Number(m.reclaimedQuota) : undefined,
+      modelUsage: normalizeModelUsage(m.modelUsage),
+      dailyTrend14d: normalizeTrend14d(m.dailyTrend14d),
+      rewardRecords: Array.isArray(m.rewardRecords) ? m.rewardRecords : [],
+      quotaAdjustments: Array.isArray(m.quotaAdjustments) ? m.quotaAdjustments : [],
+      recentCalls: Array.isArray(m.recentCalls) ? m.recentCalls : [],
+      quotaLogs: Array.isArray(m.quotaLogs) ? m.quotaLogs : null
+    };
+  }
+
+  function normalizeStudentCourseRecord(raw) {
+    if (!raw) return null;
+    var cObj = raw.course || raw.cls || raw;
+    var mObj = raw.member || raw.stu || raw;
+    var tObj = raw.teacher || (cObj.teacherName || raw.teacherName
+      ? { name: cObj.teacherName || raw.teacherName, title: cObj.teacherTitle || raw.teacherTitle || "" }
+      : null);
+    var cls = normalizeClassObj(cObj);
+    var stu = normalizeMemberObj(mObj, cls ? cls.id : "");
+    return { cls: cls, stu: stu, teacher: tObj };
+  }
+
+  /* ========================================================================
+     真实后端数据加载与刷新
+     ======================================================================== */
+  function loadPublicConfig() {
+    return tpRequest("/api/tp/v1/config", { auth: false }).then(function (res) {
+      realState.config = {
+        relayBaseUrl: res.relayBaseUrl || "",
+        allowedModels: Array.isArray(res.allowedModels) && res.allowedModels.length ? res.allowedModels : ["deepseek-chat", "deepseek-reasoner"],
+        defaultTrialQuota: res.defaultTrialQuota !== undefined ? Number(res.defaultTrialQuota) : 5000000,
+        requireTeacherInviteCode: !!res.requireTeacherInviteCode,
+        allowDemoSelfApprove: !!res.allowDemoSelfApprove
+      };
+      realState.configLoaded = true;
+      realState.configError = "";
+      return realState.config;
+    }).catch(function (err) {
+      realState.configLoaded = true;
+      realState.configError = err.message || "加载平台配置失败";
+      return realState.config;
+    });
+  }
+
+  function applyTeacherBootstrapData(res) {
+    realState.teacher = res.teacher || null;
+    realState.teacherRelayBaseUrl = res.relayBaseUrl || realState.config.relayBaseUrl || "";
+    realState.allowDemoSelfApprove = res.allowDemoSelfApprove !== undefined
+      ? !!res.allowDemoSelfApprove
+      : !!realState.config.allowDemoSelfApprove;
+    realState.poolStats = res.poolStats || {
+      grantedTotal: Number((res.teacher && res.teacher.walletGrantedTotal) || 0),
+      activeAllocated: 0,
+      archivedConsumed: 0,
+      poolAvailable: 0
+    };
+    realState.classes = (Array.isArray(res.classes) ? res.classes : []).map(normalizeClassObj);
+    realState.ledgerLogs = Array.isArray(res.ledgerLogs) ? res.ledgerLogs : [];
+    realState.quotaApplications = Array.isArray(res.quotaApplications) ? res.quotaApplications : [];
+    state.currentTeacherId = realState.teacher ? realState.teacher.id : null;
+    state.authView = !realState.teacher;
+  }
+
+  function loadTeacherBootstrap() {
+    return tpRequest("/api/tp/v1/teacher/bootstrap", { role: "teacher" }).then(function (res) {
+      applyTeacherBootstrapData(res);
+      return res;
+    });
+  }
+
+  function loadTeacherClassDetail(classId) {
+    if (!classId) return Promise.resolve(null);
+    realState.classLoadingId = classId;
+    return tpRequest("/api/tp/v1/teacher/classes/" + encodeURIComponent(classId), { role: "teacher" }).then(function (res) {
+      var cls = normalizeClassObj(res.cls || getClassById(classId));
+      var roster = (Array.isArray(res.roster) ? res.roster : []).map(function (m) {
+        return normalizeMemberObj(m, classId);
+      });
+      var detail = {
+        cls: cls,
+        stats: res.stats || null,
+        roster: roster,
+        classDailyTrend14d: normalizeTrend14d(res.classDailyTrend14d),
+        modelUsage: normalizeModelUsage(res.modelUsage),
+        zeroUsageStudents: Array.isArray(res.zeroUsageStudents) ? res.zeroUsageStudents.map(function (m) { return normalizeMemberObj(m, classId); }) : null,
+        topConsumers: Array.isArray(res.topConsumers) ? res.topConsumers.map(function (m) { return normalizeMemberObj(m, classId); }) : null
+      };
+      realState.classDetailsById[classId] = detail;
+      if (cls) {
+        var replaced = false;
+        realState.classes = realState.classes.map(function (c) {
+          if (c.id === classId) {
+            replaced = true;
+            cls.stats = res.stats || c.stats;
+            return cls;
+          }
+          return c;
+        });
+        if (!replaced) realState.classes.push(cls);
+      }
+      realState.classLoadingId = null;
+      return detail;
+    }).catch(function (err) {
+      realState.classLoadingId = null;
+      throw err;
+    });
+  }
+
+  function applyStudentBootstrapData(res) {
+    realState.student = res.student || null;
+    realState.studentRelayBaseUrl = res.relayBaseUrl || realState.config.relayBaseUrl || "";
+    var claimedRaw = Array.isArray(res.claimedCourses) ? res.claimedCourses : [];
+    var pendingRaw = Array.isArray(res.pendingCourses) ? res.pendingCourses : [];
+    realState.claimedCourses = claimedRaw.map(normalizeStudentCourseRecord).filter(function (r) { return r && r.cls; });
+    realState.pendingCourses = pendingRaw.map(normalizeStudentCourseRecord).filter(function (r) { return r && r.cls; });
+    state.studentState.currentStudentUserId = realState.student ? realState.student.id : null;
+    state.studentState.authView = !realState.student;
+
+    if (realState.claimedCourses.length > 0) {
+      var exists = realState.claimedCourses.some(function (r) {
+        return r.cls.id === state.studentState.selectedCourseId;
+      });
+      if (!exists) {
+        var firstActive = realState.claimedCourses.filter(function (r) {
+          return r.cls.lifecycle !== "archived" && r.stu.status !== "archived";
+        })[0];
+        state.studentState.selectedCourseId = (firstActive || realState.claimedCourses[0]).cls.id;
+      }
+    } else {
+      state.studentState.selectedCourseId = null;
+    }
+  }
+
+  function loadStudentBootstrap() {
+    return tpRequest("/api/tp/v1/student/bootstrap", { role: "student" }).then(function (res) {
+      applyStudentBootstrapData(res);
+      var selId = state.studentState.selectedCourseId;
+      if (selId && state.studentState.viewMode !== "claim") {
+        return loadStudentCourseDetail(selId).catch(function () {
+          return res;
+        }).then(function () {
+          return res;
+        });
+      }
+      return res;
+    });
+  }
+
+  function loadStudentCourseDetail(classId) {
+    if (!classId) return Promise.resolve(null);
+    realState.studentCourseLoadingId = classId;
+    return tpRequest("/api/tp/v1/student/courses/" + encodeURIComponent(classId), { role: "student" }).then(function (res) {
+      var course = normalizeClassObj(res.course || res.cls);
+      var member = normalizeMemberObj(res.member || res.stu, classId);
+      if (member) {
+        member.dailyTrend14d = normalizeTrend14d(res.dailyTrend14d || member.dailyTrend14d);
+        member.modelUsage = normalizeModelUsage(res.modelUsage || member.modelUsage);
+        if (res.promptTokensTotal !== undefined) member.promptTokensTotal = Number(res.promptTokensTotal) || 0;
+        if (res.completionTokensTotal !== undefined) member.completionTokensTotal = Number(res.completionTokensTotal) || 0;
+        if (res.callCount !== undefined) member.callCount = Number(res.callCount) || 0;
+        if (Array.isArray(res.recentCalls)) member.recentCalls = res.recentCalls;
+        if (Array.isArray(res.quotaLogs)) member.quotaLogs = res.quotaLogs;
+      }
+      var teacher = res.teacher || (course && course.teacherName ? { name: course.teacherName, title: course.teacherTitle || "" } : null);
+      var detail = {
+        cls: course,
+        stu: member,
+        teacher: teacher,
+        quotaLogs: Array.isArray(res.quotaLogs) ? res.quotaLogs : (member ? member.quotaLogs : null)
+      };
+      realState.studentCourseDetailsById[classId] = detail;
+      realState.studentCourseLoadingId = null;
+      return detail;
+    }).catch(function (err) {
+      realState.studentCourseLoadingId = null;
+      throw err;
+    });
+  }
+
+  function ensureStudentCoursePlainKey(classId) {
+    if (IS_PROTO_DEBUG) {
+      var rec = getStudentCourseRecords(getCurrentStudentUser()).allClaimed.filter(function (r) {
+        return r.cls.id === classId;
+      })[0];
+      return Promise.resolve(rec && rec.stu ? rec.stu.apiKeyPlain : "");
+    }
+    var cached = state.studentState.ephemeralPlainKeyByClassId[classId];
+    if (cached) {
+      return Promise.resolve(cached);
+    }
+    return tpRequest("/api/tp/v1/student/courses/" + encodeURIComponent(classId) + "/key/reveal", {
+      method: "POST",
+      role: "student",
+      body: {}
+    }).then(function (res) {
+      var key = res.key || "";
+      if (key) {
+        state.studentState.ephemeralPlainKeyByClassId[classId] = key;
+      }
+      return key;
+    });
+  }
+
+  function bootRealApp() {
+    realState.booting = true;
+    renderApp();
+    loadPublicConfig().then(function () {
+      var activeRole = state.roleMode;
+      var tok = getStoredToken(activeRole);
+      if (!tok) {
+        var otherRole = activeRole === "teacher" ? "student" : "teacher";
+        var otherTok = getStoredToken(otherRole);
+        if (otherTok && !window.location.search.includes("role=")) {
+          state.roleMode = otherRole;
+          activeRole = otherRole;
+          tok = otherTok;
+        }
+      }
+      if (!tok) {
+        state.authView = true;
+        state.studentState.authView = true;
+        realState.booting = false;
+        renderApp();
+        return;
+      }
+      return tpRequest("/api/tp/v1/me", { role: activeRole, silentAuthError: true }).then(function (meRes) {
+        var resolvedRole = (meRes && meRes.role) || activeRole;
+        state.roleMode = resolvedRole;
+        saveActiveRole(resolvedRole);
+        if (resolvedRole === "teacher") {
+          return loadTeacherBootstrap();
+        }
+        return loadStudentBootstrap();
+      }).catch(function () {
+        clearStoredToken(activeRole);
+        state.authView = true;
+        state.studentState.authView = true;
+      }).finally(function () {
+        realState.booting = false;
+        renderApp();
+      });
+    });
+  }
+
+  /* ========================================================================
+     数据查询与算力总池 4 项资金恒等式计算（兼容演示与真实模式）
      ======================================================================== */
   function getCurrentTeacher() {
+    if (!IS_PROTO_DEBUG) return realState.teacher;
     for (var i = 0; i < db.teachers.length; i++) {
       if (db.teachers[i].id === state.currentTeacherId) return db.teachers[i];
     }
@@ -257,6 +888,9 @@
   }
 
   function getTeacherById(tid) {
+    if (!IS_PROTO_DEBUG) {
+      return realState.teacher && realState.teacher.id === tid ? realState.teacher : null;
+    }
     for (var i = 0; i < db.teachers.length; i++) {
       if (db.teachers[i].id === tid) return db.teachers[i];
     }
@@ -264,6 +898,9 @@
   }
 
   function getTeacherClasses(teacherId) {
+    if (!IS_PROTO_DEBUG) {
+      return realState.classes || [];
+    }
     var tid = teacherId || state.currentTeacherId;
     return db.classes.filter(function (c) {
       return c.teacherId === tid;
@@ -271,6 +908,16 @@
   }
 
   function getClassById(classId) {
+    if (!IS_PROTO_DEBUG) {
+      var detail = realState.classDetailsById[classId];
+      if (detail && detail.cls) return detail.cls;
+      for (var j = 0; j < realState.classes.length; j++) {
+        if (realState.classes[j].id === classId) return realState.classes[j];
+      }
+      var stuDetail = realState.studentCourseDetailsById[classId];
+      if (stuDetail && stuDetail.cls) return stuDetail.cls;
+      return null;
+    }
     for (var i = 0; i < db.classes.length; i++) {
       if (db.classes[i].id === classId) return db.classes[i];
     }
@@ -279,12 +926,76 @@
 
   function getRoster(classId) {
     if (!classId) return [];
+    if (!IS_PROTO_DEBUG) {
+      var detail = realState.classDetailsById[classId];
+      return detail && Array.isArray(detail.roster) ? detail.roster : [];
+    }
     if (!db.rosterByClass[classId]) db.rosterByClass[classId] = [];
     return db.rosterByClass[classId];
   }
 
   function getClassStats(cls) {
-    var roster = getRoster(cls.id);
+    if (!IS_PROTO_DEBUG) {
+      var detail = realState.classDetailsById[cls.id];
+      var src = (detail && detail.stats) || cls.stats || null;
+      var roster = detail && Array.isArray(detail.roster) ? detail.roster : null;
+      if (src) {
+        var alloc = Number(src.allocated !== undefined ? src.allocated : (src.allocatedTokens || 0)) || 0;
+        var usedVal = Number(src.used !== undefined ? src.used : (src.usedTokens || 0)) || 0;
+        var origAlloc = src.originalAllocated !== undefined && src.originalAllocated !== null
+          ? Number(src.originalAllocated)
+          : (cls.originalAllocatedBeforeArchive !== null && cls.originalAllocatedBeforeArchive !== undefined
+            ? Number(cls.originalAllocatedBeforeArchive)
+            : alloc);
+        var recTot = src.reclaimedTotal !== undefined && src.reclaimedTotal !== null
+          ? Number(src.reclaimedTotal)
+          : (cls.reclaimedOnArchive !== null && cls.reclaimedOnArchive !== undefined
+            ? Number(cls.reclaimedOnArchive)
+            : Math.max(0, origAlloc - usedVal));
+        return {
+          allocated: alloc,
+          used: usedVal,
+          todayUsed: Number(src.todayUsed || 0),
+          totalStudents: Number(src.totalStudents !== undefined ? src.totalStudents : (roster ? roster.length : 0)),
+          claimedCount: Number(src.claimedCount || 0),
+          pendingCount: Number(src.pendingCount || 0),
+          zeroQuotaCount: Number(src.zeroQuotaCount || 0),
+          zeroUsedCount: Number(src.zeroUsedCount || 0),
+          lowBalanceCount: Number(src.lowBalanceCount || 0),
+          pausedCount: Number(src.pausedCount || 0),
+          originalAllocated: origAlloc,
+          reclaimedTotal: recTot,
+          unconsumed: src.unconsumed !== undefined ? Number(src.unconsumed) : Math.max(0, alloc - usedVal)
+        };
+      }
+      if (!roster) {
+        var cAlloc = Number(cls.allocated || 0);
+        var cUsed = Number(cls.used || 0);
+        var cOrig = cls.originalAllocatedBeforeArchive !== null && cls.originalAllocatedBeforeArchive !== undefined
+          ? Number(cls.originalAllocatedBeforeArchive)
+          : cAlloc;
+        var cRec = cls.reclaimedOnArchive !== null && cls.reclaimedOnArchive !== undefined
+          ? Number(cls.reclaimedOnArchive)
+          : Math.max(0, cOrig - cUsed);
+        return {
+          allocated: cAlloc,
+          used: cUsed,
+          todayUsed: 0,
+          totalStudents: Number(cls.totalStudents || 0),
+          claimedCount: Number(cls.claimedCount || 0),
+          pendingCount: Number(cls.pendingCount || 0),
+          zeroQuotaCount: Number(cls.zeroQuotaCount || 0),
+          zeroUsedCount: Number(cls.zeroUsedCount || 0),
+          lowBalanceCount: Number(cls.lowBalanceCount || 0),
+          pausedCount: Number(cls.pausedCount || 0),
+          originalAllocated: cOrig,
+          reclaimedTotal: cRec,
+          unconsumed: Math.max(0, cAlloc - cUsed)
+        };
+      }
+    }
+
+    var rosterList = getRoster(cls.id);
     var allocated = 0;
     var used = 0;
     var todayUsed = 0;
@@ -297,7 +1008,7 @@
     var originalAllocated = 0;
     var reclaimedTotal = 0;
 
-    roster.forEach(function (stu) {
+    rosterList.forEach(function (stu) {
       allocated += Number(stu.totalQuota) || 0;
       used += Number(stu.usedTokens) || 0;
       todayUsed += Number(stu.todayUsedTokens) || 0;
@@ -324,7 +1035,7 @@
       allocated: allocated,
       used: used,
       todayUsed: todayUsed,
-      totalStudents: roster.length,
+      totalStudents: rosterList.length,
       claimedCount: claimedCount,
       pendingCount: pendingCount,
       zeroQuotaCount: zeroQuotaCount,
@@ -342,6 +1053,26 @@
   }
 
   function getTeacherPoolStats(teacherId) {
+    if (!IS_PROTO_DEBUG) {
+      var t = realState.teacher || { id: "", name: "", title: "", school: "", email: "", walletGrantedTotal: 0 };
+      var allClasses = realState.classes || [];
+      var actCls = allClasses.filter(function (c) { return c.lifecycle !== "archived"; });
+      var archCls = allClasses.filter(function (c) { return c.lifecycle === "archived"; });
+      var ps = realState.poolStats || {};
+      var pendApps = (realState.quotaApplications || []).filter(function (a) { return a.status === "pending"; });
+      return {
+        teacher: t,
+        classes: allClasses,
+        activeClasses: actCls,
+        archivedClasses: archCls,
+        grantedTotal: Number(ps.grantedTotal !== undefined ? ps.grantedTotal : (t.walletGrantedTotal || 0)),
+        activeAllocated: Number(ps.activeAllocated || 0),
+        archivedConsumed: Number(ps.archivedConsumed || 0),
+        poolAvailable: Number(ps.poolAvailable || 0),
+        pendingAppsCount: pendApps.length
+      };
+    }
+
     var teacher = getTeacherById(teacherId || state.currentTeacherId) || getCurrentTeacher();
     var classes = getTeacherClasses(teacher.id);
     var activeClasses = [];
@@ -446,6 +1177,7 @@
   }
 
   function getCurrentStudentUser() {
+    if (!IS_PROTO_DEBUG) return realState.student;
     var list = db.studentUsers || [];
     for (var i = 0; i < list.length; i++) {
       if (list[i].id === state.studentState.currentStudentUserId) return list[i];
@@ -458,6 +1190,27 @@
     var archivedClaimed = [];
     var pending = [];
     if (!user) return { activeClaimed: activeClaimed, archivedClaimed: archivedClaimed, allClaimed: [], pending: pending };
+
+    if (!IS_PROTO_DEBUG) {
+      (realState.claimedCourses || []).forEach(function (rec) {
+        var detail = realState.studentCourseDetailsById[rec.cls.id];
+        var merged = detail && detail.cls && detail.stu
+          ? { cls: detail.cls, stu: detail.stu, teacher: detail.teacher || rec.teacher }
+          : rec;
+        if (merged.cls.lifecycle === "archived" || merged.stu.status === "archived") {
+          archivedClaimed.push(merged);
+        } else {
+          activeClaimed.push(merged);
+        }
+      });
+      pending = (realState.pendingCourses || []).slice();
+      return {
+        activeClaimed: activeClaimed,
+        archivedClaimed: archivedClaimed,
+        allClaimed: activeClaimed.concat(archivedClaimed),
+        pending: pending
+      };
+    }
 
     db.classes.forEach(function (cls) {
       var list = getRoster(cls.id);
@@ -492,11 +1245,8 @@
     return null;
   }
 
-  function getModelShort(modelId) {
-    return modelId === "deepseek-reasoner" ? "DeepSeek-R1" : "DeepSeek-V3";
-  }
-
   function appendLedgerLog(entry) {
+    if (!IS_PROTO_DEBUG) return;
     db.ledgerLogs.unshift({
       id: "led_" + Date.now() + "_" + randomHex(4),
       time: nowMinuteStr(),
@@ -515,7 +1265,7 @@
      SVG 堆叠柱状图渲染（近 14 天 Prompt + Completion）
      ======================================================================== */
   function renderTrendSvgChart(trendList, chartId) {
-    var data = trendList && trendList.length ? trendList : buildZeroTrend14d();
+    var data = trendList && trendList.length ? normalizeTrend14d(trendList) : buildZeroTrend14d();
     var maxVal = 0;
     data.forEach(function (d) {
       if (d.total > maxVal) maxVal = d.total;
@@ -585,11 +1335,18 @@
   }
 
   /* ========================================================================
-     顶部原型双端切换栏与沉浸式浮球
+     顶部原型双端切换栏（仅 ?proto_debug=1 启用）
      ======================================================================== */
   function renderTopbar() {
     var root = document.getElementById("proto-topbar-root");
     var fabRoot = document.getElementById("immersive-fab-root");
+    if (!IS_PROTO_DEBUG) {
+      document.body.classList.add("is-immersive");
+      if (root) root.innerHTML = "";
+      if (fabRoot) fabRoot.innerHTML = "";
+      return;
+    }
+
     if (state.immersive) {
       document.body.classList.add("is-immersive");
       root.innerHTML = "";
@@ -672,13 +1429,40 @@
       '</div>';
   }
 
+  function renderAuthRoleSwitch() {
+    if (IS_PROTO_DEBUG) return "";
+    return (
+      '<div class="auth-role-switch">' +
+        '<button type="button" class="auth-role-btn ' + (state.roleMode === "teacher" ? "active" : "") + '" data-action="switch-role" data-role="teacher">教师端 · 课程后台</button>' +
+        '<button type="button" class="auth-role-btn ' + (state.roleMode === "student" ? "active" : "") + '" data-action="switch-role" data-role="student">学生端 · 算力工作台</button>' +
+      '</div>'
+    );
+  }
+
   /* ========================================================================
-     教师端登录与免审注册页
+     教师端登录与注册页
      ======================================================================== */
   function renderTeacherAuthPage() {
+    var cfg = getPlatformConfig();
     var isReg = state.authTab === "register";
+    var trialNum = Number(cfg.defaultTrialQuota) || 5000000;
+    var trialCompact = fmtCompact(trialNum);
+    var errBanner = state.authForm.error
+      ? '<div class="form-error" style="margin-bottom:10px;">' + escapeHtml(state.authForm.error) + '</div>'
+      : "";
+
     var formHtml = "";
     if (!isReg) {
+      var quickDemoHtml = IS_PROTO_DEBUG
+        ? '<div class="auth-demo-quick">' +
+            '<span class="auth-demo-label">演示教师账号直达：</span>' +
+            '<div class="auth-demo-actions">' +
+              '<button type="button" class="btn btn-secondary btn-sm" data-action="quick-login-teacher" data-teacher-id="t_zhou">周明哲 副教授（3 在开 · 1 已结课）</button>' +
+              '<button type="button" class="btn btn-secondary btn-sm" data-action="quick-login-teacher" data-teacher-id="t_new">林凯文 讲师（500 万试用池）</button>' +
+            '</div>' +
+          '</div>'
+        : "";
+
       formHtml =
         '<form data-action="submit-teacher-login">' +
           '<div class="form-field">' +
@@ -687,22 +1471,24 @@
           '</div>' +
           '<div class="form-field">' +
             '<label class="form-label">登录密码</label>' +
-            '<input type="password" class="form-input" id="auth-login-password" value="' + escapeHtml(state.authForm.password) + '" placeholder="演示密码：demo" required>' +
+            '<input type="password" class="form-input" id="auth-login-password" value="' + escapeHtml(state.authForm.password) + '" placeholder="请输入登录密码" required>' +
           '</div>' +
-          '<button type="submit" class="btn btn-primary btn-lg btn-block" style="margin-top:6px;">登录进入教师工作台</button>' +
+          errBanner +
+          '<button type="submit" class="btn btn-primary btn-lg btn-block" id="auth-login-submit-btn" style="margin-top:6px;">登录进入教师工作台</button>' +
         '</form>' +
-        '<div class="auth-demo-quick">' +
-          '<span class="auth-demo-label">演示教师账号直达：</span>' +
-          '<div class="auth-demo-actions">' +
-            '<button type="button" class="btn btn-secondary btn-sm" data-action="quick-login-teacher" data-teacher-id="t_zhou">周明哲 副教授（3 在开 · 1 已结课）</button>' +
-            '<button type="button" class="btn btn-secondary btn-sm" data-action="quick-login-teacher" data-teacher-id="t_new">林凯文 讲师（500 万试用池）</button>' +
-          '</div>' +
-        '</div>';
+        quickDemoHtml;
     } else {
+      var inviteFieldHtml = cfg.requireTeacherInviteCode
+        ? '<div class="form-field">' +
+            '<label class="form-label">合作教师邀请码<span class="required-mark">*</span></label>' +
+            '<input type="text" class="form-input mono" id="auth-reg-invite-code" value="' + escapeHtml(state.authForm.regInviteCode || "") + '" placeholder="请输入平台下发的教师邀请码" required>' +
+          '</div>'
+        : "";
+
       formHtml =
         '<div class="auth-trial-callout">' +
           '<span>🎁</span>' +
-          '<div>新教师完成注册<strong>免审批直接入账 5,000,000 Token 至算力总池</strong>，可随时建班、导名单、发配额，结课后未用余量 100% 回收。</div>' +
+          '<div>新教师完成注册<strong>免审批直接入账 ' + escapeHtml(fmtNum(trialNum)) + ' Token 至算力总池</strong>，可随时建班、导名单、发配额，结课后未用余量 100% 回收。</div>' +
         '</div>' +
         '<form data-action="submit-teacher-register">' +
           '<div class="form-row-2">' +
@@ -730,9 +1516,11 @@
           '</div>' +
           '<div class="form-field">' +
             '<label class="form-label">设置密码<span class="required-mark">*</span></label>' +
-            '<input type="password" class="form-input" id="auth-reg-password" value="' + escapeHtml(state.authForm.regPassword) + '" placeholder="至少 4 位字符" required>' +
+            '<input type="password" class="form-input" id="auth-reg-password" value="' + escapeHtml(state.authForm.regPassword) + '" placeholder="至少 6 位字符" required>' +
           '</div>' +
-          '<button type="submit" class="btn btn-primary btn-lg btn-block" style="margin-top:6px;">立即注册并领取 500 万试用池</button>' +
+          inviteFieldHtml +
+          errBanner +
+          '<button type="submit" class="btn btn-primary btn-lg btn-block" id="auth-reg-submit-btn" style="margin-top:6px;">立即注册并领取 ' + escapeHtml(trialCompact) + ' 试用池</button>' +
         '</form>';
     }
 
@@ -743,29 +1531,31 @@
             '<div class="auth-brand-row">' +
               '<div class="auth-brand-icon">算</div>' +
               '<div>' +
-                '<div class="auth-title">' + escapeHtml(db.platformConfig.productName) + ' · 教师端</div>' +
+                '<div class="auth-title">' + escapeHtml(cfg.productName) + ' · 教师端</div>' +
                 '<div class="auth-subtitle">开户试用、纯总池扩容、分班拨款、结课回收全生命周期管理</div>' +
               '</div>' +
             '</div>' +
+            renderAuthRoleSwitch() +
             '<div class="auth-tabs">' +
               '<button type="button" class="auth-tab ' + (!isReg ? "active" : "") + '" data-action="switch-auth-tab" data-tab="login">教师登录</button>' +
-              '<button type="button" class="auth-tab ' + (isReg ? "active" : "") + '" data-action="switch-auth-tab" data-tab="register">新教师注册（送 500 万）</button>' +
+              '<button type="button" class="auth-tab ' + (isReg ? "active" : "") + '" data-action="switch-auth-tab" data-tab="register">新教师注册（送 ' + escapeHtml(trialCompact) + '）</button>' +
             '</div>' +
             formHtml +
           '</div>' +
         '</div>' +
-        '<footer class="subtle-watermark-footer">' + escapeHtml(db.platformConfig.brandWatermark) + '</footer>' +
+        '<footer class="subtle-watermark-footer">' + escapeHtml(cfg.brandWatermark) + '</footer>' +
       '</div>'
     );
   }
 
   /* ========================================================================
-     教师端 V3 主框架：仅 2 个职责纯粹的一级板块（无左侧重复按钮/子列表）
+     教师端主框架：班级管理 | 算力总池
      ======================================================================== */
   function renderTeacherLayout() {
     ensureValidTeacherSelection();
+    var cfg = getPlatformConfig();
     var stats = getTeacherPoolStats(state.currentTeacherId);
-    var teacher = stats.teacher;
+    var teacher = stats.teacher || { name: "-", title: "", school: "" };
 
     var mainHtml = "";
     if (state.teacherNav === "pool") {
@@ -773,7 +1563,12 @@
     } else if (state.openedClassId) {
       var openedCls = getClassById(state.openedClassId);
       if (openedCls) {
-        mainHtml = renderClassWorkspace(openedCls, stats);
+        if (!IS_PROTO_DEBUG && !realState.classDetailsById[openedCls.id] && realState.classLoadingId === openedCls.id) {
+          mainHtml =
+            '<div class="loading-state-card">正在加载班级实时名单与用量数据...</div>';
+        } else {
+          mainHtml = renderClassWorkspace(openedCls, stats);
+        }
       } else {
         state.openedClassId = null;
         mainHtml = renderTeacherClassesPage(stats);
@@ -782,22 +1577,29 @@
       mainHtml = renderTeacherClassesPage(stats);
     }
 
+    var bottomActionsHtml = IS_PROTO_DEBUG
+      ? '<button type="button" class="btn btn-ghost btn-sm btn-block" data-action="open-teacher-auth">切换账号 / 注册新教师</button>'
+      : '<div class="sidebar-bottom-actions">' +
+          '<button type="button" class="btn btn-secondary btn-sm btn-block" data-action="switch-role" data-role="student">切换至学生端</button>' +
+          '<button type="button" class="btn btn-ghost btn-sm btn-block" data-action="teacher-logout">退出登录</button>' +
+        '</div>';
+
     return (
       '<div class="teacher-layout">' +
         '<aside class="teacher-sidebar">' +
           '<div class="sidebar-brand">' +
             '<div class="sidebar-brand-mark">算</div>' +
             '<div>' +
-              '<div class="sidebar-brand-title">' + escapeHtml(db.platformConfig.productName) + '</div>' +
+              '<div class="sidebar-brand-title">' + escapeHtml(cfg.productName) + '</div>' +
               '<div class="sidebar-brand-sub">教师 Token 管理后台</div>' +
             '</div>' +
           '</div>' +
           '<div class="teacher-profile-box">' +
             '<div class="teacher-profile-top">' +
               '<span class="teacher-profile-name">' + escapeHtml(teacher.name) + '</span>' +
-              '<span class="teacher-profile-role">' + escapeHtml(teacher.title) + '</span>' +
+              '<span class="teacher-profile-role">' + escapeHtml(teacher.title || "教师") + '</span>' +
             '</div>' +
-            '<div class="teacher-profile-school">' + escapeHtml(teacher.school) + '</div>' +
+            '<div class="teacher-profile-school">' + escapeHtml(teacher.school || "") + '</div>' +
           '</div>' +
           '<nav class="sidebar-nav">' +
             '<div class="nav-section-title">核心工作台</div>' +
@@ -810,15 +1612,13 @@
               (stats.pendingAppsCount > 0 ? '<span class="nav-badge is-warn mono" title="待审批扩容申请">' + stats.pendingAppsCount + '</span>' : '') +
             '</button>' +
           '</nav>' +
-          '<div class="sidebar-bottom">' +
-            '<button type="button" class="btn btn-ghost btn-sm btn-block" data-action="open-teacher-auth">切换账号 / 注册新教师</button>' +
-          '</div>' +
+          '<div class="sidebar-bottom">' + bottomActionsHtml + '</div>' +
         '</aside>' +
         '<main class="teacher-main">' +
           '<div class="page-container">' +
             mainHtml +
           '</div>' +
-          '<footer class="subtle-watermark-footer">' + escapeHtml(db.platformConfig.brandWatermark) + '</footer>' +
+          '<footer class="subtle-watermark-footer">' + escapeHtml(cfg.brandWatermark) + '</footer>' +
         '</main>' +
       '</div>'
     );
@@ -958,10 +1758,11 @@
   function renderClassWorkspace(cls, stats) {
     var cst = getClassStats(cls);
     var isArchived = cls.lifecycle === "archived";
+    var baseUrl = getRelayBaseUrl();
     var noticeMsg =
       "【" + cls.courseName + " - " + cls.className + "】课程算力认领通知：" +
       "请使用本人实名学号、姓名登录「学生算力中心」，核对 6 位班级认领码「" + cls.claimCode + "」即可激活本课专属 API Key（接口地址 " +
-      db.platformConfig.apiBaseUrl + "）。";
+      baseUrl + "）。";
 
     var tabBodyHtml = state.classTab === "analytics"
       ? renderClassAnalyticsTab(cls)
@@ -1092,7 +1893,7 @@
 
     var filtersHtml = filterDefs.map(function (f) {
       return (
-        '<button type="button" class="filter-pill ' + (state.rosterFilter === f.key ? "active" : "") + '" data-action="filter-roster" data-filter="' + f.key + '">' +
+        '<button type="button" class="filter-pill ' + (state.rosterFilter === f.key ? "active" : "") + '" data-action="filter-roster" data-filter="' + escapeHtml(f.key) + '">' +
           escapeHtml(f.label) + ' <span class="mono">(' + filterCounts[f.key] + ')</span>' +
         '</button>'
       );
@@ -1156,7 +1957,7 @@
             '<td class="col-checkbox"><input type="checkbox" data-action="toggle-select-student" data-student-id="' + escapeHtml(stu.id) + '"' + (isSelected ? " checked" : "") + ' aria-label="勾选 ' + escapeHtml(stu.name) + '"></td>' +
             '<td class="col-student-no mono">' + escapeHtml(stu.studentNo) + '</td>' +
             '<td class="col-student-name">' + escapeHtml(stu.name) + '</td>' +
-            '<td class="col-status"><span class="status-pill ' + stMeta.clsName + '">' + escapeHtml(stMeta.label) + '</span></td>' +
+            '<td class="col-status"><span class="status-pill ' + escapeHtml(stMeta.clsName) + '">' + escapeHtml(stMeta.label) + '</span></td>' +
             '<td>' +
               '<div class="quota-meter-cell">' +
                 '<div class="quota-meter-top">' +
@@ -1232,30 +2033,75 @@
     );
   }
 
+  function renderModelDistributionItems(modelUsage, allowedModels) {
+    var usage = normalizeModelUsage(modelUsage);
+    var modelOrder = [];
+    var seen = {};
+    getSupportedModelIds().concat(allowedModels || []).concat(Object.keys(usage)).forEach(function (id) {
+      if (id && !seen[id]) {
+        seen[id] = true;
+        modelOrder.push(id);
+      }
+    });
+    if (modelOrder.length === 0) modelOrder = ["deepseek-chat", "deepseek-reasoner"];
+
+    var totalUsed = 0;
+    modelOrder.forEach(function (id) {
+      totalUsed += Number(usage[id]) || 0;
+    });
+
+    var itemsHtml = modelOrder.map(function (id) {
+      var val = Number(usage[id]) || 0;
+      var pct = clampPct(val, totalUsed);
+      var fillCls = id === "deepseek-reasoner" ? " is-r1" : "";
+      return (
+        '<div class="model-dist-item">' +
+          '<div class="model-dist-top"><span class="fw-600">' + escapeHtml(getModelShort(id)) + '</span><span class="mono">' + escapeHtml(fmtNum(val)) + ' (' + pct + '%)</span></div>' +
+          '<div class="model-dist-track"><div class="model-dist-fill' + fillCls + '" style="width:' + pct + '%;"></div></div>' +
+        '</div>'
+      );
+    }).join("");
+
+    return {
+      totalUsed: totalUsed,
+      html: '<div class="model-dist-list">' + itemsHtml + '</div>'
+    };
+  }
+
   function renderClassAnalyticsTab(cls) {
     var roster = getRoster(cls.id);
     var isArchived = cls.lifecycle === "archived";
-    var trendData = db.classDailyTrend14d[cls.id] || buildZeroClassTrend14d();
-    var modelTotals = { "deepseek-chat": 0, "deepseek-reasoner": 0 };
+    var detail = !IS_PROTO_DEBUG ? realState.classDetailsById[cls.id] : null;
+    var trendData = detail
+      ? detail.classDailyTrend14d
+      : (IS_PROTO_DEBUG ? (db.classDailyTrend14d[cls.id] || buildZeroClassTrend14d()) : buildZeroClassTrend14d());
 
-    roster.forEach(function (stu) {
-      if (stu.modelUsage) {
-        modelTotals["deepseek-chat"] += Number(stu.modelUsage["deepseek-chat"]) || 0;
-        modelTotals["deepseek-reasoner"] += Number(stu.modelUsage["deepseek-reasoner"]) || 0;
-      }
-    });
-    var totalModelUsed = modelTotals["deepseek-chat"] + modelTotals["deepseek-reasoner"];
-    var v3Pct = clampPct(modelTotals["deepseek-chat"], totalModelUsed);
-    var r1Pct = clampPct(modelTotals["deepseek-reasoner"], totalModelUsed);
+    var modelTotals = {};
+    if (detail && detail.modelUsage && Object.keys(detail.modelUsage).length > 0) {
+      modelTotals = detail.modelUsage;
+    } else {
+      roster.forEach(function (stu) {
+        if (stu.modelUsage) {
+          Object.keys(stu.modelUsage).forEach(function (m) {
+            modelTotals[m] = (Number(modelTotals[m]) || 0) + (Number(stu.modelUsage[m]) || 0);
+          });
+        }
+      });
+    }
+    var modelDist = renderModelDistributionItems(modelTotals, cls.allowedModels);
 
-    var topConsumers = roster
-      .filter(function (s) { return (Number(s.usedTokens) || 0) > 0; })
-      .sort(function (a, b) { return b.usedTokens - a.usedTokens; })
-      .slice(0, 6);
+    var topConsumers = (detail && detail.topConsumers && detail.topConsumers.length)
+      ? detail.topConsumers
+      : roster
+          .filter(function (s) { return (Number(s.usedTokens) || 0) > 0; })
+          .sort(function (a, b) { return b.usedTokens - a.usedTokens; })
+          .slice(0, 6);
 
     var zeroUsedList = isArchived
       ? []
-      : roster.filter(function (s) { return s.status === "active" && (Number(s.usedTokens) || 0) === 0; });
+      : ((detail && detail.zeroUsageStudents)
+          ? detail.zeroUsageStudents
+          : roster.filter(function (s) { return s.status === "active" && (Number(s.usedTokens) || 0) === 0; }));
 
     var rankHtml = topConsumers.length === 0
       ? '<div class="table-empty">本班暂无消耗记录</div>'
@@ -1297,6 +2143,7 @@
             }).join(""));
 
     var disabledAttr = isArchived ? " disabled" : "";
+    var supportedModels = getSupportedModels();
 
     return (
       '<div class="flex-between" style="margin-bottom:14px;">' +
@@ -1345,7 +2192,7 @@
             '</div>' +
             '<div class="guardrail-row">' +
               '<div class="guardrail-label"><span>本课可用模型白名单</span></div>' +
-              db.platformConfig.supportedModels.map(function (m) {
+              supportedModels.map(function (m) {
                 var checked = (cls.allowedModels || []).indexOf(m.id) >= 0 ? " checked" : "";
                 return (
                   '<label class="checkbox-label">' +
@@ -1373,20 +2220,11 @@
           '<div class="card-header">' +
             '<div>' +
               '<div class="card-title">模型消耗分布</div>' +
-              '<div class="card-sub">累计已统计调用 <span class="mono fw-600">' + escapeHtml(fmtNum(totalModelUsed)) + '</span> Token</div>' +
+              '<div class="card-sub">累计已统计调用 <span class="mono fw-600">' + escapeHtml(fmtNum(modelDist.totalUsed)) + '</span> Token</div>' +
             '</div>' +
           '</div>' +
           '<div class="card-padded">' +
-            '<div class="model-dist-list">' +
-              '<div class="model-dist-item">' +
-                '<div class="model-dist-top"><span class="fw-600">DeepSeek-V3</span><span class="mono">' + escapeHtml(fmtNum(modelTotals["deepseek-chat"])) + ' (' + v3Pct + '%)</span></div>' +
-                '<div class="model-dist-track"><div class="model-dist-fill" style="width:' + v3Pct + '%;"></div></div>' +
-              '</div>' +
-              '<div class="model-dist-item">' +
-                '<div class="model-dist-top"><span class="fw-600">DeepSeek-R1</span><span class="mono">' + escapeHtml(fmtNum(modelTotals["deepseek-reasoner"])) + ' (' + r1Pct + '%)</span></div>' +
-                '<div class="model-dist-track"><div class="model-dist-fill is-r1" style="width:' + r1Pct + '%;"></div></div>' +
-              '</div>' +
-            '</div>' +
+            modelDist.html +
           '</div>' +
         '</div>' +
         '<div class="card">' +
@@ -1408,10 +2246,15 @@
     );
   }
 
-  /* 板块 2：算力总池（老师的经费总账本 · 4 格资金恒等 + 纯总池扩容） */
+  /* 板块 2：算力总池 */
   function renderTeacherPoolPage(stats) {
-    var apps = db.quotaApplications
-      .filter(function (a) { return a.teacherId === stats.teacher.id; })
+    var cfg = getPlatformConfig();
+    var allowSelfApprove = IS_PROTO_DEBUG ? true : !!cfg.allowDemoSelfApprove;
+    var rawApps = IS_PROTO_DEBUG
+      ? db.quotaApplications.filter(function (a) { return a.teacherId === stats.teacher.id; })
+      : (realState.quotaApplications || []);
+
+    var apps = rawApps
       .map(function (a, idx) { return { item: a, idx: idx }; })
       .sort(function (a, b) {
         var cmp = String(b.item.createdAt || "").localeCompare(String(a.item.createdAt || ""));
@@ -1419,8 +2262,11 @@
       })
       .map(function (x) { return x.item; });
 
-    var logs = db.ledgerLogs
-      .filter(function (l) { return l.teacherId === stats.teacher.id; })
+    var rawLogs = IS_PROTO_DEBUG
+      ? db.ledgerLogs.filter(function (l) { return l.teacherId === stats.teacher.id; })
+      : (realState.ledgerLogs || []);
+
+    var logs = rawLogs
       .map(function (l, idx) { return { item: l, idx: idx }; })
       .sort(function (a, b) {
         var cmp = String(b.item.time || "").localeCompare(String(a.item.time || ""));
@@ -1434,22 +2280,31 @@
         ? '<tr><td colspan="6"><div class="table-empty">暂无扩容申请记录</div></td></tr>'
         : apps.map(function (app) {
             var isPending = app.status === "pending";
+            var isRejected = app.status === "rejected";
+            var statusHtml = isPending
+              ? '<span class="status-pill is-warn">审批中</span>'
+              : (isRejected
+                ? '<span class="status-pill is-paused">已驳回</span>'
+                : '<span class="status-pill is-approved">已审批入账</span>');
+            var actionCellHtml = "";
+            if (isPending) {
+              actionCellHtml = allowSelfApprove
+                ? '<button type="button" class="btn btn-success btn-xs" data-action="approve-application" data-app-id="' + escapeHtml(app.id) + '">模拟平台审批通过入账</button>'
+                : '<span class="text-xs text-muted">待平台管理员审批</span>';
+            } else if (isRejected) {
+              actionCellHtml = '<span class="text-xs text-rose">' + escapeHtml(app.reviewNote || app.reviewedAt || "已驳回") + '</span>';
+            } else {
+              actionCellHtml = '<span class="text-xs text-faint">' + escapeHtml(app.approvedAt || app.reviewedAt || "已入总池") + '</span>';
+            }
+
             return (
               '<tr>' +
                 '<td class="col-nowrap mono">' + escapeHtml(app.id) + '</td>' +
                 '<td class="col-nowrap mono text-xs">' + escapeHtml(app.createdAt) + '</td>' +
                 '<td class="col-nowrap mono fw-700 text-primary">+' + escapeHtml(fmtNum(app.requestedTokens)) + '</td>' +
                 '<td style="max-width:340px;"><span class="text-xs text-ink-2">' + escapeHtml(app.reason) + '</span></td>' +
-                '<td class="col-status">' +
-                  (isPending
-                    ? '<span class="status-pill is-warn">审批中</span>'
-                    : '<span class="status-pill is-approved">已审批入账</span>') +
-                '</td>' +
-                '<td class="col-actions">' +
-                  (isPending
-                    ? '<button type="button" class="btn btn-success btn-xs" data-action="approve-application" data-app-id="' + escapeHtml(app.id) + '">模拟平台审批通过入账</button>'
-                    : '<span class="text-xs text-faint">' + escapeHtml(app.approvedAt || "已入总池") + '</span>') +
-                '</td>' +
+                '<td class="col-status">' + statusHtml + '</td>' +
+                '<td class="col-actions">' + actionCellHtml + '</td>' +
               '</tr>'
             );
           }).join("");
@@ -1496,7 +2351,7 @@
 
       var filterPills = filterDefs.map(function (f) {
         return (
-          '<button type="button" class="filter-pill ' + (state.poolLogFilter === f.key ? "active" : "") + '" data-action="filter-pool-logs" data-filter="' + f.key + '">' +
+          '<button type="button" class="filter-pill ' + (state.poolLogFilter === f.key ? "active" : "") + '" data-action="filter-pool-logs" data-filter="' + escapeHtml(f.key) + '">' +
             escapeHtml(f.label) +
           '</button>'
         );
@@ -1583,7 +2438,7 @@
         '<div class="pool-eq-card">' +
           '<span class="pool-eq-label">累计获批入账</span>' +
           '<span class="pool-eq-val mono">' + escapeHtml(fmtNum(stats.grantedTotal)) + '</span>' +
-          '<span class="pool-eq-sub">含 500 万初始池与审批扩容</span>' +
+          '<span class="pool-eq-sub">含初始池与审批扩容</span>' +
         '</div>' +
         '<div class="pool-eq-op">−</div>' +
         '<div class="pool-eq-card">' +
@@ -1607,14 +2462,28 @@
   }
 
   /* ========================================================================
-     学生端 V3：实名绑定登录 + 2 栏纯粹板块（我的课程与 Key | 调用统计与明细）
+     学生端：实名绑定登录 + 课程算力工作台
      ======================================================================== */
   function renderStudentAuthPage() {
+    var cfg = getPlatformConfig();
     var sAuth = state.studentState;
     var isReg = sAuth.authTab === "register";
+    var errBanner = sAuth.authForm.error
+      ? '<div class="form-error" style="margin-bottom:10px;">' + escapeHtml(sAuth.authForm.error) + '</div>'
+      : "";
     var formHtml = "";
 
     if (!isReg) {
+      var quickDemoHtml = IS_PROTO_DEBUG
+        ? '<div class="auth-demo-quick">' +
+            '<span class="auth-demo-label">演示实名学生账号直达：</span>' +
+            '<div class="auth-demo-actions">' +
+              '<button type="button" class="btn btn-secondary btn-sm" data-action="quick-login-student" data-student-user-id="suser_202401001">周子昂 (202401001 · 在修+已结课)</button>' +
+              '<button type="button" class="btn btn-secondary btn-sm" data-action="quick-login-student" data-student-user-id="suser_202401009">陈俊杰 (202401009 · 有待认领课程)</button>' +
+            '</div>' +
+          '</div>'
+        : "";
+
       formHtml =
         '<div class="auth-student-callout">' +
           '<span>🛡️</span>' +
@@ -1627,17 +2496,12 @@
           '</div>' +
           '<div class="form-field">' +
             '<label class="form-label">登录密码<span class="required-mark">*</span></label>' +
-            '<input type="password" class="form-input" id="stu-login-password" value="' + escapeHtml(sAuth.authForm.password) + '" placeholder="演示密码：demo" required>' +
+            '<input type="password" class="form-input" id="stu-login-password" value="' + escapeHtml(sAuth.authForm.password) + '" placeholder="请输入登录密码" required>' +
           '</div>' +
-          '<button type="submit" class="btn btn-primary btn-lg btn-block" style="margin-top:6px;">登录进入学生算力工作台</button>' +
+          errBanner +
+          '<button type="submit" class="btn btn-primary btn-lg btn-block" id="stu-login-submit-btn" style="margin-top:6px;">登录进入学生算力工作台</button>' +
         '</form>' +
-        '<div class="auth-demo-quick">' +
-          '<span class="auth-demo-label">演示实名学生账号直达：</span>' +
-          '<div class="auth-demo-actions">' +
-            '<button type="button" class="btn btn-secondary btn-sm" data-action="quick-login-student" data-student-user-id="suser_202401001">周子昂 (202401001 · 在修+已结课)</button>' +
-            '<button type="button" class="btn btn-secondary btn-sm" data-action="quick-login-student" data-student-user-id="suser_202401009">陈俊杰 (202401009 · 有待认领课程)</button>' +
-          '</div>' +
-        '</div>';
+        quickDemoHtml;
     } else {
       formHtml =
         '<div class="auth-student-callout">' +
@@ -1652,7 +2516,7 @@
             '</div>' +
             '<div class="form-field">' +
               '<label class="form-label">真实姓名<span class="required-mark">*</span></label>' +
-              '<input type="text" class="form-input" id="stu-reg-name" value="' + escapeHtml(sAuth.authForm.regName) + '" placeholder="如：测试新生" required>' +
+              '<input type="text" class="form-input" id="stu-reg-name" value="' + escapeHtml(sAuth.authForm.regName) + '" placeholder="如：张三" required>' +
             '</div>' +
           '</div>' +
           '<div class="form-field">' +
@@ -1665,9 +2529,10 @@
           '</div>' +
           '<div class="form-field">' +
             '<label class="form-label">设置密码<span class="required-mark">*</span></label>' +
-            '<input type="password" class="form-input" id="stu-reg-password" value="' + escapeHtml(sAuth.authForm.regPassword) + '" placeholder="至少 4 位字符" required>' +
+            '<input type="password" class="form-input" id="stu-reg-password" value="' + escapeHtml(sAuth.authForm.regPassword) + '" placeholder="至少 6 位字符" required>' +
           '</div>' +
-          '<button type="submit" class="btn btn-primary btn-lg btn-block" style="margin-top:6px;">完成实名注册并进入工作台</button>' +
+          errBanner +
+          '<button type="submit" class="btn btn-primary btn-lg btn-block" id="stu-reg-submit-btn" style="margin-top:6px;">完成实名注册并进入工作台</button>' +
         '</form>';
     }
 
@@ -1678,10 +2543,11 @@
             '<div class="auth-brand-row">' +
               '<div class="auth-brand-icon">算</div>' +
               '<div>' +
-                '<div class="auth-title">' + escapeHtml(db.platformConfig.productName) + ' · 学生端</div>' +
+                '<div class="auth-title">' + escapeHtml(cfg.productName) + ' · 学生端</div>' +
                 '<div class="auth-subtitle">实名学号绑定登录 · 一体化课程算力与专属 API Key</div>' +
               '</div>' +
             '</div>' +
+            renderAuthRoleSwitch() +
             '<div class="auth-tabs">' +
               '<button type="button" class="auth-tab ' + (!isReg ? "active" : "") + '" data-action="switch-student-auth-tab" data-tab="login">学生实名登录</button>' +
               '<button type="button" class="auth-tab ' + (isReg ? "active" : "") + '" data-action="switch-student-auth-tab" data-tab="register">新学生注册（绑定学号姓名）</button>' +
@@ -1689,12 +2555,51 @@
             formHtml +
           '</div>' +
         '</div>' +
-        '<footer class="subtle-watermark-footer">' + escapeHtml(db.platformConfig.brandWatermark) + '</footer>' +
+        '<footer class="subtle-watermark-footer">' + escapeHtml(cfg.brandWatermark) + '</footer>' +
       '</div>'
     );
   }
 
   function getStudentCourseLedgerItems(cls, stu, teacher) {
+    var teacherLabel = teacher ? teacher.name : "任课教师";
+    if (!IS_PROTO_DEBUG && Array.isArray(stu.quotaLogs)) {
+      var typeBadgeMap = {
+        batch_alloc: "is-info",
+        initial_alloc: "is-info",
+        single_adjust: "is-approved",
+        lab_reward: "is-active",
+        quota_refund: "is-warn",
+        class_settle_reclaim: "is-archived"
+      };
+      var typeLabelMap = {
+        batch_alloc: "班级初始配额",
+        initial_alloc: "班级初始配额",
+        single_adjust: "教师额度调整",
+        lab_reward: "实验完成奖励",
+        quota_refund: "配额调减/撤回",
+        class_settle_reclaim: "结课余量回收"
+      };
+      return stu.quotaLogs.map(function (log, idx) {
+        var delta = Number(log.deltaTokens) || 0;
+        var bCls = typeBadgeMap[log.type] || (delta >= 0 ? "is-approved" : "is-warn");
+        if (log.type === "single_adjust" && delta < 0) bCls = "is-warn";
+        return {
+          item: {
+            time: log.time || log.createdAt || "-",
+            typeLabel: log.typeLabel || typeLabelMap[log.type] || "额度变动",
+            badgeCls: bCls,
+            deltaTokens: delta,
+            reason: log.reason || log.note || "",
+            operator: log.operator || teacherLabel
+          },
+          idx: idx
+        };
+      }).sort(function (a, b) {
+        var cmp = String(b.item.time || "").localeCompare(String(a.item.time || ""));
+        return cmp !== 0 ? cmp : (a.idx - b.idx);
+      }).map(function (x) { return x.item; });
+    }
+
     var adjustments = stu.quotaAdjustments || [];
     var adjSum = 0;
     adjustments.forEach(function (a) {
@@ -1702,7 +2607,6 @@
     });
     var initialBase = (Number(stu.baseQuota) || 0) - adjSum;
     var items = [];
-    var teacherLabel = teacher ? teacher.name : "任课教师";
 
     items.push({
       time: stu.claimedAt || cls.createdAt || "-",
@@ -1756,10 +2660,14 @@
   }
 
   function renderStudentConsole() {
+    var cfg = getPlatformConfig();
     if (state.studentState.authView) {
       return renderStudentAuthPage();
     }
     var user = getCurrentStudentUser();
+    if (!user) {
+      return renderStudentAuthPage();
+    }
     var records = getStudentCourseRecords(user);
     var activeClaimed = records.activeClaimed;
     var archivedClaimed = records.archivedClaimed;
@@ -1860,9 +2768,21 @@
         '</div>';
     }
 
-    var mainHtml = isClaimView
-      ? renderStudentClaimView(user, records)
-      : renderStudentSingleCourseWorkspace(user, selectedRec, records);
+    var mainHtml = "";
+    if (isClaimView) {
+      mainHtml = renderStudentClaimView(user, records);
+    } else if (!IS_PROTO_DEBUG && selectedRec && !realState.studentCourseDetailsById[selectedRec.cls.id] && realState.studentCourseLoadingId === selectedRec.cls.id) {
+      mainHtml = '<div class="loading-state-card">正在加载课程实时额度与调用日志...</div>';
+    } else {
+      mainHtml = renderStudentSingleCourseWorkspace(user, selectedRec, records);
+    }
+
+    var stuBottomHtml = IS_PROTO_DEBUG
+      ? '<button type="button" class="btn btn-ghost btn-sm btn-block" data-action="open-student-auth">切换账号 / 注册新学生</button>'
+      : '<div class="sidebar-bottom-actions">' +
+          '<button type="button" class="btn btn-secondary btn-sm btn-block" data-action="switch-role" data-role="teacher">切换至教师端</button>' +
+          '<button type="button" class="btn btn-ghost btn-sm btn-block" data-action="student-logout">退出登录</button>' +
+        '</div>';
 
     return (
       '<div class="student-console-layout">' +
@@ -1880,7 +2800,7 @@
               '<span class="student-verified-tag">实名已绑定</span>' +
             '</div>' +
             '<div class="student-profile-no mono">学号：' + escapeHtml(user.studentNo) + '</div>' +
-            '<div class="student-profile-email">' + escapeHtml(user.email) + '</div>' +
+            '<div class="student-profile-email">' + escapeHtml(user.email || "") + '</div>' +
           '</div>' +
           '<button type="button" class="btn btn-primary btn-sm btn-block" style="margin-bottom:12px;" data-action="open-student-claim-modal">＋ 输入班级码认领课程</button>' +
           pendingBoxHtml +
@@ -1891,15 +2811,13 @@
             '</div>' +
             archivedNavGroupHtml +
           '</nav>' +
-          '<div class="sidebar-bottom">' +
-            '<button type="button" class="btn btn-ghost btn-sm btn-block" data-action="open-student-auth">切换账号 / 注册新学生</button>' +
-          '</div>' +
+          '<div class="sidebar-bottom">' + stuBottomHtml + '</div>' +
         '</aside>' +
         '<main class="student-main">' +
           '<div class="page-container">' +
             mainHtml +
           '</div>' +
-          '<footer class="subtle-watermark-footer">' + escapeHtml(db.platformConfig.brandWatermark) + '</footer>' +
+          '<footer class="subtle-watermark-footer">' + escapeHtml(cfg.brandWatermark) + '</footer>' +
         '</main>' +
       '</div>'
     );
@@ -1915,6 +2833,7 @@
         var cls = rec.cls;
         var stu = rec.stu;
         var teacherName = rec.teacher ? rec.teacher.name : "任课教师";
+        var prefillCode = cls.claimCode || "";
         return (
           '<div class="pending-claim-item">' +
             '<div class="pending-claim-info">' +
@@ -1922,7 +2841,7 @@
               '<div class="pending-claim-meta">授课教师：' + escapeHtml(teacherName) + ' · 教师已为您预配额度：<strong class="mono text-primary">' + escapeHtml(fmtNum(stu.totalQuota)) + ' Token</strong></div>' +
             '</div>' +
             '<div class="pending-claim-action">' +
-              '<input type="text" class="form-input mono claim-code-verify-input" id="pending-code-' + escapeHtml(cls.id) + '" placeholder="班级码 ' + escapeHtml(cls.claimCode) + '" value="' + escapeHtml(cls.claimCode) + '">' +
+              '<input type="text" class="form-input mono claim-code-verify-input" id="pending-code-' + escapeHtml(cls.id) + '" placeholder="' + (prefillCode ? ("班级码 " + escapeHtml(prefillCode)) : "输入 6 位班级码") + '" value="' + escapeHtml(prefillCode) + '">' +
               '<button type="button" class="btn btn-primary btn-sm" data-action="activate-pending-course" data-class-id="' + escapeHtml(cls.id) + '">核验班级码并激活专属 Key</button>' +
             '</div>' +
           '</div>'
@@ -1968,14 +2887,47 @@
     );
   }
 
+  function buildCourseSnippets(cls, baseUrl, keyStr) {
+    var models = (cls.allowedModels && cls.allowedModels.length) ? cls.allowedModels : ["deepseek-chat"];
+    var primaryModel = models[0] || "deepseek-chat";
+    var claudeBaseUrl = String(baseUrl || "").replace(/\/v1\/?$/, "");
+    return {
+      cursor:
+        "// 课程专属配置：" + cls.courseName + " · " + cls.className + "（" + cls.claimCode + "）\n" +
+        "// 在 Cursor / VS Code 设置 -> Models -> OpenAI API Key 填入：\n" +
+        "Base URL : " + baseUrl + "\n" +
+        "API Key  : " + keyStr + "\n" +
+        "Model    : " + models.join(" / "),
+      claude:
+        "# 课程专属配置：" + cls.courseName + " · " + cls.className + "\n" +
+        "export ANTHROPIC_BASE_URL=\"" + claudeBaseUrl + "\"\n" +
+        "export ANTHROPIC_AUTH_TOKEN=\"" + keyStr + "\"\n" +
+        "export ANTHROPIC_MODEL=\"" + primaryModel + "\"\n" +
+        "export ANTHROPIC_SMALL_FAST_MODEL=\"" + primaryModel + "\"\n" +
+        "# 当前课程允许模型：" + models.join(", "),
+      python:
+        "# 课程专属配置：" + cls.courseName + " · " + cls.className + "\n" +
+        "from openai import OpenAI\n\n" +
+        "client = OpenAI(\n" +
+        "    api_key=\"" + keyStr + "\",\n" +
+        "    base_url=\"" + baseUrl + "\"\n" +
+        ")\n\n" +
+        "resp = client.chat.completions.create(\n" +
+        "    model=\"" + primaryModel + "\",\n" +
+        "    messages=[{\"role\": \"user\", \"content\": \"请协助检查本实验代码的边界条件\"}]\n" +
+        ")\n" +
+        "print(resp.choices[0].message.content)"
+    };
+  }
+
   function renderStudentSingleCourseWorkspace(user, rec, records) {
     var cls = rec.cls;
     var stu = rec.stu;
     var teacher = rec.teacher;
     var isArchived = cls.lifecycle === "archived" || stu.status === "archived";
     var isPaused = !isArchived && stu.status === "paused";
-    var baseUrl = db.platformConfig.apiBaseUrl;
-    var teacherLabel = teacher ? (teacher.name + " " + teacher.title) : "任课教师";
+    var baseUrl = getRelayBaseUrl();
+    var teacherLabel = teacher ? (teacher.name + (teacher.title ? " " + teacher.title : "")) : "任课教师";
     var modelsText = (cls.allowedModels || []).map(getModelShort).join("、");
 
     var rem = Math.max(0, stu.totalQuota - stu.usedTokens);
@@ -2004,13 +2956,15 @@
         '</div>';
     }
 
-    var simBtnHtml = "";
-    if (isArchived) {
-      simBtnHtml = '<button type="button" class="btn btn-secondary" disabled>已结课归档（Key 已停用）</button>';
+    var actionBtnHtml = "";
+    if (!IS_PROTO_DEBUG) {
+      actionBtnHtml = '<button type="button" class="btn btn-secondary" data-action="refresh-student-course" data-class-id="' + escapeHtml(cls.id) + '">↻ 刷新实时用量与日志</button>';
+    } else if (isArchived) {
+      actionBtnHtml = '<button type="button" class="btn btn-secondary" disabled>已结课归档（Key 已停用）</button>';
     } else if (isPaused) {
-      simBtnHtml = '<button type="button" class="btn btn-secondary" disabled>Key 已暂停（不可调用）</button>';
+      actionBtnHtml = '<button type="button" class="btn btn-secondary" disabled>Key 已暂停（不可调用）</button>';
     } else {
-      simBtnHtml = '<button type="button" class="btn btn-primary" data-action="simulate-student-call" data-class-id="' + escapeHtml(cls.id) + '">⚡ 模拟本课 API 调用</button>';
+      actionBtnHtml = '<button type="button" class="btn btn-primary" data-action="simulate-student-call" data-class-id="' + escapeHtml(cls.id) + '">⚡ 模拟本课 API 调用</button>';
     }
 
     var quotaGridHtml = "";
@@ -2064,39 +3018,19 @@
         '<div class="unified-key-bar is-disabled" style="margin-bottom:18px;">' +
           '<span class="text-sm">🔒 本课程已结课归档，本课专属 API Key 已停用，未消耗余量已回收到任课教师算力总池。</span>' +
         '</div>';
+    } else if (isPaused && !IS_PROTO_DEBUG) {
+      keyCardHtml =
+        '<div class="unified-key-bar is-disabled" style="margin-bottom:18px;">' +
+          '<span class="text-sm">⏸ 本课专属 API Key（<code class="mono">' + escapeHtml(stu.apiKeyMasked || "已暂停") + '</code>）已被任课教师或防刷护栏暂停，暂不可查看明文或轮换，请联系教师核实恢复。</span>' +
+        '</div>';
     } else {
-      var isRevealed = !!state.studentState.revealedKeyClassIds[cls.id];
-      var keyDisplay = isRevealed ? stu.apiKeyPlain : stu.apiKeyMasked;
+      var plainKey = IS_PROTO_DEBUG ? stu.apiKeyPlain : (state.studentState.ephemeralPlainKeyByClassId[cls.id] || "");
+      var isRevealed = !!state.studentState.revealedKeyClassIds[cls.id] && !!plainKey;
+      var keyDisplay = isRevealed ? plainKey : (stu.apiKeyMasked || "未签发");
       var isExpanded = !!state.studentState.expandedSnippetClassIds[cls.id];
       var snippetTab = state.studentState.snippetTabByClassId[cls.id] || "cursor";
-      var snippetKey = isRevealed ? stu.apiKeyPlain : "<请先点击上方「显示明文」或「一键复制 Key」>";
-      var primaryModel = (cls.allowedModels && cls.allowedModels[0]) || "deepseek-chat";
-
-      var snippets = {
-        cursor:
-          "// 课程专属配置：" + cls.courseName + " · " + cls.className + "（" + cls.claimCode + "）\n" +
-          "// 在 Cursor / VS Code 设置 -> Models -> OpenAI API Key 填入：\n" +
-          "Base URL : " + baseUrl + "\n" +
-          "API Key  : " + snippetKey + "\n" +
-          "Model    : " + (cls.allowedModels || ["deepseek-chat"]).join(" / "),
-        claude:
-          "# 课程专属配置：" + cls.courseName + " · " + cls.className + "\n" +
-          "export ANTHROPIC_BASE_URL=\"" + baseUrl + "\"\n" +
-          "export ANTHROPIC_API_KEY=\"" + snippetKey + "\"\n" +
-          "# 当前课程允许模型：" + (cls.allowedModels || ["deepseek-chat"]).join(", "),
-        python:
-          "# 课程专属配置：" + cls.courseName + " · " + cls.className + "\n" +
-          "from openai import OpenAI\n\n" +
-          "client = OpenAI(\n" +
-          "    api_key=\"" + snippetKey + "\",\n" +
-          "    base_url=\"" + baseUrl + "\"\n" +
-          ")\n\n" +
-          "resp = client.chat.completions.create(\n" +
-          "    model=\"" + primaryModel + "\",\n" +
-          "    messages=[{\"role\": \"user\", \"content\": \"请协助检查本实验代码的边界条件\"}]\n" +
-          ")\n" +
-          "print(resp.choices[0].message.content)"
-      };
+      var snippetKey = isRevealed ? plainKey : "<点击上方「显示明文」或右侧「复制代码」自动获取本课专属Key>";
+      var snippets = buildCourseSnippets(cls, baseUrl, snippetKey);
 
       var drawerHtml = "";
       if (isExpanded) {
@@ -2113,7 +3047,7 @@
             '</div>' +
             '<div class="code-block-wrap">' +
               '<pre class="code-block">' + escapeHtml(snippets[snippetTab] || snippets.cursor) + '</pre>' +
-              '<button type="button" class="code-copy-btn" data-action="copy-text" data-text="' + escapeHtml(snippets[snippetTab] || snippets.cursor) + '" data-msg="已复制「' + escapeHtml(cls.courseName) + '」接入代码">复制代码</button>' +
+              '<button type="button" class="code-copy-btn" data-action="copy-course-snippet" data-class-id="' + escapeHtml(cls.id) + '" data-tab="' + escapeHtml(snippetTab) + '">复制代码</button>' +
             '</div>' +
           '</div>';
       }
@@ -2137,7 +3071,7 @@
             '</div>' +
             '<div class="unified-key-actions">' +
               '<button type="button" class="btn btn-secondary btn-xs" data-action="toggle-course-key-plain" data-class-id="' + escapeHtml(cls.id) + '">' + (isRevealed ? "隐藏明文" : "显示明文") + '</button>' +
-              '<button type="button" class="btn btn-primary btn-xs" data-action="copy-text" data-text="' + escapeHtml(stu.apiKeyPlain) + '" data-msg="已复制「' + escapeHtml(cls.courseName) + '」专属 API Key">一键复制 Key</button>' +
+              '<button type="button" class="btn btn-primary btn-xs" data-action="copy-course-key" data-class-id="' + escapeHtml(cls.id) + '">一键复制 Key</button>' +
               '<button type="button" class="btn btn-danger-ghost btn-xs" data-action="open-rotate-key" data-class-id="' + escapeHtml(cls.id) + '" data-student-id="' + escapeHtml(stu.id) + '">重置轮换 Key</button>' +
             '</div>' +
           '</div>' +
@@ -2153,7 +3087,7 @@
 
     var subTabContent = activeCourseTab === "rewards"
       ? renderStudentCourseRewardsTab(cls, stu, ledgerItems)
-      : renderStudentCourseLogsTab(stu, callsList);
+      : renderStudentCourseLogsTab(cls, stu, callsList);
 
     return (
       pendingNoticeHtml +
@@ -2171,7 +3105,7 @@
           '</div>' +
         '</div>' +
         '<div class="student-course-header-actions">' +
-          simBtnHtml +
+          actionBtnHtml +
         '</div>' +
       '</div>' +
       quotaGridHtml +
@@ -2184,26 +3118,26 @@
     );
   }
 
-  function renderStudentCourseLogsTab(stu, callsList) {
-    var v3Used = (stu.modelUsage && Number(stu.modelUsage["deepseek-chat"])) || 0;
-    var r1Used = (stu.modelUsage && Number(stu.modelUsage["deepseek-reasoner"])) || 0;
-    var modelSum = v3Used + r1Used;
-    var v3Pct = clampPct(v3Used, modelSum);
-    var r1Pct = clampPct(r1Used, modelSum);
+  function renderStudentCourseLogsTab(cls, stu, callsList) {
+    var modelDist = renderModelDistributionItems(stu.modelUsage, cls ? cls.allowedModels : []);
+    var emptyTip = IS_PROTO_DEBUG
+      ? '本课暂无 API 调用记录，点击右上角「⚡ 模拟本课 API 调用」即可实时查看明细。'
+      : '本课暂无 API 调用记录，配置上方接入代码并在 IDE / CLI 中发起调用后，点击右上角「↻ 刷新实时用量与日志」即可查看明细。';
 
     var callRows = callsList.length === 0
-      ? '<tr><td colspan="8"><div class="table-empty">本课暂无 API 调用记录，点击右上角「⚡ 模拟本课 API 调用」即可实时查看明细。</div></td></tr>'
+      ? '<tr><td colspan="8"><div class="table-empty">' + escapeHtml(emptyTip) + '</div></td></tr>'
       : callsList.map(function (c) {
+          var statusCode = c.status !== undefined ? c.status : 200;
           return (
             '<tr>' +
               '<td class="col-nowrap mono text-xs">' + escapeHtml(c.time) + '</td>' +
-              '<td class="col-nowrap fw-500">' + escapeHtml(c.clientApp) + '</td>' +
+              '<td class="col-nowrap fw-500">' + escapeHtml(c.clientApp || "API Client") + '</td>' +
               '<td class="col-nowrap mono text-xs">' + escapeHtml(getModelShort(c.model)) + '</td>' +
               '<td class="col-nowrap mono">' + escapeHtml(fmtNum(c.promptTokens)) + '</td>' +
               '<td class="col-nowrap mono">' + escapeHtml(fmtNum(c.completionTokens)) + '</td>' +
               '<td class="col-nowrap mono fw-600">' + escapeHtml(fmtNum(c.totalTokens)) + '</td>' +
-              '<td class="col-nowrap mono text-xs text-muted">' + escapeHtml(c.latencyMs) + ' ms</td>' +
-              '<td class="col-status"><span class="status-pill ' + (c.status === 200 ? "is-active" : "is-paused") + ' mono">' + escapeHtml(c.status === 200 ? "200 OK" : String(c.status)) + '</span></td>' +
+              '<td class="col-nowrap mono text-xs text-muted">' + escapeHtml(c.latencyMs !== undefined ? (c.latencyMs + " ms") : "-") + '</td>' +
+              '<td class="col-status"><span class="status-pill ' + (statusCode === 200 ? "is-active" : "is-paused") + ' mono">' + escapeHtml(statusCode === 200 ? "200 OK" : String(statusCode)) + '</span></td>' +
             '</tr>'
           );
         }).join("");
@@ -2233,16 +3167,7 @@
             '</div>' +
           '</div>' +
           '<div class="chart-body">' +
-            '<div class="model-dist-list">' +
-              '<div class="model-dist-item">' +
-                '<div class="model-dist-top"><span class="fw-600">DeepSeek-V3</span><span class="mono">' + escapeHtml(fmtNum(v3Used)) + ' (' + v3Pct + '%)</span></div>' +
-                '<div class="model-dist-track"><div class="model-dist-fill" style="width:' + v3Pct + '%;"></div></div>' +
-              '</div>' +
-              '<div class="model-dist-item">' +
-                '<div class="model-dist-top"><span class="fw-600">DeepSeek-R1</span><span class="mono">' + escapeHtml(fmtNum(r1Used)) + ' (' + r1Pct + '%)</span></div>' +
-                '<div class="model-dist-track"><div class="model-dist-fill is-r1" style="width:' + r1Pct + '%;"></div></div>' +
-              '</div>' +
-            '</div>' +
+            modelDist.html +
             '<div style="margin-top:18px;padding-top:14px;border-top:1px dashed var(--border);display:grid;grid-template-columns:1fr 1fr;gap:10px;">' +
               '<div class="detail-stat-box"><div class="detail-stat-label">累计输入 Prompt</div><div class="detail-stat-val mono">' + escapeHtml(fmtNum(stu.promptTokensTotal)) + '</div></div>' +
               '<div class="detail-stat-box"><div class="detail-stat-label">累计输出 Completion</div><div class="detail-stat-val mono">' + escapeHtml(fmtNum(stu.completionTokensTotal)) + '</div></div>' +
@@ -2291,20 +3216,22 @@
         '<div class="course-ledger-formula-total mono">= ' + (isArchived ? "最终有效额度 " : "当前可用总额 ") + escapeHtml(fmtNum(finalTotal)) + ' Token</div>' +
       '</div>';
 
-    var rowsHtml = ledgerItems.map(function (it) {
-      var deltaHtml = it.deltaTokens >= 0
-        ? '<span class="mono delta-plus">+' + escapeHtml(fmtNum(it.deltaTokens)) + '</span>'
-        : '<span class="mono delta-minus">' + escapeHtml(fmtNum(it.deltaTokens)) + '</span>';
-      return (
-        '<tr>' +
-          '<td class="col-nowrap mono text-xs">' + escapeHtml(it.time) + '</td>' +
-          '<td class="col-status"><span class="status-pill ' + it.badgeCls + '">' + escapeHtml(it.typeLabel) + '</span></td>' +
-          '<td class="col-nowrap">' + deltaHtml + '</td>' +
-          '<td>' + escapeHtml(it.reason) + '</td>' +
-          '<td class="col-nowrap text-xs text-muted">' + escapeHtml(it.operator) + '</td>' +
-        '</tr>'
-      );
-    }).join("");
+    var rowsHtml = ledgerItems.length === 0
+      ? '<tr><td colspan="5"><div class="table-empty">暂无配额或奖励记录</div></td></tr>'
+      : ledgerItems.map(function (it) {
+          var deltaHtml = it.deltaTokens >= 0
+            ? '<span class="mono delta-plus">+' + escapeHtml(fmtNum(it.deltaTokens)) + '</span>'
+            : '<span class="mono delta-minus">' + escapeHtml(fmtNum(it.deltaTokens)) + '</span>';
+          return (
+            '<tr>' +
+              '<td class="col-nowrap mono text-xs">' + escapeHtml(it.time) + '</td>' +
+              '<td class="col-status"><span class="status-pill ' + escapeHtml(it.badgeCls) + '">' + escapeHtml(it.typeLabel) + '</span></td>' +
+              '<td class="col-nowrap">' + deltaHtml + '</td>' +
+              '<td>' + escapeHtml(it.reason) + '</td>' +
+              '<td class="col-nowrap text-xs text-muted">' + escapeHtml(it.operator) + '</td>' +
+            '</tr>'
+          );
+        }).join("");
 
     return (
       formulaHtml +
@@ -2328,7 +3255,7 @@
   }
 
   /* ========================================================================
-     弹窗系统渲染（V3：极简纯总池扩容 + 结课回收结算单 + 名单配额弹窗）
+     弹窗系统渲染
      ======================================================================== */
   function renderModal() {
     var root = document.getElementById("modal-root");
@@ -2337,6 +3264,7 @@
       return;
     }
 
+    var cfg = getPlatformConfig();
     var m = state.modal;
     var sizeCls = m.size || "modal-md";
     var title = "";
@@ -2375,7 +3303,7 @@
               '<input type="number" class="form-input mono" id="cc-daily-limit" min="10000" step="1" value="' + escapeHtml(m.dailyLimit || 300000) + '" required>' +
             '</div>' +
           '</div>' +
-          '<div class="quota-ref-hint">' + escapeHtml(db.platformConfig.quotaRefHint || "") + '</div>' +
+          '<div class="quota-ref-hint">' + escapeHtml(cfg.quotaRefHint || "") + '</div>' +
           '<div class="form-error hidden" id="cc-error" style="margin-top:10px;"></div>' +
         '</form>';
       footerHtml =
@@ -2396,7 +3324,7 @@
               '<button type="button" class="preset-chip" data-action="aq-pick-amount" data-val="300000000">3 亿</button>' +
               '<button type="button" class="preset-chip" data-action="aq-pick-amount" data-val="500000000">5 亿</button>' +
             '</div>' +
-            '<div class="quota-ref-hint">' + escapeHtml(db.platformConfig.quotaRefHint || "") + '</div>' +
+            '<div class="quota-ref-hint">' + escapeHtml(cfg.quotaRefHint || "") + '</div>' +
           '</div>' +
           '<div class="form-field">' +
             '<label class="form-label">申请用途说明<span class="required-mark">*</span></label>' +
@@ -2409,6 +3337,11 @@
         '<button type="submit" form="modal-apply-quota-form" class="btn btn-primary">提交总池扩容申请</button>';
     } else if (m.type === "settle-class") {
       var sCls = getClassById(m.classId);
+      if (!sCls) {
+        title = "班级结课归档";
+        bodyHtml = '<div class="loading-state-card">未找到班级数据</div>';
+        footerHtml = '<button type="button" class="btn btn-secondary" data-action="close-modal">关闭</button>';
+      } else {
       var sCst = getClassStats(sCls);
       var reclaimedVal = Math.max(0, sCst.allocated - sCst.used);
       title = "班级结课归档与余量回收结算单";
@@ -2430,6 +3363,7 @@
       footerHtml =
         '<button type="button" class="btn btn-secondary" data-action="close-modal">取消</button>' +
         '<button type="button" class="btn btn-success" data-action="submit-settle-class" data-class-id="' + escapeHtml(sCls.id) + '">确认结课并回收余量</button>';
+      }
     } else if (m.type === "import-students") {
       var iCls = getClassById(m.classId);
       var wStats = getTeacherPoolStats(iCls.teacherId);
@@ -2490,9 +3424,13 @@
               '<button type="button" class="preset-chip" data-action="adj-add-delta" data-delta="500000">+50 万</button>' +
               '<button type="button" class="preset-chip" data-action="adj-add-delta" data-delta="1000000">+100 万</button>' +
               '<button type="button" class="preset-chip" data-action="adj-add-delta" data-delta="-500000">-50 万退回总池</button>' +
-              '<button type="button" class="preset-chip" data-action="adj-set-val" data-val="' + aCls.suggestedPerStudent + '">设为建议基准 (' + escapeHtml(fmtCompact(aCls.suggestedPerStudent)) + ')</button>' +
+              '<button type="button" class="preset-chip" data-action="adj-set-val" data-val="' + escapeHtml(aCls.suggestedPerStudent) + '">设为建议基准 (' + escapeHtml(fmtCompact(aCls.suggestedPerStudent)) + ')</button>' +
             '</div>' +
             '<div class="form-hint">允许区间：<span class="mono">' + escapeHtml(fmtNum(minBase)) + ' ~ ' + escapeHtml(fmtNum(maxBase)) + '</span>（调增扣总池，调减退回总池）</div>' +
+          '</div>' +
+          '<div class="form-field">' +
+            '<label class="form-label">调整说明（选填）</label>' +
+            '<input type="text" class="form-input" id="adj-reason" value="' + escapeHtml(m.reason || "") + '" placeholder="例如：课程项目脚手架联调增拨配额">' +
           '</div>' +
           '<div class="form-error hidden" id="adj-error"></div>' +
         '</form>';
@@ -2604,17 +3542,25 @@
           : '<button type="button" class="btn btn-primary" data-action="confirm-revoke-student" data-mode="remove" data-class-id="' + escapeHtml(vCls.id) + '" data-student-id="' + escapeHtml(vStu.id) + '">确认移出名单</button>');
     } else if (m.type === "student-detail") {
       var dCls = getClassById(m.classId);
-      var dStu = findStudentById(m.classId, m.studentId);
+      var baseStu = findStudentById(m.classId, m.studentId);
+      var dStu = m.detailMember ? m.detailMember : baseStu;
+      if (!dCls || !dStu) {
+        title = "个人算力与用量详情";
+        sizeCls = "modal-lg";
+        bodyHtml = '<div class="loading-state-card">正在加载学生详情...</div>';
+        footerHtml = '<button type="button" class="btn btn-primary" data-action="close-modal">关闭</button>';
+      } else {
       var dMeta = getStudentStatusMeta(dStu, dCls);
       var dRem = Math.max(0, dStu.totalQuota - dStu.usedTokens);
       var dCalls = (dStu.recentCalls || []).slice(0, 6).map(function (c) {
+        var statusVal = c.status !== undefined ? c.status : 200;
         return (
           '<tr>' +
             '<td class="mono text-xs">' + escapeHtml(c.time) + '</td>' +
-            '<td>' + escapeHtml(c.clientApp) + '</td>' +
+            '<td>' + escapeHtml(c.clientApp || "API Client") + '</td>' +
             '<td class="mono text-xs">' + escapeHtml(getModelShort(c.model)) + '</td>' +
             '<td class="mono">' + escapeHtml(fmtNum(c.totalTokens)) + '</td>' +
-            '<td class="mono text-xs">' + escapeHtml(c.status) + '</td>' +
+            '<td class="mono text-xs">' + escapeHtml(statusVal) + '</td>' +
           '</tr>'
         );
       }).join("");
@@ -2624,12 +3570,13 @@
         return '<div class="rank-item"><div><div class="fw-500">' + escapeHtml(rw.reason) + '</div><div class="text-xs text-muted">' + escapeHtml(rw.time) + '</div></div><span class="mono fw-600 text-emerald">+' + escapeHtml(fmtNum(rw.amount)) + '</span></div>';
       }).join("");
 
-      title = dStu.name + "（" + dStu.studentNo + "）· 个人算力与用量详情";
+      title = escapeHtml(dStu.name) + "（" + escapeHtml(dStu.studentNo) + "）· 个人算力与用量详情";
       sizeCls = "modal-lg";
       bodyHtml =
+        (m.loadingDetail ? '<div class="notice-banner is-info" style="margin-bottom:12px;"><div>正在同步最新个人趋势与调用记录...</div></div>' : '') +
         '<div class="flex-between" style="margin-bottom:14px;">' +
           '<div class="text-sm text-muted">所属班级：<strong>' + escapeHtml(dCls.className) + '</strong> · 本课 Key：<code class="mono">' + escapeHtml(dStu.apiKeyMasked || "未认领签发") + '</code></div>' +
-          '<span class="status-pill ' + dMeta.clsName + '">' + escapeHtml(dMeta.label) + '</span>' +
+          '<span class="status-pill ' + escapeHtml(dMeta.clsName) + '">' + escapeHtml(dMeta.label) + '</span>' +
         '</div>' +
         '<div class="student-detail-grid">' +
           '<div class="detail-stat-box"><div class="detail-stat-label">' + (dCls.lifecycle === "archived" ? "原配发总额" : "总可用（基础 + 奖励）") + '</div><div class="detail-stat-val mono">' + escapeHtml(fmtNum(dCls.lifecycle === "archived" ? (dStu.originalTotalQuota || dStu.totalQuota) : dStu.totalQuota)) + '</div><div class="text-xs text-muted">含奖励 +' + escapeHtml(fmtNum(dStu.rewardQuotaTotal)) + '</div></div>' +
@@ -2651,12 +3598,13 @@
           '</div>' +
         '</div>';
       footerHtml = '<button type="button" class="btn btn-primary" data-action="close-modal">关闭</button>';
+      }
     } else if (m.type === "rotate-key") {
       var rkCls = getClassById(m.classId);
       title = "重置轮换课程专属 Key · " + escapeHtml(rkCls ? rkCls.courseName : "");
       sizeCls = "modal-sm";
       bodyHtml =
-        '<p class="text-sm text-ink-2">轮换后，系统将立即为该课程生成全新的 <code class="mono">sk-hx-...</code> 专属密钥并作废旧密钥。</p>' +
+        '<p class="text-sm text-ink-2">轮换后，系统将立即为该课程生成全新的 <code class="mono">sk-...</code> 专属密钥并作废旧密钥。</p>' +
         '<p class="text-xs text-muted" style="margin-top:8px;">注意：轮换仅更新鉴权凭证，您的历史已消耗额度与剩余可用额度保持不变。</p>';
       footerHtml =
         '<button type="button" class="btn btn-secondary" data-action="close-modal">取消</button>' +
@@ -2706,6 +3654,17 @@
     renderTopbar();
 
     var appRoot = document.getElementById("app-root");
+    if (!IS_PROTO_DEBUG && realState.booting) {
+      appRoot.innerHTML =
+        '<div class="auth-shell">' +
+          '<div class="auth-center">' +
+            '<div class="loading-state-card" style="min-width:320px;">正在连接课程算力管理平台...</div>' +
+          '</div>' +
+        '</div>';
+      renderModal();
+      return;
+    }
+
     if (state.roleMode === "student") {
       appRoot.innerHTML = renderStudentConsole();
     } else if (state.authView) {
@@ -2730,9 +3689,25 @@
   }
 
   /* ========================================================================
-     业务动作与事件处理
+     业务动作（支持真实后端与 ?proto_debug=1 原型模式）
      ======================================================================== */
   function approveApplicationById(appId) {
+    if (!IS_PROTO_DEBUG) {
+      tpRequest("/api/tp/v1/teacher/pool/applications/" + encodeURIComponent(appId) + "/demo-approve", {
+        method: "POST",
+        role: "teacher",
+        body: {}
+      }).then(function () {
+        return loadTeacherBootstrap();
+      }).then(function () {
+        showToast("审批通过！申请额度已入账您的算力总池", "success");
+        renderApp();
+      }).catch(function (err) {
+        showToast(err.message || "审批失败", "error");
+      });
+      return;
+    }
+
     var app = null;
     for (var i = 0; i < db.quotaApplications.length; i++) {
       if (db.quotaApplications[i].id === appId) {
@@ -2765,6 +3740,31 @@
   }
 
   function settleClassById(clsId) {
+    if (!IS_PROTO_DEBUG) {
+      tpRequest("/api/tp/v1/teacher/classes/" + encodeURIComponent(clsId) + "/archive-settle", {
+        method: "POST",
+        role: "teacher",
+        body: { requestId: makeRequestId() }
+      }).then(function (res) {
+        state.modal = null;
+        state.selectedStudentIds = {};
+        state.rosterFilter = "all";
+        return Promise.all([loadTeacherBootstrap(), loadTeacherClassDetail(clsId)]).then(function () {
+          var reclaimed = res && res.reclaimedTokens !== undefined ? Number(res.reclaimedTokens) : null;
+          showToast(
+            reclaimed !== null
+              ? "结课归档成功！已停用全班 Key 并回收 +" + fmtNum(reclaimed) + " Token 至算力总池"
+              : "结课归档成功！未消耗余量已全部回收至算力总池",
+            "success"
+          );
+          renderApp();
+        });
+      }).catch(function (err) {
+        showToast(err.message || "结课归档失败", "error");
+      });
+      return;
+    }
+
     var cls = getClassById(clsId);
     if (!cls || cls.lifecycle === "archived") return;
 
@@ -2807,7 +3807,114 @@
     renderApp();
   }
 
+  function submitStudentClaimRequest(claimCode, errEl, isModal) {
+    var codeClean = (claimCode || "").trim().toUpperCase();
+    if (!codeClean) {
+      if (errEl) {
+        errEl.textContent = "请输入 6 位班级认领码";
+        errEl.classList.remove("hidden");
+      } else {
+        showToast("请输入 6 位班级认领码", "error");
+      }
+      return;
+    }
+
+    if (!IS_PROTO_DEBUG) {
+      tpRequest("/api/tp/v1/student/claim", {
+        method: "POST",
+        role: "student",
+        body: { claimCode: codeClean, requestId: makeRequestId() }
+      }).then(function (res) {
+        var cid = res.classId;
+        if (res.initialPlainKey && cid) {
+          state.studentState.ephemeralPlainKeyByClassId[cid] = res.initialPlainKey;
+          state.studentState.revealedKeyClassIds[cid] = true;
+          state.studentState.expandedSnippetClassIds[cid] = true;
+        }
+        if (isModal) state.modal = null;
+        if (cid) {
+          state.studentState.selectedCourseId = cid;
+        }
+        state.studentState.viewMode = "course";
+        state.studentState.courseTab = "logs";
+        return loadStudentBootstrap();
+      }).then(function () {
+        showToast("核验通过！已为您激活课程专属 API Key", "success");
+        renderApp();
+      }).catch(function (err) {
+        var msg = err.message || "认领失败，请核对班级认领码";
+        if (errEl) {
+          errEl.textContent = msg;
+          errEl.classList.remove("hidden");
+        } else {
+          showToast(msg, "error");
+        }
+      });
+      return;
+    }
+
+    var curUser = getCurrentStudentUser();
+    var targetCls = null;
+    for (var ci = 0; ci < db.classes.length; ci++) {
+      if (db.classes[ci].claimCode.toUpperCase() === codeClean) {
+        targetCls = db.classes[ci];
+        break;
+      }
+    }
+    if (!targetCls) {
+      if (errEl) {
+        errEl.textContent = "未找到班级认领码「" + codeClean + "」，请向任课教师核实";
+        errEl.classList.remove("hidden");
+      }
+      return;
+    }
+    if (targetCls.lifecycle === "archived") {
+      if (errEl) {
+        errEl.textContent = "「" + targetCls.className + "」已结课归档，无法新认领";
+        errEl.classList.remove("hidden");
+      }
+      return;
+    }
+    var matchedStu = getRoster(targetCls.id).filter(function (s) {
+      return s.studentNo === curUser.studentNo && s.name === curUser.name;
+    })[0];
+    if (!matchedStu) {
+      if (errEl) {
+        errEl.textContent = "实名核验未通过：该班级白名单中不存在当前登录账号「" + curUser.studentNo + " · " + curUser.name + "」，严禁跨学号冒领！";
+        errEl.classList.remove("hidden");
+      }
+      return;
+    }
+    if (matchedStu.status !== "pending_claim") {
+      if (isModal) state.modal = null;
+      state.studentState.selectedCourseId = targetCls.id;
+      state.studentState.viewMode = "course";
+      showToast("您已认领过「" + targetCls.courseName + "」的专属 Key，已为您定位该课程", "info");
+      renderApp();
+      return;
+    }
+    var keys = generateDemoApiKey(targetCls.claimCode);
+    matchedStu.status = "active";
+    matchedStu.claimedAt = nowMinuteStr();
+    matchedStu.apiKeyPlain = keys.plain;
+    matchedStu.apiKeyMasked = keys.masked;
+
+    if (isModal) state.modal = null;
+    state.studentState.selectedCourseId = targetCls.id;
+    state.studentState.viewMode = "course";
+    state.studentState.courseTab = "logs";
+    state.studentState.revealedKeyClassIds[targetCls.id] = true;
+    state.studentState.expandedSnippetClassIds[targetCls.id] = true;
+    showToast("核验通过！已为您签发「" + targetCls.courseName + "」专属 API Key", "success");
+    renderApp();
+  }
+
   function activatePendingCourseForUser(clsId, enteredCode) {
+    if (!IS_PROTO_DEBUG) {
+      submitStudentClaimRequest(enteredCode, null, false);
+      return;
+    }
+
     var user = getCurrentStudentUser();
     var cls = getClassById(clsId);
     if (!user || !cls) return;
@@ -2832,7 +3939,7 @@
     }
 
     if (stu.status === "pending_claim") {
-      var keys = generateApiKey(cls.claimCode);
+      var keys = generateDemoApiKey(cls.claimCode);
       stu.status = "active";
       stu.claimedAt = nowMinuteStr();
       stu.apiKeyPlain = keys.plain;
@@ -2850,6 +3957,7 @@
   }
 
   function simulateStudentApiCall(targetClassId) {
+    if (!IS_PROTO_DEBUG) return;
     var user = getCurrentStudentUser();
     var records = getStudentCourseRecords(user);
     var rec = records.activeClaimed.filter(function (r) { return r.cls.id === targetClassId; })[0];
@@ -2951,6 +4059,30 @@
     if (totalEl) totalEl.textContent = fmtNum(cnt * amt) + " Token";
   }
 
+  function switchRealRole(targetRole) {
+    state.roleMode = targetRole;
+    state.modal = null;
+    saveActiveRole(targetRole);
+    var tok = getStoredToken(targetRole);
+    if (!tok) {
+      if (targetRole === "teacher") state.authView = true;
+      else state.studentState.authView = true;
+      renderApp();
+      return;
+    }
+    realState.booting = true;
+    renderApp();
+    var p = targetRole === "teacher" ? loadTeacherBootstrap() : loadStudentBootstrap();
+    p.catch(function () {
+      clearStoredToken(targetRole);
+      if (targetRole === "teacher") state.authView = true;
+      else state.studentState.authView = true;
+    }).finally(function () {
+      realState.booting = false;
+      renderApp();
+    });
+  }
+
   function handleActionClick(actionEl, e) {
     var action = actionEl.getAttribute("data-action");
     if (!action) return;
@@ -2970,7 +4102,12 @@
     }
 
     if (action === "switch-role") {
-      state.roleMode = actionEl.getAttribute("data-role");
+      var targetRole = actionEl.getAttribute("data-role");
+      if (!IS_PROTO_DEBUG) {
+        switchRealRole(targetRole);
+        return;
+      }
+      state.roleMode = targetRole;
       state.modal = null;
       renderApp();
       return;
@@ -2985,11 +4122,13 @@
     /* 教师端交互 */
     if (action === "switch-auth-tab") {
       state.authTab = actionEl.getAttribute("data-tab");
+      state.authForm.error = "";
       renderApp();
       return;
     }
 
     if (action === "quick-login-teacher") {
+      if (!IS_PROTO_DEBUG) return;
       state.currentTeacherId = actionEl.getAttribute("data-teacher-id");
       state.authView = false;
       state.teacherNav = "classes";
@@ -3007,6 +4146,27 @@
       return;
     }
 
+    if (action === "teacher-logout") {
+      tpRequest("/api/tp/v1/logout", { method: "POST", role: "teacher", body: {}, silentAuthError: true })
+        .catch(function () { return {}; })
+        .finally(function () {
+          clearStoredToken("teacher");
+          realState.teacher = null;
+          realState.classes = [];
+          realState.ledgerLogs = [];
+          realState.quotaApplications = [];
+          realState.classDetailsById = {};
+          state.openedClassId = null;
+          state.selectedStudentIds = {};
+          state.authView = true;
+          state.authTab = "login";
+          state.authForm.error = "";
+          showToast("已退出教师端登录", "info");
+          renderApp();
+        });
+      return;
+    }
+
     if (action === "nav-classes") {
       state.teacherNav = "classes";
       state.openedClassId = null;
@@ -3019,6 +4179,9 @@
       state.teacherNav = "pool";
       state.selectedStudentIds = {};
       renderApp();
+      if (!IS_PROTO_DEBUG) {
+        loadTeacherBootstrap().then(function () { renderApp(); }).catch(function () {});
+      }
       return;
     }
 
@@ -3033,25 +4196,30 @@
       state.openedClassId = null;
       state.selectedStudentIds = {};
       renderApp();
+      if (!IS_PROTO_DEBUG) {
+        loadTeacherBootstrap().then(function () { renderApp(); }).catch(function () {});
+      }
       return;
     }
 
-    if (action === "open-class-workspace") {
+    if (action === "open-class-workspace" || action === "open-class-analytics") {
+      var targetCid = actionEl.getAttribute("data-class-id");
       state.teacherNav = "classes";
-      state.openedClassId = actionEl.getAttribute("data-class-id");
-      state.classTab = "roster";
-      state.rosterFilter = "all";
-      state.rosterSearch = "";
-      state.selectedStudentIds = {};
+      state.openedClassId = targetCid;
+      state.classTab = action === "open-class-analytics" ? "analytics" : "roster";
+      if (action === "open-class-workspace") {
+        state.rosterFilter = "all";
+        state.rosterSearch = "";
+        state.selectedStudentIds = {};
+      }
       renderApp();
-      return;
-    }
-
-    if (action === "open-class-analytics") {
-      state.teacherNav = "classes";
-      state.openedClassId = actionEl.getAttribute("data-class-id");
-      state.classTab = "analytics";
-      renderApp();
+      if (!IS_PROTO_DEBUG && targetCid) {
+        loadTeacherClassDetail(targetCid).then(function () {
+          renderApp();
+        }).catch(function (err) {
+          showToast(err.message || "加载班级详情失败", "error");
+        });
+      }
       return;
     }
 
@@ -3225,6 +4393,24 @@
       var revStu = findStudentById(revCid, revSid);
       if (!revCls || !revStu || revStu.status !== "pending_claim") return;
 
+      if (!IS_PROTO_DEBUG) {
+        tpRequest("/api/tp/v1/teacher/classes/" + encodeURIComponent(revCid) + "/members/" + encodeURIComponent(revSid) + "/reclaim-unclaimed", {
+          method: "POST",
+          role: "teacher",
+          body: { mode: revMode, requestId: makeRequestId() }
+        }).then(function () {
+          state.modal = null;
+          if (revMode === "remove") delete state.selectedStudentIds[revSid];
+          return Promise.all([loadTeacherBootstrap(), loadTeacherClassDetail(revCid)]);
+        }).then(function () {
+          showToast(revMode === "remove" ? "已移出学生并退回未认领配额至总池" : "已撤回配额并退回算力总池", "success");
+          renderApp();
+        }).catch(function (err) {
+          showToast(err.message || "撤回配额失败", "error");
+        });
+        return;
+      }
+
       var refundAmt = Number(revStu.totalQuota) || 0;
       if (refundAmt > 0) {
         appendLedgerLog({
@@ -3257,12 +4443,41 @@
     }
 
     if (action === "open-student-detail") {
+      var dCid = actionEl.getAttribute("data-class-id");
+      var dSid = actionEl.getAttribute("data-student-id");
       state.modal = {
         type: "student-detail",
-        classId: actionEl.getAttribute("data-class-id"),
-        studentId: actionEl.getAttribute("data-student-id")
+        classId: dCid,
+        studentId: dSid,
+        loadingDetail: !IS_PROTO_DEBUG,
+        detailMember: null
       };
       renderModal();
+      if (!IS_PROTO_DEBUG && dCid && dSid) {
+        tpRequest("/api/tp/v1/teacher/classes/" + encodeURIComponent(dCid) + "/members/" + encodeURIComponent(dSid), {
+          role: "teacher"
+        }).then(function (res) {
+          var rawM = res.member || res.stu || res;
+          var merged = normalizeMemberObj(rawM, dCid);
+          if (merged) {
+            if (Array.isArray(res.dailyTrend14d)) merged.dailyTrend14d = normalizeTrend14d(res.dailyTrend14d);
+            if (Array.isArray(res.rewardRecords)) merged.rewardRecords = res.rewardRecords;
+            if (Array.isArray(res.recentCalls)) merged.recentCalls = res.recentCalls;
+            if (res.modelUsage) merged.modelUsage = normalizeModelUsage(res.modelUsage);
+          }
+          if (state.modal && state.modal.type === "student-detail" && state.modal.studentId === dSid) {
+            state.modal.loadingDetail = false;
+            state.modal.detailMember = merged;
+            renderModal();
+          }
+        }).catch(function (err) {
+          if (state.modal && state.modal.type === "student-detail") {
+            state.modal.loadingDetail = false;
+            renderModal();
+          }
+          showToast(err.message || "加载学生详情失败", "error");
+        });
+      }
       return;
     }
 
@@ -3272,6 +4487,27 @@
       var pCls = getClassById(pCid);
       var pStu = findStudentById(pCid, pSid);
       if (!pCls || !pStu || pStu.status === "pending_claim" || pCls.lifecycle === "archived") return;
+
+      if (!IS_PROTO_DEBUG) {
+        var wasActive = pStu.status === "active";
+        tpRequest("/api/tp/v1/teacher/classes/" + encodeURIComponent(pCid) + "/members/" + encodeURIComponent(pSid) + "/toggle-pause", {
+          method: "POST",
+          role: "teacher",
+          body: {}
+        }).then(function () {
+          return Promise.all([loadTeacherBootstrap(), loadTeacherClassDetail(pCid)]);
+        }).then(function () {
+          showToast(
+            wasActive ? ("已暂停 " + pStu.name + " 的本课 Key") : ("已恢复 " + pStu.name + " 的本课 Key 正常使用"),
+            wasActive ? "warn" : "success"
+          );
+          renderApp();
+        }).catch(function (err) {
+          showToast(err.message || "状态切换失败", "error");
+        });
+        return;
+      }
+
       if (pStu.status === "active") {
         pStu.status = "paused";
         appendLedgerLog({
@@ -3344,7 +4580,9 @@
     }
 
     if (action === "export-ledger-csv") {
-      var tLogs = db.ledgerLogs.filter(function (l) { return l.teacherId === state.currentTeacherId; });
+      var tLogs = IS_PROTO_DEBUG
+        ? db.ledgerLogs.filter(function (l) { return l.teacherId === state.currentTeacherId; })
+        : (realState.ledgerLogs || []);
       var lRows = [["时间", "类型", "所属班级/总池", "涉及对象", "总池变动", "操作人", "备注"]];
       tLogs.forEach(function (l) {
         lRows.push([l.time, l.type, l.className, l.targetSummary, l.deltaTokens, l.operator, l.note]);
@@ -3357,11 +4595,13 @@
     /* 学生端交互 */
     if (action === "switch-student-auth-tab") {
       state.studentState.authTab = actionEl.getAttribute("data-tab");
+      state.studentState.authForm.error = "";
       renderApp();
       return;
     }
 
     if (action === "quick-login-student") {
+      if (!IS_PROTO_DEBUG) return;
       state.studentState.currentStudentUserId = actionEl.getAttribute("data-student-user-id");
       state.studentState.authView = false;
       state.studentState.viewMode = "course";
@@ -3379,6 +4619,26 @@
       return;
     }
 
+    if (action === "student-logout") {
+      tpRequest("/api/tp/v1/logout", { method: "POST", role: "student", body: {}, silentAuthError: true })
+        .catch(function () { return {}; })
+        .finally(function () {
+          clearStoredToken("student");
+          realState.student = null;
+          realState.claimedCourses = [];
+          realState.pendingCourses = [];
+          realState.studentCourseDetailsById = {};
+          state.studentState.ephemeralPlainKeyByClassId = {};
+          state.studentState.revealedKeyClassIds = {};
+          state.studentState.authView = true;
+          state.studentState.authTab = "login";
+          state.studentState.authForm.error = "";
+          showToast("已退出学生端登录", "info");
+          renderApp();
+        });
+      return;
+    }
+
     if (action === "go-student-claim-view") {
       state.studentState.viewMode = "claim";
       renderApp();
@@ -3392,9 +4652,17 @@
     }
 
     if (action === "select-student-course") {
-      state.studentState.selectedCourseId = actionEl.getAttribute("data-class-id");
+      var sCid = actionEl.getAttribute("data-class-id");
+      state.studentState.selectedCourseId = sCid;
       state.studentState.viewMode = "course";
       renderApp();
+      if (!IS_PROTO_DEBUG && sCid) {
+        loadStudentCourseDetail(sCid).then(function () {
+          renderApp();
+        }).catch(function (err) {
+          showToast(err.message || "加载课程详情失败", "error");
+        });
+      }
       return;
     }
 
@@ -3413,8 +4681,88 @@
 
     if (action === "toggle-course-key-plain") {
       var kCid = actionEl.getAttribute("data-class-id");
-      state.studentState.revealedKeyClassIds[kCid] = !state.studentState.revealedKeyClassIds[kCid];
-      renderApp();
+      if (state.studentState.revealedKeyClassIds[kCid]) {
+        state.studentState.revealedKeyClassIds[kCid] = false;
+        renderApp();
+        return;
+      }
+      if (IS_PROTO_DEBUG) {
+        state.studentState.revealedKeyClassIds[kCid] = true;
+        renderApp();
+        return;
+      }
+      ensureStudentCoursePlainKey(kCid).then(function (plain) {
+        if (!plain) {
+          showToast("暂未获取到可用明文密钥", "warn");
+          return;
+        }
+        state.studentState.revealedKeyClassIds[kCid] = true;
+        renderApp();
+      }).catch(function (err) {
+        showToast(err.message || "获取密钥明文失败", "error");
+      });
+      return;
+    }
+
+    if (action === "copy-course-key") {
+      var ckCid = actionEl.getAttribute("data-class-id");
+      var ckCls = getClassById(ckCid);
+      var ckName = ckCls ? ckCls.courseName : "本课";
+      var cachedKey = IS_PROTO_DEBUG ? null : state.studentState.ephemeralPlainKeyByClassId[ckCid];
+      if (cachedKey) {
+        copyToClipboard(cachedKey, "已复制「" + ckName + "」专属 API Key");
+        return;
+      }
+      ensureStudentCoursePlainKey(ckCid).then(function (plain) {
+        if (!plain) {
+          showToast("暂未获取到可用密钥", "warn");
+          return;
+        }
+        copyToClipboard(plain, null).then(function (ok) {
+          if (ok) {
+            showToast("已复制「" + ckName + "」专属 API Key", "success");
+          } else {
+            state.studentState.revealedKeyClassIds[ckCid] = true;
+            renderApp();
+            showToast("浏览器限制异步写入剪贴板，已为您显示明文，请再次点击一键复制", "warn");
+          }
+        });
+      }).catch(function (err) {
+        showToast(err.message || "获取密钥失败", "error");
+      });
+      return;
+    }
+
+    if (action === "copy-course-snippet") {
+      var snCopyCid = actionEl.getAttribute("data-class-id");
+      var snCopyTab = actionEl.getAttribute("data-tab") || "cursor";
+      var snCls = getClassById(snCopyCid);
+      if (!snCls) return;
+      var snBase = getRelayBaseUrl();
+      var cachedSnKey = IS_PROTO_DEBUG ? null : state.studentState.ephemeralPlainKeyByClassId[snCopyCid];
+      if (cachedSnKey) {
+        var snMapSync = buildCourseSnippets(snCls, snBase, cachedSnKey);
+        copyToClipboard(snMapSync[snCopyTab] || snMapSync.cursor, "已复制「" + snCls.courseName + "」接入代码");
+        return;
+      }
+      ensureStudentCoursePlainKey(snCopyCid).then(function (plain) {
+        if (!plain) {
+          showToast("暂未获取到可用密钥", "warn");
+          return;
+        }
+        var snMap = buildCourseSnippets(snCls, snBase, plain);
+        copyToClipboard(snMap[snCopyTab] || snMap.cursor, null).then(function (ok) {
+          if (ok) {
+            showToast("已复制「" + snCls.courseName + "」接入代码", "success");
+          } else {
+            state.studentState.revealedKeyClassIds[snCopyCid] = true;
+            renderApp();
+            showToast("浏览器限制异步写入剪贴板，已显示明文，请再次点击复制代码", "warn");
+          }
+        });
+      }).catch(function (err) {
+        showToast(err.message || "获取密钥失败", "error");
+      });
       return;
     }
 
@@ -3449,16 +4797,57 @@
     }
 
     if (action === "confirm-rotate-key") {
-      var rkCls = getClassById(actionEl.getAttribute("data-class-id"));
-      var rkStu = findStudentById(actionEl.getAttribute("data-class-id"), actionEl.getAttribute("data-student-id"));
+      var rkCid = actionEl.getAttribute("data-class-id");
+      var rkSid = actionEl.getAttribute("data-student-id");
+      var rkCls = getClassById(rkCid);
+      if (!IS_PROTO_DEBUG) {
+        tpRequest("/api/tp/v1/student/courses/" + encodeURIComponent(rkCid) + "/key/rotate", {
+          method: "POST",
+          role: "student",
+          body: { requestId: makeRequestId() }
+        }).then(function (res) {
+          if (res.key) {
+            state.studentState.ephemeralPlainKeyByClassId[rkCid] = res.key;
+            state.studentState.revealedKeyClassIds[rkCid] = true;
+          }
+          state.modal = null;
+          return loadStudentBootstrap();
+        }).then(function () {
+          showToast("已轮换「" + (rkCls ? rkCls.courseName : "本课") + "」全新 API Key，历史已消耗保持不变", "success");
+          renderApp();
+        }).catch(function (err) {
+          showToast(err.message || "轮换密钥失败", "error");
+        });
+        return;
+      }
+
+      var rkStu = findStudentById(rkCid, rkSid);
       if (rkCls && rkStu && rkCls.lifecycle !== "archived") {
-        var newKeys = generateApiKey(rkCls.claimCode);
+        var newKeys = generateDemoApiKey(rkCls.claimCode);
         rkStu.apiKeyPlain = newKeys.plain;
         rkStu.apiKeyMasked = newKeys.masked;
         state.studentState.revealedKeyClassIds[rkCls.id] = true;
         state.modal = null;
         showToast("已轮换「" + rkCls.courseName + "」全新 API Key，历史已消耗保持不变", "success");
         renderApp();
+      }
+      return;
+    }
+
+    if (action === "refresh-student-course") {
+      var refCid = actionEl.getAttribute("data-class-id");
+      if (!IS_PROTO_DEBUG) {
+        loadStudentBootstrap().then(function () {
+          if (refCid && state.studentState.selectedCourseId !== refCid) {
+            return loadStudentCourseDetail(refCid);
+          }
+          return null;
+        }).then(function () {
+          showToast("已刷新实时用量与调用日志", "success");
+          renderApp();
+        }).catch(function (err) {
+          showToast(err.message || "刷新失败", "error");
+        });
       }
       return;
     }
@@ -3474,6 +4863,7 @@
     if (!action) return;
 
     if (action === "switch-persona") {
+      if (!IS_PROTO_DEBUG) return;
       var val = el.value;
       state.modal = null;
       if (state.roleMode === "teacher") {
@@ -3564,7 +4954,47 @@
     if (!action) return;
 
     if (action === "submit-teacher-login") {
-      var email = (document.getElementById("auth-login-email").value || "").trim().toLowerCase();
+      var emailRaw = (document.getElementById("auth-login-email").value || "").trim();
+      var passRaw = document.getElementById("auth-login-password").value || "";
+      state.authForm.email = emailRaw;
+      state.authForm.password = passRaw;
+      state.authForm.error = "";
+
+      if (!IS_PROTO_DEBUG) {
+        if (!emailRaw || !passRaw) {
+          state.authForm.error = "请填写教师邮箱与登录密码";
+          renderApp();
+          return;
+        }
+        var btnL = document.getElementById("auth-login-submit-btn");
+        if (btnL) { btnL.disabled = true; btnL.textContent = "登录中..."; }
+        tpRequest("/api/tp/v1/teacher/login", {
+          method: "POST",
+          auth: false,
+          role: "teacher",
+          body: { email: emailRaw, password: passRaw }
+        }).then(function (res) {
+          setStoredToken("teacher", res.token);
+          saveActiveRole("teacher");
+          state.authForm.password = "";
+          state.authView = false;
+          state.teacherNav = "classes";
+          state.openedClassId = null;
+          state.selectedStudentIds = {};
+          return loadTeacherBootstrap();
+        }).then(function () {
+          var t = getCurrentTeacher();
+          showToast("欢迎回来，" + (t ? t.name : ""), "success");
+          renderApp();
+        }).catch(function (err) {
+          state.authForm.error = err.message || "登录失败";
+          showToast(state.authForm.error, "error");
+          renderApp();
+        });
+        return;
+      }
+
+      var email = emailRaw.toLowerCase();
       var matched = null;
       for (var i = 0; i < db.teachers.length; i++) {
         if (db.teachers[i].email.toLowerCase() === email) {
@@ -3591,11 +5021,66 @@
       var rSchool = (document.getElementById("auth-reg-school").value || "").trim();
       var rEmail = (document.getElementById("auth-reg-email").value || "").trim();
       var rPass = (document.getElementById("auth-reg-password").value || "").trim();
+      var inviteEl = document.getElementById("auth-reg-invite-code");
+      var rInvite = inviteEl ? (inviteEl.value || "").trim() : "";
+
+      state.authForm.regName = rName;
+      state.authForm.regTitle = rTitle;
+      state.authForm.regSchool = rSchool;
+      state.authForm.regEmail = rEmail;
+      state.authForm.regPassword = rPass;
+      state.authForm.regInviteCode = rInvite;
+      state.authForm.error = "";
 
       if (!rName || !rSchool || !rEmail || !rPass) {
-        showToast("请完整填写姓名、院系、邮箱与密码", "error");
+        state.authForm.error = "请完整填写姓名、院系、邮箱与密码";
+        showToast(state.authForm.error, "error");
+        if (!IS_PROTO_DEBUG) renderApp();
         return;
       }
+      if (!IS_PROTO_DEBUG && getPlatformConfig().requireTeacherInviteCode && !rInvite) {
+        state.authForm.error = "请输入合作教师邀请码";
+        showToast(state.authForm.error, "error");
+        renderApp();
+        return;
+      }
+
+      if (!IS_PROTO_DEBUG) {
+        var btnR = document.getElementById("auth-reg-submit-btn");
+        if (btnR) { btnR.disabled = true; btnR.textContent = "注册中..."; }
+        tpRequest("/api/tp/v1/teacher/register", {
+          method: "POST",
+          auth: false,
+          role: "teacher",
+          body: {
+            name: rName,
+            title: rTitle,
+            school: rSchool,
+            email: rEmail,
+            password: rPass,
+            inviteCode: rInvite
+          }
+        }).then(function (res) {
+          setStoredToken("teacher", res.token);
+          saveActiveRole("teacher");
+          state.authForm.regPassword = "";
+          state.authView = false;
+          state.teacherNav = "classes";
+          state.openedClassId = null;
+          state.selectedStudentIds = {};
+          return loadTeacherBootstrap();
+        }).then(function () {
+          var tQuota = Number(getPlatformConfig().defaultTrialQuota) || 5000000;
+          showToast("注册成功！" + fmtNum(tQuota) + " Token 默认试用额度已入账您的算力总池", "success");
+          renderApp();
+        }).catch(function (err) {
+          state.authForm.error = err.message || "注册失败";
+          showToast(state.authForm.error, "error");
+          renderApp();
+        });
+        return;
+      }
+
       if (db.teachers.some(function (t) { return t.email.toLowerCase() === rEmail.toLowerCase(); })) {
         showToast("该邮箱已注册，请直接切换登录", "warn");
         return;
@@ -3665,6 +5150,43 @@
         return;
       }
 
+      if (!IS_PROTO_DEBUG) {
+        var subBtn = document.querySelector('button[form="modal-create-class-form"]');
+        if (subBtn && subBtn.disabled) return;
+        if (subBtn) subBtn.disabled = true;
+        tpRequest("/api/tp/v1/teacher/classes", {
+          method: "POST",
+          role: "teacher",
+          body: {
+            courseName: courseName,
+            className: cName,
+            termLabel: termTag || "2026 秋季",
+            suggestedPerStudent: suggestedPer,
+            dailyLimitPerStudent: dailyLimit,
+            allowedModels: getSupportedModelIds()
+          }
+        }).then(function (res) {
+          var createdCls = normalizeClassObj(res.cls || res.class || res);
+          var newCid = (createdCls && createdCls.id) || res.classId;
+          var newCode = (createdCls && createdCls.claimCode) || res.claimCode || "";
+          state.modal = null;
+          state.teacherNav = "classes";
+          state.openedClassId = newCid;
+          state.classTab = "roster";
+          state.rosterFilter = "all";
+          state.selectedStudentIds = {};
+          return Promise.all([loadTeacherBootstrap(), loadTeacherClassDetail(newCid)]).then(function () {
+            showToast("已新建班级「" + cName + "」" + (newCode ? "（班级码 " + newCode + "）" : "") + "，可立即导入名单并拨发额度", "success");
+            renderApp();
+          });
+        }).catch(function (err) {
+          if (subBtn) subBtn.disabled = false;
+          ccErr.textContent = err.message || "建班失败";
+          ccErr.classList.remove("hidden");
+        });
+        return;
+      }
+
       var newCid = "cls_" + Date.now() + "_" + randomHex(3);
       var code = generateClaimCode();
       db.classes.push({
@@ -3713,6 +5235,36 @@
         aqErr.classList.remove("hidden");
         return;
       }
+
+      if (!IS_PROTO_DEBUG) {
+        tpRequest("/api/tp/v1/teacher/pool/applications", {
+          method: "POST",
+          role: "teacher",
+          body: {
+            requestedTokens: aqTokens,
+            reason: aqReason,
+            requestId: makeRequestId()
+          }
+        }).then(function () {
+          state.modal = null;
+          state.teacherNav = "pool";
+          state.poolTab = "applications";
+          return loadTeacherBootstrap();
+        }).then(function () {
+          showToast(
+            getPlatformConfig().allowDemoSelfApprove
+              ? "总池扩容申请已提交（+" + fmtNum(aqTokens) + " Token）"
+              : "总池扩容申请已提交（+" + fmtNum(aqTokens) + " Token），等待平台管理员审批",
+            "success"
+          );
+          renderApp();
+        }).catch(function (err) {
+          aqErr.textContent = err.message || "提交申请失败";
+          aqErr.classList.remove("hidden");
+        });
+        return;
+      }
+
       var newAppId = "APP-" + nowMinuteStr().slice(0, 10).replace(/-/g, "") + "-" + String(db.quotaApplications.length + 1).padStart(2, "0");
       db.quotaApplications.unshift({
         id: newAppId,
@@ -3736,7 +5288,8 @@
       var cls = getClassById(cid);
       if (!cls || cls.lifecycle === "archived") return;
       var wStats = getTeacherPoolStats(cls.teacherId);
-      var rawLines = (document.getElementById("imp-lines").value || "").split(/\r?\n/);
+      var rawText = document.getElementById("imp-lines").value || "";
+      var rawLines = rawText.split(/\r?\n/);
       var allocMode = (document.getElementById("imp-alloc-mode").value || "allocate");
       var baseQ = allocMode === "zero" ? 0 : toInt(document.getElementById("imp-base-quota").value, 0);
       var errEl = document.getElementById("imp-error");
@@ -3780,6 +5333,35 @@
       if (needPool > wStats.poolAvailable) {
         errEl.textContent = "本次共需拨付 " + fmtNum(needPool) + " Token，超出算力总池可用余额（" + fmtNum(wStats.poolAvailable) + "）！可先选「仅先导入名单（0 额度）」。";
         errEl.classList.remove("hidden");
+        return;
+      }
+
+      if (!IS_PROTO_DEBUG) {
+        tpRequest("/api/tp/v1/teacher/classes/" + encodeURIComponent(cid) + "/roster/import", {
+          method: "POST",
+          role: "teacher",
+          body: {
+            rawText: rawText,
+            rows: parsed,
+            mode: allocMode,
+            perStudentQuota: baseQ,
+            requestId: makeRequestId()
+          }
+        }).then(function () {
+          state.modal = null;
+          return Promise.all([loadTeacherBootstrap(), loadTeacherClassDetail(cid)]);
+        }).then(function () {
+          showToast(
+            needPool > 0
+              ? "成功导入 " + parsed.length + " 名学生并从总池拨付 " + fmtNum(needPool) + " Token"
+              : "成功导入 " + parsed.length + " 名学生至名单（暂设 0 额度，不扣总池）",
+            "success"
+          );
+          renderApp();
+        }).catch(function (err) {
+          errEl.textContent = err.message || "导入失败";
+          errEl.classList.remove("hidden");
+        });
         return;
       }
 
@@ -3843,6 +5425,8 @@
       if (!aCls || !aStu || aCls.lifecycle === "archived") return;
       var aWStats = getTeacherPoolStats(aCls.teacherId);
       var newBase = toInt(document.getElementById("adj-new-base").value, -1);
+      var reasonEl = document.getElementById("adj-reason");
+      var adjReasonInput = reasonEl ? reasonEl.value.trim() : "";
       var aErr = document.getElementById("adj-error");
 
       if (newBase < 0) {
@@ -3862,6 +5446,35 @@
         return;
       }
 
+      var finalReason = adjReasonInput || ((delta >= 0 ? "任课教师增拨基础配额 +" : "任课教师调减未消耗配额 ") + fmtNum(Math.abs(delta)));
+
+      if (!IS_PROTO_DEBUG) {
+        tpRequest("/api/tp/v1/teacher/classes/" + encodeURIComponent(aCid) + "/members/" + encodeURIComponent(aSid) + "/adjust", {
+          method: "POST",
+          role: "teacher",
+          body: {
+            newBaseQuota: newBase,
+            reason: finalReason,
+            requestId: makeRequestId()
+          }
+        }).then(function () {
+          state.modal = null;
+          return Promise.all([loadTeacherBootstrap(), loadTeacherClassDetail(aCid)]);
+        }).then(function () {
+          showToast(
+            delta < 0
+              ? "已调减 " + aStu.name + " 配额，差额 +" + fmtNum(Math.abs(delta)) + " 已退回算力总池"
+              : "已将 " + aStu.name + " 基础配额调整为 " + fmtNum(newBase) + " Token",
+            "success"
+          );
+          renderApp();
+        }).catch(function (err) {
+          aErr.textContent = err.message || "调整配额失败";
+          aErr.classList.remove("hidden");
+        });
+        return;
+      }
+
       aStu.baseQuota = newBase;
       aStu.totalQuota = aStu.baseQuota + aStu.rewardQuotaTotal;
 
@@ -3872,7 +5485,7 @@
           time: nowMinuteStr(),
           typeLabel: "教师额度调整",
           deltaTokens: delta,
-          reason: (delta > 0 ? "任课教师增拨基础配额 +" : "任课教师调减未消耗配额 ") + fmtNum(Math.abs(delta)),
+          reason: finalReason,
           operator: getCurrentTeacher().name
         });
       }
@@ -3946,6 +5559,30 @@
         return;
       }
 
+      if (!IS_PROTO_DEBUG) {
+        tpRequest("/api/tp/v1/teacher/classes/" + encodeURIComponent(bCid) + "/quota/batch-align", {
+          method: "POST",
+          role: "teacher",
+          body: {
+            targetBase: targetBase,
+            memberIds: bIds,
+            requestId: makeRequestId()
+          }
+        }).then(function (res) {
+          state.modal = null;
+          state.selectedStudentIds = {};
+          return Promise.all([loadTeacherBootstrap(), loadTeacherClassDetail(bCid)]).then(function () {
+            var updatedCnt = res && res.updatedCount !== undefined ? res.updatedCount : affected.length;
+            showToast("已按基准配发完成（更新 " + updatedCnt + " 名学生）", "success");
+            renderApp();
+          });
+        }).catch(function (err) {
+          bErr.textContent = err.message || "批量配发失败";
+          bErr.classList.remove("hidden");
+        });
+        return;
+      }
+
       var batchTime = nowMinuteStr();
       var batchOperator = getCurrentTeacher().name;
       affected.forEach(function (s, idx) {
@@ -4014,6 +5651,30 @@
         return;
       }
 
+      if (!IS_PROTO_DEBUG) {
+        tpRequest("/api/tp/v1/teacher/classes/" + encodeURIComponent(rCid) + "/quota/lab-reward", {
+          method: "POST",
+          role: "teacher",
+          body: {
+            memberIds: targetIds,
+            rewardTokens: rAmt,
+            reason: rReason,
+            requestId: makeRequestId()
+          }
+        }).then(function () {
+          state.modal = null;
+          state.selectedStudentIds = {};
+          return Promise.all([loadTeacherBootstrap(), loadTeacherClassDetail(rCid)]);
+        }).then(function () {
+          showToast("已从总池向 " + targetIds.length + " 名学生发放实验奖励 +" + fmtNum(rAmt) + " Token/人", "success");
+          renderApp();
+        }).catch(function (err) {
+          rErr.textContent = err.message || "发放奖励失败";
+          rErr.classList.remove("hidden");
+        });
+        return;
+      }
+
       var names = [];
       var nowStr = nowMinuteStr();
       var teacherName = getCurrentTeacher().name;
@@ -4075,6 +5736,26 @@
         return;
       }
 
+      if (!IS_PROTO_DEBUG) {
+        tpRequest("/api/tp/v1/teacher/classes/" + encodeURIComponent(gCid) + "/guardrails", {
+          method: "PUT",
+          role: "teacher",
+          body: {
+            dailyLimitPerStudent: newLimit,
+            lowBalanceWarnPct: newWarn,
+            allowedModels: selectedModels
+          }
+        }).then(function () {
+          return Promise.all([loadTeacherBootstrap(), loadTeacherClassDetail(gCid)]);
+        }).then(function () {
+          showToast("已保存「" + gCls.className + "」防刷护栏配置，学生端即时生效", "success");
+          renderApp();
+        }).catch(function (err) {
+          showToast(err.message || "保存护栏配置失败", "error");
+        });
+        return;
+      }
+
       gCls.dailyLimitPerStudent = newLimit;
       gCls.allowedModels = selectedModels;
       gCls.lowBalanceWarnPct = newWarn;
@@ -4085,7 +5766,48 @@
 
     /* 学生端登录 / 注册 / 实名核验认领 */
     if (action === "submit-student-login") {
-      var ident = (document.getElementById("stu-login-identity").value || "").trim().toLowerCase();
+      var identRaw = (document.getElementById("stu-login-identity").value || "").trim();
+      var stuPassRaw = document.getElementById("stu-login-password").value || "";
+      state.studentState.authForm.identity = identRaw;
+      state.studentState.authForm.password = stuPassRaw;
+      state.studentState.authForm.error = "";
+
+      if (!IS_PROTO_DEBUG) {
+        if (!identRaw || !stuPassRaw) {
+          state.studentState.authForm.error = "请填写学号/邮箱与登录密码";
+          renderApp();
+          return;
+        }
+        var btnSL = document.getElementById("stu-login-submit-btn");
+        if (btnSL) { btnSL.disabled = true; btnSL.textContent = "登录中..."; }
+        tpRequest("/api/tp/v1/student/login", {
+          method: "POST",
+          auth: false,
+          role: "student",
+          body: { identity: identRaw, password: stuPassRaw }
+        }).then(function (res) {
+          setStoredToken("student", res.token);
+          saveActiveRole("student");
+          state.studentState.authForm.password = "";
+          state.studentState.authView = false;
+          state.studentState.viewMode = "course";
+          state.studentState.courseTab = "logs";
+          state.studentState.ephemeralPlainKeyByClassId = {};
+          state.studentState.revealedKeyClassIds = {};
+          return loadStudentBootstrap();
+        }).then(function () {
+          var su = getCurrentStudentUser();
+          showToast("欢迎回来，" + (su ? su.name + "（" + su.studentNo + "）" : ""), "success");
+          renderApp();
+        }).catch(function (err) {
+          state.studentState.authForm.error = err.message || "登录失败";
+          showToast(state.studentState.authForm.error, "error");
+          renderApp();
+        });
+        return;
+      }
+
+      var ident = identRaw.toLowerCase();
       var foundUser = null;
       (db.studentUsers || []).forEach(function (u) {
         if (u.studentNo.toLowerCase() === ident || u.email.toLowerCase() === ident) {
@@ -4112,10 +5834,55 @@
       var sEmail = (document.getElementById("stu-reg-email").value || "").trim();
       var sPass = (document.getElementById("stu-reg-password").value || "").trim();
 
+      state.studentState.authForm.regNo = sNo;
+      state.studentState.authForm.regName = sName;
+      state.studentState.authForm.regSchool = sSchool;
+      state.studentState.authForm.regEmail = sEmail;
+      state.studentState.authForm.regPassword = sPass;
+      state.studentState.authForm.error = "";
+
       if (!sNo || !sName || !sSchool || !sEmail || !sPass) {
-        showToast("请完整填写学号、真实姓名、院系、邮箱与密码", "error");
+        state.studentState.authForm.error = "请完整填写学号、真实姓名、院系、邮箱与密码";
+        showToast(state.studentState.authForm.error, "error");
+        if (!IS_PROTO_DEBUG) renderApp();
         return;
       }
+
+      if (!IS_PROTO_DEBUG) {
+        var btnSR = document.getElementById("stu-reg-submit-btn");
+        if (btnSR) { btnSR.disabled = true; btnSR.textContent = "注册中..."; }
+        tpRequest("/api/tp/v1/student/register", {
+          method: "POST",
+          auth: false,
+          role: "student",
+          body: {
+            studentNo: sNo,
+            name: sName,
+            school: sSchool,
+            email: sEmail,
+            password: sPass
+          }
+        }).then(function (res) {
+          setStoredToken("student", res.token);
+          saveActiveRole("student");
+          state.studentState.authForm.regPassword = "";
+          state.studentState.authView = false;
+          state.studentState.viewMode = "course";
+          state.studentState.courseTab = "logs";
+          state.studentState.ephemeralPlainKeyByClassId = {};
+          state.studentState.revealedKeyClassIds = {};
+          return loadStudentBootstrap();
+        }).then(function () {
+          showToast("实名注册成功！已绑定学号 " + sNo + "（" + sName + "）", "success");
+          renderApp();
+        }).catch(function (err) {
+          state.studentState.authForm.error = err.message || "注册失败";
+          showToast(state.studentState.authForm.error, "error");
+          renderApp();
+        });
+        return;
+      }
+
       var dupStu = (db.studentUsers || []).some(function (u) {
         return u.studentNo === sNo || u.email.toLowerCase() === sEmail.toLowerCase();
       });
@@ -4149,59 +5916,7 @@
       var errElId = isModalClaim ? "sc-error" : "inline-claim-error";
       var scCode = (document.getElementById(codeInputId).value || "").trim().toUpperCase();
       var scErr = document.getElementById(errElId);
-      var curUser = getCurrentStudentUser();
-      if (!scCode) {
-        scErr.textContent = "请输入 6 位班级认领码";
-        scErr.classList.remove("hidden");
-        return;
-      }
-      var targetCls = null;
-      for (var ci = 0; ci < db.classes.length; ci++) {
-        if (db.classes[ci].claimCode.toUpperCase() === scCode) {
-          targetCls = db.classes[ci];
-          break;
-        }
-      }
-      if (!targetCls) {
-        scErr.textContent = "未找到班级认领码「" + scCode + "」，请向任课教师核实";
-        scErr.classList.remove("hidden");
-        return;
-      }
-      if (targetCls.lifecycle === "archived") {
-        scErr.textContent = "「" + targetCls.className + "」已结课归档，无法新认领";
-        scErr.classList.remove("hidden");
-        return;
-      }
-      var matchedStu = getRoster(targetCls.id).filter(function (s) {
-        return s.studentNo === curUser.studentNo && s.name === curUser.name;
-      })[0];
-      if (!matchedStu) {
-        scErr.textContent = "实名核验未通过：该班级白名单中不存在当前登录账号「" + curUser.studentNo + " · " + curUser.name + "」，严禁跨学号冒领！";
-        scErr.classList.remove("hidden");
-        return;
-      }
-      if (matchedStu.status !== "pending_claim") {
-        if (isModalClaim) state.modal = null;
-        state.studentState.selectedCourseId = targetCls.id;
-        state.studentState.viewMode = "course";
-        showToast("您已认领过「" + targetCls.courseName + "」的专属 Key，已为您定位该课程", "info");
-        renderApp();
-        return;
-      }
-      var keys = generateApiKey(targetCls.claimCode);
-      matchedStu.status = "active";
-      matchedStu.claimedAt = nowMinuteStr();
-      matchedStu.apiKeyPlain = keys.plain;
-      matchedStu.apiKeyMasked = keys.masked;
-
-      if (isModalClaim) state.modal = null;
-      state.studentState.selectedCourseId = targetCls.id;
-      state.studentState.viewMode = "course";
-      state.studentState.courseTab = "logs";
-      state.studentState.revealedKeyClassIds[targetCls.id] = true;
-      state.studentState.expandedSnippetClassIds[targetCls.id] = true;
-      showToast("核验通过！已为您签发「" + targetCls.courseName + "」专属 API Key", "success");
-      renderApp();
+      submitStudentClaimRequest(scCode, scErr, isModalClaim);
       return;
     }
   }
@@ -4263,5 +5978,9 @@
     if (tip) tip.classList.add("hidden");
   });
 
-  renderApp();
+  if (IS_PROTO_DEBUG) {
+    renderApp();
+  } else {
+    bootRealApp();
+  }
 })();
