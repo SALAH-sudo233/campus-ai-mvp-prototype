@@ -4294,3 +4294,58 @@ body.is-immersive .student-sidebar {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* ==========================================================================
+   真实运行模式登录角色切换 & 加载状态
+   ========================================================================== */
+.auth-role-switch {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  padding: 4px;
+  margin-bottom: 14px;
+  background-color: var(--bg-subtle);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+
+.auth-role-btn {
+  height: 32px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.auth-role-btn:hover {
+  color: var(--ink);
+}
+
+.auth-role-btn.active {
+  background-color: #1E293B;
+  color: #FFFFFF;
+  font-weight: 600;
+  box-shadow: var(--shadow-xs);
+}
+
+.loading-state-card {
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: 42px 24px;
+  text-align: center;
+  color: var(--muted);
+  font-size: 13px;
+  box-shadow: var(--shadow-xs);
+}
+
+.sidebar-bottom-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
