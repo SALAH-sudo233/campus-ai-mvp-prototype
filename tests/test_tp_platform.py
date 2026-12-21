@@ -7,6 +7,7 @@ import unittest
 from unittest import mock
 
 import app_server
+import migrations
 import pg_transfer
 import relay_telemetry
 import tp_service
@@ -429,6 +430,131 @@ class TpPlatformTests(unittest.TestCase):
                     ddl, _ = pg_transfer._table_ddl(name, tables[name])
                     self.assertIn("CREATE TABLE", ddl)
                 self.assertTrue(any("idx_tp_" in idx for idx in indexes))
+
+    def test_full_stack_relay_e2e_exhaust_revive_rotate_settle_and_fold(self):
+        with DemoServer(env_overrides={"NEW_API_HARD_QUOTA": "1"}) as server:
+            code, reg_t = server.post("/api/tp/v1/teacher/register", {
+                "name": "周明哲", "title": "副教授", "school": "华中科技大学",
+                "email": "zhou.e2e@hust.edu.cn", "password": "pass1234",
+            })
+            self.assertEqual(code, 201, reg_t)
+            t_tok = reg_t["token"]
+
+            code, c_a = server.post("/api/tp/v1/teacher/classes", {
+                "courseName": "课程A", "className": "A班",
+                "suggestedPerStudent": 200000, "dailyLimitPerStudent": 500000,
+                "allowedModels": ["deepseek-chat"],
+            }, token=t_tok)
+            self.assertEqual(code, 201, c_a)
+            code, c_b = server.post("/api/tp/v1/teacher/classes", {
+                "courseName": "课程B", "className": "B班",
+                "suggestedPerStudent": 300000, "dailyLimitPerStudent": 500000,
+                "allowedModels": ["deepseek-chat", "deepseek-reasoner"],
+            }, token=t_tok)
+            self.assertEqual(code, 201, c_b)
+            cid_a, code_a = c_a["cls"]["id"], c_a["cls"]["claimCode"]
+            cid_b, code_b = c_b["cls"]["id"], c_b["cls"]["claimCode"]
+
+            code, imp_a = server.post(f"/api/tp/v1/teacher/classes/{cid_a}/roster/import", {
+                "rawText": "202401001,周子昂", "mode": "allocate", "perStudentQuota": 200000,
+            }, token=t_tok)
+            self.assertEqual(code, 200, imp_a)
+            code, imp_b = server.post(f"/api/tp/v1/teacher/classes/{cid_b}/roster/import", {
+                "rawText": "202401001,周子昂", "mode": "allocate", "perStudentQuota": 300000,
+            }, token=t_tok)
+            self.assertEqual(code, 200, imp_b)
+            m_a_id = imp_a["members"][0]["id"]
+            self.assertEqual(len(server.new_api.tokens), 0)
+
+            code, s_reg = server.post("/api/tp/v1/student/register", {
+                "studentNo": "202401001", "name": "周子昂", "school": "华中科技大学",
+                "email": "zza@hust.edu.cn", "password": "pass1234",
+            })
+            self.assertEqual(code, 201, s_reg)
+            s_tok = s_reg["token"]
+
+            code, cl_a = server.post("/api/tp/v1/student/claim", {"claimCode": code_a}, token=s_tok)
+            self.assertEqual(code, 200, cl_a)
+            code, cl_b = server.post("/api/tp/v1/student/claim", {"claimCode": code_b}, token=s_tok)
+            self.assertEqual(code, 200, cl_b)
+            self.assertEqual(len(server.new_api.tokens), 2)
+
+            ref_a = tp_service.course_owner_ref_of(cid_a, "202401001")
+            ref_b = tp_service.course_owner_ref_of(cid_b, "202401001")
+            with server.connect("relay") as rconn:
+                tid_a = int(rconn.execute(
+                    "SELECT provider_token_id FROM relay_keys WHERE owner_ref = ? AND state = 'active'", (ref_a,)
+                ).fetchone()[0])
+                tid_b = int(rconn.execute(
+                    "SELECT provider_token_id FROM relay_keys WHERE owner_ref = ? AND state = 'active'", (ref_b,)
+                ).fetchone()[0])
+
+            with server.new_api.lock:
+                tok_a = server.new_api.tokens[tid_a]
+                tok_b = server.new_api.tokens[tid_b]
+                self.assertFalse(tok_a["unlimited_quota"])
+                self.assertEqual(tok_a["model_limits"], "deepseek-chat")
+                self.assertEqual(tok_a["remain_quota"], 200000)
+                self.assertFalse(tok_b["unlimited_quota"])
+                self.assertEqual(tok_b["model_limits"], "deepseek-chat,deepseek-reasoner")
+                self.assertEqual(tok_b["remain_quota"], 300000)
+                # 模拟课程 A Token 耗尽变 status=4
+                tok_a["used_quota"] = 200000
+                tok_a["remain_quota"] = 0
+                tok_a["status"] = 4
+
+            # 教师发放 +100,000 实验奖励 -> 两步 PUT 自动复活为 status=1, remain_quota=100,000
+            code, rw = server.post(f"/api/tp/v1/teacher/classes/{cid_a}/quota/lab-reward", {
+                "memberIds": [m_a_id], "rewardTokens": 100000, "reason": "实验满分激励",
+            }, token=t_tok)
+            self.assertEqual(code, 200, rw)
+            with server.new_api.lock:
+                self.assertEqual(server.new_api.tokens[tid_a]["status"], 1)
+                self.assertEqual(server.new_api.tokens[tid_a]["remain_quota"], 100000)
+
+            # 轮换课程 A 密钥：归档 200,000 消耗，新 Token 仅剩 100,000（防白嫖）
+            code, rot = server.post(f"/api/tp/v1/student/courses/{cid_a}/key/rotate", {}, token=s_tok)
+            self.assertEqual(code, 200, rot)
+            with server.connect("relay") as rconn:
+                tid_a_new = int(rconn.execute(
+                    "SELECT provider_token_id FROM relay_keys WHERE owner_ref = ? AND state = 'active'", (ref_a,)
+                ).fetchone()[0])
+                archived_used = int(rconn.execute(
+                    "SELECT archived_used_quota FROM relay_accounts WHERE owner_ref = ?", (ref_a,)
+                ).fetchone()[0])
+            self.assertEqual(archived_used, 200000)
+            self.assertNotEqual(tid_a_new, tid_a)
+            with server.new_api.lock:
+                self.assertNotIn(tid_a, server.new_api.tokens)
+                self.assertEqual(server.new_api.tokens[tid_a_new]["remain_quota"], 100000)
+                self.assertEqual(server.new_api.tokens[tid_a_new]["model_limits"], "deepseek-chat")
+                # 模拟新 Key 又消费 20,000
+                server.new_api.tokens[tid_a_new]["used_quota"] = 20000
+                server.new_api.tokens[tid_a_new]["remain_quota"] = 80000
+
+            # 结课回收课程 A：DELETE 软删除 A Token、未用 80,000 退回总池，课程 B Token 依然 status=1 完好
+            code, settle = server.post(f"/api/tp/v1/teacher/classes/{cid_a}/archive-settle", {}, token=t_tok)
+            self.assertEqual(code, 200, settle)
+            self.assertEqual(settle["reclaimedTotal"], 80000)
+            with server.new_api.lock:
+                self.assertNotIn(tid_a_new, server.new_api.tokens)
+                self.assertIn(tid_b, server.new_api.tokens)
+                self.assertEqual(server.new_api.tokens[tid_b]["status"], 1)
+                self.assertEqual(server.new_api.tokens[tid_b]["remain_quota"], 300000)
+
+            boot = _assert_pool_invariants(self, server, t_tok)
+            self.assertEqual(boot["poolStats"]["grantedTotal"], 5000000)
+            self.assertEqual(boot["poolStats"]["activeAllocated"], 300000)
+            self.assertEqual(boot["poolStats"]["archivedConsumed"], 220000)
+            self.assertEqual(boot["poolStats"]["poolAvailable"], 4480000)
+
+            # 模拟服务重启调用 fold_relay_email_case：两门课 tpk_* 账户绝不被改写或报错
+            migrations.fold_relay_email_case(server.relay_path)
+            with server.connect("relay") as rconn:
+                accs = rconn.execute(
+                    "SELECT owner_ref, mode FROM relay_accounts WHERE owner_ref IN (?, ?)", (ref_a, ref_b)
+                ).fetchall()
+            self.assertEqual({(r["owner_ref"], r["mode"]) for r in accs}, {(ref_a, "course_member"), (ref_b, "course_member")})
 
 
 if __name__ == "__main__":
