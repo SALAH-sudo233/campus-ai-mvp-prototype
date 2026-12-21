@@ -28,6 +28,8 @@ class FakeNewApi:
         self.last_key_method = None
         self.disable_get_key = False
         self.disable_get_token = False
+        self.disable_search = False
+        self.search_count = 0
         self.server = None
         self.thread = None
 
@@ -96,17 +98,20 @@ class FakeNewApi:
                         fake.list_count += 1
                         values = list(fake.tokens.values())
                     query = urllib.parse.parse_qs(parsed.query)
-                    page = max(int((query.get("p") or ["0"])[0]), 0)
+                    page = max(int((query.get("p") or ["1"])[0]), 1)
                     size = min(max(int((query.get("page_size") or query.get("size") or ["10"])[0]), 1), 100)
-                    begin = page * size
+                    begin = (page - 1) * size
                     batch = [self._masked(item) for item in values[begin:begin + size]]
                     return self._json(200, {"success": True, "message": "",
                                             "data": {"page": page, "page_size": size, "total": len(values),
                                                      "items": batch}})
                 if parsed.path == "/api/token/search":
+                    if fake.disable_search:
+                        return self._json(404, {"success": False, "message": "not found"})
                     query = urllib.parse.parse_qs(parsed.query)
                     keyword = (query.get("keyword") or [""])[0]
                     with fake.lock:
+                        fake.search_count += 1
                         values = [item for item in fake.tokens.values() if keyword in item["name"]]
                     return self._json(200, {"success": True, "message": "",
                                             "data": {"items": [self._masked(item) for item in values],
@@ -115,7 +120,7 @@ class FakeNewApi:
                     if fake.fail_mode == "logs_500":
                         return self._json(500, {"success": False, "message": "upstream error"})
                     query = urllib.parse.parse_qs(parsed.query)
-                    page = max(int((query.get("p") or ["0"])[0]), 0)
+                    page = max(int((query.get("p") or ["1"])[0]), 1)
                     size = min(max(int((query.get("page_size") or query.get("size") or ["100"])[0]), 1), 500)
                     log_type = int((query.get("type") or ["2"])[0])
                     start_ts = int((query.get("start_timestamp") or ["0"])[0])
@@ -128,7 +133,7 @@ class FakeNewApi:
                             and (not token_name or entry.get("token_name") == token_name)
                         ]
                     filtered.sort(key=lambda e: (int(e.get("created_at", 0)), int(e.get("id", 0))))
-                    begin = page * size
+                    begin = (page - 1) * size
                     batch = filtered[begin:begin + size]
                     return self._json(200, {"success": True, "message": "",
                                             "data": {"page": page, "page_size": size, "total": len(filtered),
@@ -240,6 +245,8 @@ class FakeNewApi:
                 if parsed.path in ("/api/token/", "/api/token"):
                     if fake.fail_mode == "update_token_500":
                         return self._json(500, {"success": False, "message": "upstream error"})
+                    query = urllib.parse.parse_qs(parsed.query)
+                    status_only = (query.get("status_only") or [""])[0].lower() == "true"
                     data = self._body()
                     try:
                         token_id = int(data.get("id"))
@@ -251,6 +258,36 @@ class FakeNewApi:
                             return self._json(404, {"success": False, "message": "not found"})
                         fake.update_count += 1
                         fake.last_update_payload = dict(data)
+                        if status_only:
+                            if "status" in data and data["status"] is not None:
+                                target_status = int(data["status"])
+                                if (
+                                    target_status == 1
+                                    and not item.get("unlimited_quota", False)
+                                    and int(item.get("remain_quota") or 0) <= 0
+                                ):
+                                    return self._json(
+                                        200,
+                                        {
+                                            "success": False,
+                                            "message": "Token quota is exhausted and cannot be enabled",
+                                        },
+                                    )
+                                item["status"] = target_status
+                            payload = self._masked(item)
+                            return self._json(200, {"success": True, "message": "", "data": payload})
+                        if (
+                            int(item.get("status", 1)) == 4
+                            and data.get("status") is not None
+                            and int(data["status"]) == 1
+                        ):
+                            return self._json(
+                                200,
+                                {
+                                    "success": False,
+                                    "message": "Token quota is exhausted and cannot be enabled",
+                                },
+                            )
                         if "name" in data and data["name"]:
                             item["name"] = str(data["name"])
                         if "status" in data and data["status"] is not None:
@@ -329,7 +366,7 @@ class FakeNewApi:
                                   model_limits=model_limits, status=status))
 
     def add_log(self, token_name, model_name="deepseek-chat", prompt_tokens=100, completion_tokens=50,
-                quota=None, ip="10.0.0.1", use_time=1, created_at=None, log_type=2):
+                quota=None, ip="10.0.0.1", use_time=1, created_at=None, log_type=2, ua=None, client_app=None):
         total = int(prompt_tokens) + int(completion_tokens)
         entry = {
             "id": self.next_log_id,
@@ -343,6 +380,10 @@ class FakeNewApi:
             "use_time": use_time,
             "created_at": int(time.time() if created_at is None else created_at),
         }
+        if ua is not None:
+            entry["ua"] = str(ua)
+        if client_app is not None:
+            entry["client_app"] = str(client_app)
         with self.lock:
             self.next_log_id += 1
             self.logs.append(entry)
@@ -355,7 +396,7 @@ class FakeNewApi:
                     return dict(item)
         return None
 
-    def set_quota(self, name, remaining=None, used=None):
+    def set_quota(self, name, remaining=None, used=None, status=None):
         with self.lock:
             for item in self.tokens.values():
                 if item["name"] == name:
@@ -363,6 +404,8 @@ class FakeNewApi:
                         item["remain_quota"] = int(remaining)
                     if used is not None:
                         item["used_quota"] = int(used)
+                    if status is not None:
+                        item["status"] = int(status)
                     return
 
     def __exit__(self, exc_type, exc, tb):

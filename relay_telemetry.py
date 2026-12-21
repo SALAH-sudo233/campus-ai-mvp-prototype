@@ -12,8 +12,8 @@ import time
 import relay
 
 
-TELEMETRY_SCHEMA = """
-CREATE TABLE IF NOT EXISTS relay_usage_events (
+TELEMETRY_STATEMENTS = [
+    """CREATE TABLE IF NOT EXISTS relay_usage_events (
   id TEXT PRIMARY KEY,
   source TEXT NOT NULL DEFAULT 'newapi',
   upstream_log_id TEXT,
@@ -25,14 +25,14 @@ CREATE TABLE IF NOT EXISTS relay_usage_events (
   total_tokens INTEGER NOT NULL DEFAULT 0,
   quota INTEGER NOT NULL DEFAULT 0,
   client_ip TEXT,
+  client_app TEXT,
   status_code INTEGER NOT NULL DEFAULT 200,
   latency_ms INTEGER NOT NULL DEFAULT 0,
   created_at INTEGER NOT NULL,
   synced_at REAL NOT NULL
-);
-CREATE INDEX IF NOT EXISTS idx_usage_owner_time ON relay_usage_events(owner_ref, created_at);
-
-CREATE TABLE IF NOT EXISTS relay_hourly_rollups (
+)""",
+    "CREATE INDEX IF NOT EXISTS idx_usage_owner_time ON relay_usage_events(owner_ref, created_at)",
+    """CREATE TABLE IF NOT EXISTS relay_hourly_rollups (
   owner_ref TEXT NOT NULL,
   hour_ts INTEGER NOT NULL,
   model TEXT NOT NULL,
@@ -41,30 +41,39 @@ CREATE TABLE IF NOT EXISTS relay_hourly_rollups (
   fail_reqs INTEGER NOT NULL DEFAULT 0,
   tokens INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (owner_ref, hour_ts, model)
-);
-CREATE INDEX IF NOT EXISTS idx_hourly_owner_ts ON relay_hourly_rollups(owner_ref, hour_ts);
-
-CREATE TABLE IF NOT EXISTS relay_recent_health (
+)""",
+    "CREATE INDEX IF NOT EXISTS idx_hourly_owner_ts ON relay_hourly_rollups(owner_ref, hour_ts)",
+    """CREATE TABLE IF NOT EXISTS relay_recent_health (
   id TEXT PRIMARY KEY,
   owner_ref TEXT NOT NULL,
   status_code INTEGER NOT NULL,
   latency_ms INTEGER NOT NULL DEFAULT 0,
   created_at INTEGER NOT NULL,
-  source TEXT NOT NULL DEFAULT 'newapi'
-);
-CREATE INDEX IF NOT EXISTS idx_health_owner_time ON relay_recent_health(owner_ref, created_at DESC);
-
-CREATE TABLE IF NOT EXISTS relay_sync_meta (
+  source TEXT NOT NULL DEFAULT 'newapi',
+  model TEXT,
+  client_app TEXT
+)""",
+    "CREATE INDEX IF NOT EXISTS idx_health_owner_time ON relay_recent_health(owner_ref, created_at DESC)",
+    """CREATE TABLE IF NOT EXISTS relay_sync_meta (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL
-);
-"""
+)""",
+]
+
+TELEMETRY_SCHEMA = ";\n".join(TELEMETRY_STATEMENTS) + ";"
 
 RECENT_HEALTH_LIMIT = 20
+DEFAULT_CLIENT_APP = "OpenAI SDK / API"
+
+
+def _ensure_column(conn, table, column, ddl_type):
+    cols = {row[1] for row in conn.execute("PRAGMA table_info(%s)" % table).fetchall()}
+    if column not in cols:
+        conn.execute("ALTER TABLE %s ADD COLUMN %s %s" % (table, column, ddl_type))
 
 
 def init_telemetry(relay_db):
-    """幂等初始化遥测相关 SQLite 表与索引。"""
+    """幂等初始化遥测相关数据库表与索引（逐条 execute 兼容 SQLite 与 PostgreSQL）。"""
     conn = relay.connect(relay_db)
     try:
         has_keys = conn.execute(
@@ -76,7 +85,11 @@ def init_telemetry(relay_db):
         relay.init(relay_db)
     conn = relay.connect(relay_db)
     try:
-        conn.executescript(TELEMETRY_SCHEMA)
+        for stmt in TELEMETRY_STATEMENTS:
+            conn.execute(stmt)
+        _ensure_column(conn, "relay_usage_events", "client_app", "TEXT")
+        _ensure_column(conn, "relay_recent_health", "model", "TEXT")
+        _ensure_column(conn, "relay_recent_health", "client_app", "TEXT")
     finally:
         conn.close()
 
@@ -106,6 +119,37 @@ def _resolve_owner_from_token_name(token_name, token_map):
         if owner:
             return owner, None
     return None, None
+
+
+def _detect_client_app(item, default=DEFAULT_CLIENT_APP):
+    if not isinstance(item, dict):
+        return default
+    explicit = str(item.get("client_app") or item.get("clientApp") or "").strip()
+    if explicit:
+        return explicit
+    ua = str(item.get("ua") or item.get("user_agent") or "").strip()
+    if not ua and isinstance(item.get("other"), str):
+        try:
+            other_obj = json.loads(item["other"])
+            if isinstance(other_obj, dict):
+                explicit_other = str(other_obj.get("client_app") or other_obj.get("clientApp") or "").strip()
+                if explicit_other:
+                    return explicit_other
+                ua = str(other_obj.get("ua") or other_obj.get("user_agent") or "").strip()
+        except ValueError:
+            pass
+    ua_low = ua.lower()
+    if not ua_low:
+        return default
+    if "cursor" in ua_low:
+        return "Cursor"
+    if "claude" in ua_low or "anthropic" in ua_low:
+        return "Claude Code"
+    if "vscode" in ua_low or "vs code" in ua_low or "cline" in ua_low or "continue" in ua_low:
+        return "VS Code"
+    if "python" in ua_low or "openai-python" in ua_low or "httpx" in ua_low or "requests" in ua_low or "aiohttp" in ua_low:
+        return "Python"
+    return default
 
 
 def _extract_latency_ms(item):
@@ -218,7 +262,7 @@ def sync_once(relay_db, nginx_v1_log_path=None):
     fetched_logs = []
     sync_error = None
     if client.config.enabled:
-        page = 0
+        page = 1
         page_size = 100
         try:
             while page <= 100:
@@ -282,10 +326,22 @@ def sync_once(relay_db, nginx_v1_log_path=None):
             else:
                 nginx_meta = (inode_key, inode, offset_key, offset)
 
+    now_ts = time.time()
+    nginx_apps_by_owner = {}
+    if nginx_meta is not None:
+        for _, entry in nginx_entries:
+            key_sha16 = str(entry.get("key_sha16") or "").strip()
+            owner_ref = prefix_map.get(key_sha16)
+            if not owner_ref:
+                continue
+            detected = _detect_client_app(entry, default="")
+            if detected:
+                ts_val = _parse_timestamp(entry.get("ts") or entry.get("time") or entry.get("created_at"), fallback=now_ts)
+                nginx_apps_by_owner.setdefault(owner_ref, []).append((ts_val, detected))
+
     newapi_count = 0
     nginx_count = 0
     touched_owners = set()
-    now_ts = time.time()
 
     conn = relay.connect(relay_db)
     try:
@@ -310,6 +366,20 @@ def sync_once(relay_db, nginx_v1_log_path=None):
             quota_val = item.get("quota")
             quota_delta = max(0, int(quota_val)) if quota_val is not None else total_tokens
             client_ip = str(item.get("ip") or item.get("client_ip") or "").strip()
+            client_app = _detect_client_app(item, default="")
+            if not client_app and owner_ref in nginx_apps_by_owner:
+                best = min(
+                    (
+                        (abs(nts - created_at), app)
+                        for nts, app in nginx_apps_by_owner[owner_ref]
+                        if abs(nts - created_at) <= 5
+                    ),
+                    default=None,
+                )
+                if best is not None:
+                    client_app = best[1]
+            if not client_app:
+                client_app = DEFAULT_CLIENT_APP
             status_code = int(item.get("status_code") or item.get("status") or 200)
             latency_ms = _extract_latency_ms(item)
             upstream_log_id = str(item.get("id")) if item.get("id") is not None else None
@@ -317,10 +387,10 @@ def sync_once(relay_db, nginx_v1_log_path=None):
             cur = conn.execute(
                 "INSERT OR IGNORE INTO relay_usage_events "
                 "(id, source, upstream_log_id, owner_ref, token_name, model, prompt_tokens, "
-                "completion_tokens, total_tokens, quota, client_ip, status_code, latency_ms, created_at, synced_at) "
-                "VALUES (?, 'newapi', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "completion_tokens, total_tokens, quota, client_ip, client_app, status_code, latency_ms, created_at, synced_at) "
+                "VALUES (?, 'newapi', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (event_id, upstream_log_id, owner_ref, tname, model, prompt_tokens, completion_tokens,
-                 total_tokens, quota_delta, client_ip, status_code, latency_ms, created_at, now_ts),
+                 total_tokens, quota_delta, client_ip, client_app, status_code, latency_ms, created_at, now_ts),
             )
             if cur.rowcount == 1:
                 newapi_count += 1
@@ -336,9 +406,9 @@ def sync_once(relay_db, nginx_v1_log_path=None):
                     )
                 conn.execute(
                     "INSERT OR IGNORE INTO relay_recent_health "
-                    "(id, owner_ref, status_code, latency_ms, created_at, source) "
-                    "VALUES (?, ?, ?, ?, ?, 'newapi')",
-                    ("h:" + event_id, owner_ref, status_code, latency_ms, created_at),
+                    "(id, owner_ref, status_code, latency_ms, created_at, source, model, client_app) "
+                    "VALUES (?, ?, ?, ?, ?, 'newapi', ?, ?)",
+                    ("h:" + event_id, owner_ref, status_code, latency_ms, created_at, model, client_app),
                 )
                 touched_owners.add(owner_ref)
 
@@ -352,8 +422,6 @@ def sync_once(relay_db, nginx_v1_log_path=None):
                     status_code = int(entry.get("status") or entry.get("status_code") or 0)
                 except (TypeError, ValueError):
                     continue
-                if status_code != 429 and not (500 <= status_code < 600):
-                    continue
                 key_sha16 = str(entry.get("key_sha16") or "").strip()
                 owner_ref = prefix_map.get(key_sha16)
                 if not owner_ref:
@@ -361,16 +429,29 @@ def sync_once(relay_db, nginx_v1_log_path=None):
                 created_at = _parse_timestamp(
                     entry.get("ts") or entry.get("time") or entry.get("created_at"), fallback=now_ts
                 )
+                detected_app = _detect_client_app(entry, default="")
+                if status_code == 200:
+                    if detected_app:
+                        conn.execute(
+                            "UPDATE relay_usage_events SET client_app = ? "
+                            "WHERE owner_ref = ? AND (client_app IS NULL OR client_app = '' OR client_app = ?) "
+                            "AND created_at >= ? AND created_at <= ?",
+                            (detected_app, owner_ref, DEFAULT_CLIENT_APP, created_at - 5, created_at + 5),
+                        )
+                    continue
+                if status_code != 429 and not (500 <= status_code < 600):
+                    continue
                 latency_ms = _extract_latency_ms(entry)
                 model = str(entry.get("model") or "").strip()
+                app_label = detected_app or DEFAULT_CLIENT_APP
                 health_id = "nginx:" + relay.digest(
                     "%d:%d:%d:%s:%d" % (inode_val, line_start, created_at, key_sha16, status_code)
                 )[:24]
                 cur = conn.execute(
                     "INSERT OR IGNORE INTO relay_recent_health "
-                    "(id, owner_ref, status_code, latency_ms, created_at, source) "
-                    "VALUES (?, ?, ?, ?, ?, 'nginx')",
-                    (health_id, owner_ref, status_code, latency_ms, created_at),
+                    "(id, owner_ref, status_code, latency_ms, created_at, source, model, client_app) "
+                    "VALUES (?, ?, ?, ?, ?, 'nginx', ?, ?)",
+                    (health_id, owner_ref, status_code, latency_ms, created_at, model, app_label),
                 )
                 if cur.rowcount == 1:
                     nginx_count += 1
@@ -552,6 +633,292 @@ def get_owner_telemetry(relay_db, owner_ref, now=None):
         "daily_7d": daily_buckets,
         "distinct_ips_24h": len(ips),
         "night_tokens_24h": night_tokens_24h,
+    }
+
+
+def _status_label(status_code):
+    code = int(status_code or 0)
+    if code == 200:
+        return "200 OK"
+    return {
+        429: "429 Too Many Requests",
+        500: "500 Internal Error",
+        502: "502 Bad Gateway",
+        503: "503 Service Unavailable",
+        504: "504 Gateway Timeout",
+    }.get(code, "%d Error" % code if code >= 400 else str(code))
+
+
+def _build_14d_calendar(today_start):
+    days = []
+    day_index = {}
+    for i in range(14):
+        ds = today_start - (13 - i) * 86400
+        dlt = time.localtime(ds)
+        days.append("%02d-%02d" % (dlt.tm_mon, dlt.tm_mday))
+        day_index[(dlt.tm_year, dlt.tm_mon, dlt.tm_mday)] = i
+    return days, day_index
+
+
+def get_course_member_telemetry(relay_db, owner_ref, now=None, recent_limit=30):
+    """查询课程成员 14 天 Prompt/Completion 趋势、模型分布与最近调用流水。"""
+    init_telemetry(relay_db)
+    now_ts = int(time.time() if now is None else now)
+    today_start = _local_midnight(now_ts)
+    today_end = today_start + 86400
+    window_14d_start = today_start - 13 * 86400
+    limit = max(0, int(recent_limit or 0))
+    day_labels, day_index = _build_14d_calendar(today_start)
+
+    conn = relay.connect(relay_db)
+    try:
+        agg_row = conn.execute(
+            "SELECT COALESCE(SUM(total_tokens), 0) AS used_tokens, "
+            "COALESCE(SUM(prompt_tokens), 0) AS prompt_tokens_total, "
+            "COALESCE(SUM(completion_tokens), 0) AS completion_tokens_total, "
+            "COUNT(*) AS call_count, MAX(created_at) AS last_call_at "
+            "FROM relay_usage_events WHERE owner_ref = ?",
+            (owner_ref,),
+        ).fetchone()
+        today_row = conn.execute(
+            "SELECT COALESCE(SUM(total_tokens), 0) AS today_used_tokens "
+            "FROM relay_usage_events WHERE owner_ref = ? AND created_at >= ? AND created_at < ?",
+            (owner_ref, today_start, today_end),
+        ).fetchone()
+        trend_rows = conn.execute(
+            "SELECT prompt_tokens, completion_tokens, total_tokens, created_at "
+            "FROM relay_usage_events WHERE owner_ref = ? AND created_at >= ? AND created_at < ?",
+            (owner_ref, window_14d_start, today_end),
+        ).fetchall()
+        model_rows = conn.execute(
+            "SELECT model, COALESCE(SUM(total_tokens), 0) AS tokens, COUNT(*) AS calls "
+            "FROM relay_usage_events WHERE owner_ref = ? GROUP BY model",
+            (owner_ref,),
+        ).fetchall()
+        if limit > 0:
+            recent_events = conn.execute(
+                "SELECT id, model, prompt_tokens, completion_tokens, total_tokens, client_app, "
+                "status_code, latency_ms, created_at "
+                "FROM relay_usage_events WHERE owner_ref = ? "
+                "ORDER BY created_at DESC, id DESC LIMIT ?",
+                (owner_ref, limit),
+            ).fetchall()
+            health_failures = conn.execute(
+                "SELECT id, status_code, latency_ms, created_at, model, client_app "
+                "FROM relay_recent_health WHERE owner_ref = ? AND status_code != 200 "
+                "ORDER BY created_at DESC, id DESC LIMIT ?",
+                (owner_ref, limit),
+            ).fetchall()
+        else:
+            recent_events = []
+            health_failures = []
+    finally:
+        conn.close()
+
+    used_tokens = int(agg_row["used_tokens"] or 0) if agg_row is not None else 0
+    prompt_total = int(agg_row["prompt_tokens_total"] or 0) if agg_row is not None else 0
+    completion_total = int(agg_row["completion_tokens_total"] or 0) if agg_row is not None else 0
+    call_count = int(agg_row["call_count"] or 0) if agg_row is not None else 0
+    last_call_at = float(agg_row["last_call_at"]) if (agg_row is not None and agg_row["last_call_at"] is not None) else None
+    today_used = int(today_row["today_used_tokens"] or 0) if today_row is not None else 0
+
+    daily_trend_14d = [
+        {"date": label, "prompt": 0, "completion": 0, "total": 0, "calls": 0}
+        for label in day_labels
+    ]
+    for ev in trend_rows:
+        lt = time.localtime(int(ev["created_at"]))
+        idx = day_index.get((lt.tm_year, lt.tm_mon, lt.tm_mday))
+        if idx is not None:
+            bucket = daily_trend_14d[idx]
+            bucket["prompt"] += int(ev["prompt_tokens"] or 0)
+            bucket["completion"] += int(ev["completion_tokens"] or 0)
+            bucket["total"] += int(ev["total_tokens"] or 0)
+            bucket["calls"] += 1
+
+    model_usage = {
+        "deepseek-chat": {"tokens": 0, "calls": 0, "sharePct": 0.0},
+        "deepseek-reasoner": {"tokens": 0, "calls": 0, "sharePct": 0.0},
+    }
+    for mr in model_rows:
+        mname = str(mr["model"] or "").strip()
+        if not mname:
+            continue
+        entry = model_usage.setdefault(mname, {"tokens": 0, "calls": 0, "sharePct": 0.0})
+        entry["tokens"] += int(mr["tokens"] or 0)
+        entry["calls"] += int(mr["calls"] or 0)
+    total_model_tokens = sum(v["tokens"] for v in model_usage.values())
+    total_model_calls = sum(v["calls"] for v in model_usage.values())
+    for stat in model_usage.values():
+        if total_model_tokens > 0:
+            stat["sharePct"] = round(stat["tokens"] * 100.0 / total_model_tokens, 1)
+        elif total_model_calls > 0:
+            stat["sharePct"] = round(stat["calls"] * 100.0 / total_model_calls, 1)
+
+    merged_calls = []
+    seen_health_ids = set()
+    for ev in recent_events:
+        ts_val = int(ev["created_at"])
+        seen_health_ids.add("h:" + str(ev["id"]))
+        merged_calls.append({
+            "_sort_key": (ts_val, 1, str(ev["id"])),
+            "time": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(ts_val)),
+            "ts": ts_val,
+            "clientApp": str(ev["client_app"] or "").strip() or DEFAULT_CLIENT_APP,
+            "model": str(ev["model"] or ""),
+            "promptTokens": int(ev["prompt_tokens"] or 0),
+            "completionTokens": int(ev["completion_tokens"] or 0),
+            "totalTokens": int(ev["total_tokens"] or 0),
+            "latencyMs": int(ev["latency_ms"] or 0),
+            "status": _status_label(ev["status_code"]),
+        })
+    for hf in health_failures:
+        if str(hf["id"]) in seen_health_ids:
+            continue
+        ts_val = int(hf["created_at"])
+        merged_calls.append({
+            "_sort_key": (ts_val, 0, str(hf["id"])),
+            "time": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(ts_val)),
+            "ts": ts_val,
+            "clientApp": str(hf["client_app"] or "").strip() or DEFAULT_CLIENT_APP,
+            "model": str(hf["model"] or ""),
+            "promptTokens": 0,
+            "completionTokens": 0,
+            "totalTokens": 0,
+            "latencyMs": int(hf["latency_ms"] or 0),
+            "status": _status_label(hf["status_code"]),
+        })
+    merged_calls.sort(key=lambda item: item["_sort_key"], reverse=True)
+    recent_calls = []
+    for item in merged_calls[:limit]:
+        item.pop("_sort_key", None)
+        recent_calls.append(item)
+
+    return {
+        "used_tokens": used_tokens,
+        "prompt_tokens_total": prompt_total,
+        "completion_tokens_total": completion_total,
+        "today_used_tokens": today_used,
+        "call_count": call_count,
+        "last_call_at": last_call_at,
+        "daily_trend_14d": daily_trend_14d,
+        "model_usage": model_usage,
+        "recent_calls": recent_calls,
+    }
+
+
+def get_class_telemetry(relay_db, owner_refs, now=None):
+    """对一组 owner_refs 批量聚合班级 14 天趋势、模型分布与每名成员汇总指标。"""
+    init_telemetry(relay_db)
+    now_ts = int(time.time() if now is None else now)
+    today_start = _local_midnight(now_ts)
+    today_end = today_start + 86400
+    window_14d_start = today_start - 13 * 86400
+    day_labels, day_index = _build_14d_calendar(today_start)
+
+    refs = []
+    seen = set()
+    for ref in owner_refs or ():
+        val = str(ref or "").strip()
+        if val and val not in seen:
+            seen.add(val)
+            refs.append(val)
+
+    per_owner = {
+        ref: {
+            "used_tokens": 0,
+            "today_used_tokens": 0,
+            "prompt_tokens_total": 0,
+            "completion_tokens_total": 0,
+            "call_count": 0,
+            "last_call_at": None,
+        }
+        for ref in refs
+    }
+    daily_active = [set() for _ in range(14)]
+    class_daily_trend_14d = [
+        {"date": label, "prompt": 0, "completion": 0, "total": 0, "activeStudents": 0, "calls": 0}
+        for label in day_labels
+    ]
+    class_model_usage = {
+        "deepseek-chat": 0,
+        "deepseek-reasoner": 0,
+    }
+
+    if not refs:
+        return {
+            "per_owner": per_owner,
+            "class_daily_trend_14d": class_daily_trend_14d,
+            "class_model_usage": class_model_usage,
+        }
+
+    conn = relay.connect(relay_db)
+    try:
+        for offset in range(0, len(refs), 500):
+            chunk = refs[offset:offset + 500]
+            placeholders = ",".join("?" for _ in chunk)
+            chunk_tuple = tuple(chunk)
+
+            agg_rows = conn.execute(
+                "SELECT owner_ref, COALESCE(SUM(total_tokens), 0) AS used_tokens, "
+                "COALESCE(SUM(prompt_tokens), 0) AS prompt_tokens_total, "
+                "COALESCE(SUM(completion_tokens), 0) AS completion_tokens_total, "
+                "COUNT(*) AS call_count, MAX(created_at) AS last_call_at "
+                "FROM relay_usage_events WHERE owner_ref IN (%s) GROUP BY owner_ref" % placeholders,
+                chunk_tuple,
+            ).fetchall()
+            for r in agg_rows:
+                entry = per_owner[r["owner_ref"]]
+                entry["used_tokens"] = int(r["used_tokens"] or 0)
+                entry["prompt_tokens_total"] = int(r["prompt_tokens_total"] or 0)
+                entry["completion_tokens_total"] = int(r["completion_tokens_total"] or 0)
+                entry["call_count"] = int(r["call_count"] or 0)
+                entry["last_call_at"] = float(r["last_call_at"]) if r["last_call_at"] is not None else None
+
+            today_rows = conn.execute(
+                "SELECT owner_ref, COALESCE(SUM(total_tokens), 0) AS today_used_tokens "
+                "FROM relay_usage_events WHERE owner_ref IN (%s) AND created_at >= ? AND created_at < ? "
+                "GROUP BY owner_ref" % placeholders,
+                chunk_tuple + (today_start, today_end),
+            ).fetchall()
+            for r in today_rows:
+                per_owner[r["owner_ref"]]["today_used_tokens"] = int(r["today_used_tokens"] or 0)
+
+            model_rows = conn.execute(
+                "SELECT model, COALESCE(SUM(total_tokens), 0) AS tokens "
+                "FROM relay_usage_events WHERE owner_ref IN (%s) GROUP BY model" % placeholders,
+                chunk_tuple,
+            ).fetchall()
+            for r in model_rows:
+                mname = str(r["model"] or "").strip()
+                if mname:
+                    class_model_usage[mname] = class_model_usage.get(mname, 0) + int(r["tokens"] or 0)
+
+            trend_rows = conn.execute(
+                "SELECT owner_ref, prompt_tokens, completion_tokens, total_tokens, created_at "
+                "FROM relay_usage_events WHERE owner_ref IN (%s) AND created_at >= ? AND created_at < ?" % placeholders,
+                chunk_tuple + (window_14d_start, today_end),
+            ).fetchall()
+            for ev in trend_rows:
+                lt = time.localtime(int(ev["created_at"]))
+                idx = day_index.get((lt.tm_year, lt.tm_mon, lt.tm_mday))
+                if idx is not None:
+                    bucket = class_daily_trend_14d[idx]
+                    bucket["prompt"] += int(ev["prompt_tokens"] or 0)
+                    bucket["completion"] += int(ev["completion_tokens"] or 0)
+                    bucket["total"] += int(ev["total_tokens"] or 0)
+                    bucket["calls"] += 1
+                    daily_active[idx].add(ev["owner_ref"])
+    finally:
+        conn.close()
+
+    for idx, active_set in enumerate(daily_active):
+        class_daily_trend_14d[idx]["activeStudents"] = len(active_set)
+
+    return {
+        "per_owner": per_owner,
+        "class_daily_trend_14d": class_daily_trend_14d,
+        "class_model_usage": class_model_usage,
     }
 
 

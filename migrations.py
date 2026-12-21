@@ -623,7 +623,9 @@ def fold_relay_email_case(relay_db):
     moved = 0
     try:
         conn.execute("BEGIN IMMEDIATE")
-        accounts = conn.execute("SELECT owner_ref, mode, identity FROM relay_accounts").fetchall()
+        accounts = conn.execute(
+            "SELECT owner_ref, mode, identity FROM relay_accounts WHERE mode = 'email'"
+        ).fetchall()
         targets = {}
         for row in accounts:
             targets.setdefault(owner_ref_of(row["mode"], row["identity"]), []).append(row["owner_ref"])
