@@ -550,7 +550,12 @@
     }
     if (raw && typeof raw === "object") {
       Object.keys(raw).forEach(function (k) {
-        out[k] = Number(raw[k]) || 0;
+        var v = raw[k];
+        if (v && typeof v === "object") {
+          out[k] = Number(v.tokens !== undefined ? v.tokens : (v.totalTokens || 0)) || 0;
+        } else {
+          out[k] = Number(v) || 0;
+        }
       });
     }
     return out;
@@ -578,6 +583,8 @@
     return {
       id: c.id || c.classId,
       teacherId: c.teacherId || (realState.teacher && realState.teacher.id) || "",
+      teacherName: c.teacherName || "",
+      teacherTitle: c.teacherTitle || "",
       className: c.className || "",
       courseName: c.courseName || "",
       termTag: c.termTag || c.termLabel || "",
@@ -620,6 +627,7 @@
       name: m.name || "",
       email: m.email || "",
       status: m.status || "pending_claim",
+      pauseReason: m.pauseReason || null,
       claimedAt: m.claimedAt || null,
       baseQuota: baseQ,
       rewardQuotaTotal: rewardQ,
@@ -784,7 +792,8 @@
     if (!classId) return Promise.resolve(null);
     realState.studentCourseLoadingId = classId;
     return tpRequest("/api/tp/v1/student/courses/" + encodeURIComponent(classId), { role: "student" }).then(function (res) {
-      var course = normalizeClassObj(res.course || res.cls);
+      var rawCourse = res.course || res.cls || {};
+      var course = normalizeClassObj(rawCourse);
       var member = normalizeMemberObj(res.member || res.stu, classId);
       if (member) {
         member.dailyTrend14d = normalizeTrend14d(res.dailyTrend14d || member.dailyTrend14d);
@@ -795,7 +804,9 @@
         if (Array.isArray(res.recentCalls)) member.recentCalls = res.recentCalls;
         if (Array.isArray(res.quotaLogs)) member.quotaLogs = res.quotaLogs;
       }
-      var teacher = res.teacher || (course && course.teacherName ? { name: course.teacherName, title: course.teacherTitle || "" } : null);
+      var teacher = res.teacher || ((rawCourse.teacherName || (course && course.teacherName))
+        ? { name: rawCourse.teacherName || course.teacherName, title: rawCourse.teacherTitle || (course && course.teacherTitle) || "" }
+        : null);
       var detail = {
         cls: course,
         stu: member,
@@ -2569,7 +2580,8 @@
         single_adjust: "is-approved",
         lab_reward: "is-active",
         quota_refund: "is-warn",
-        class_settle_reclaim: "is-archived"
+        class_settle_reclaim: "is-archived",
+        guardrail_pause: "is-paused"
       };
       var typeLabelMap = {
         batch_alloc: "班级初始配额",
@@ -2577,16 +2589,18 @@
         single_adjust: "教师额度调整",
         lab_reward: "实验完成奖励",
         quota_refund: "配额调减/撤回",
-        class_settle_reclaim: "结课余量回收"
+        class_settle_reclaim: "结课余量回收",
+        guardrail_pause: "护栏风控"
       };
       return stu.quotaLogs.map(function (log, idx) {
         var delta = Number(log.deltaTokens) || 0;
-        var bCls = typeBadgeMap[log.type] || (delta >= 0 ? "is-approved" : "is-warn");
-        if (log.type === "single_adjust" && delta < 0) bCls = "is-warn";
+        var entryType = log.type || log.entryType || "";
+        var bCls = log.badgeCls || typeBadgeMap[entryType] || (delta >= 0 ? "is-approved" : "is-warn");
+        if (!log.badgeCls && entryType === "single_adjust" && delta < 0) bCls = "is-warn";
         return {
           item: {
             time: log.time || log.createdAt || "-",
-            typeLabel: log.typeLabel || typeLabelMap[log.type] || "额度变动",
+            typeLabel: log.typeLabel || typeLabelMap[entryType] || "额度变动",
             badgeCls: bCls,
             deltaTokens: delta,
             reason: log.reason || log.note || "",
@@ -3128,6 +3142,8 @@
       ? '<tr><td colspan="8"><div class="table-empty">' + escapeHtml(emptyTip) + '</div></td></tr>'
       : callsList.map(function (c) {
           var statusCode = c.status !== undefined ? c.status : 200;
+          var isOk = statusCode === 200 || String(statusCode).trim().indexOf("200") === 0;
+          var statusLabel = statusCode === 200 ? "200 OK" : String(statusCode);
           return (
             '<tr>' +
               '<td class="col-nowrap mono text-xs">' + escapeHtml(c.time) + '</td>' +
@@ -3137,7 +3153,7 @@
               '<td class="col-nowrap mono">' + escapeHtml(fmtNum(c.completionTokens)) + '</td>' +
               '<td class="col-nowrap mono fw-600">' + escapeHtml(fmtNum(c.totalTokens)) + '</td>' +
               '<td class="col-nowrap mono text-xs text-muted">' + escapeHtml(c.latencyMs !== undefined ? (c.latencyMs + " ms") : "-") + '</td>' +
-              '<td class="col-status"><span class="status-pill ' + (statusCode === 200 ? "is-active" : "is-paused") + ' mono">' + escapeHtml(statusCode === 200 ? "200 OK" : String(statusCode)) + '</span></td>' +
+              '<td class="col-status"><span class="status-pill ' + (isOk ? "is-active" : "is-paused") + ' mono">' + escapeHtml(statusLabel) + '</span></td>' +
             '</tr>'
           );
         }).join("");
@@ -3750,7 +3766,8 @@
         state.selectedStudentIds = {};
         state.rosterFilter = "all";
         return Promise.all([loadTeacherBootstrap(), loadTeacherClassDetail(clsId)]).then(function () {
-          var reclaimed = res && res.reclaimedTokens !== undefined ? Number(res.reclaimedTokens) : null;
+          var rawRec = res && (res.reclaimedTotal !== undefined ? res.reclaimedTotal : res.reclaimedTokens);
+          var reclaimed = rawRec !== undefined && rawRec !== null ? Number(rawRec) : null;
           showToast(
             reclaimed !== null
               ? "结课归档成功！已停用全班 Key 并回收 +" + fmtNum(reclaimed) + " Token 至算力总池"
@@ -4462,8 +4479,13 @@
           if (merged) {
             if (Array.isArray(res.dailyTrend14d)) merged.dailyTrend14d = normalizeTrend14d(res.dailyTrend14d);
             if (Array.isArray(res.rewardRecords)) merged.rewardRecords = res.rewardRecords;
+            if (Array.isArray(res.quotaAdjustments)) merged.quotaAdjustments = res.quotaAdjustments;
+            if (Array.isArray(res.quotaLogs)) merged.quotaLogs = res.quotaLogs;
             if (Array.isArray(res.recentCalls)) merged.recentCalls = res.recentCalls;
             if (res.modelUsage) merged.modelUsage = normalizeModelUsage(res.modelUsage);
+            if (res.promptTokensTotal !== undefined) merged.promptTokensTotal = Number(res.promptTokensTotal) || 0;
+            if (res.completionTokensTotal !== undefined) merged.completionTokensTotal = Number(res.completionTokensTotal) || 0;
+            if (res.callCount !== undefined) merged.callCount = Number(res.callCount) || 0;
           }
           if (state.modal && state.modal.type === "student-detail" && state.modal.studentId === dSid) {
             state.modal.loadingDetail = false;

@@ -876,8 +876,14 @@
           createdAt: formatAdminTime(a.createdAt),
           approvedAt: formatAdminTime(a.approvedAt || a.reviewedAt),
           reviewNote: a.reviewNote || '',
-          grantedTotal: a.grantedTotal !== undefined ? Number(a.grantedTotal) : (a.poolStats ? Number(a.poolStats.grantedTotal || 0) : null),
-          poolAvailable: a.poolAvailable !== undefined ? Number(a.poolAvailable) : (a.poolStats ? Number(a.poolStats.poolAvailable || 0) : null)
+          grantedTotal: a.grantedTotal !== undefined
+            ? Number(a.grantedTotal)
+            : (a.currentGrantedTotal !== undefined
+              ? Number(a.currentGrantedTotal)
+              : (a.poolStats ? Number(a.poolStats.grantedTotal || 0) : null)),
+          poolAvailable: a.poolAvailable !== undefined
+            ? Number(a.poolAvailable)
+            : (a.poolStats ? Number(a.poolStats.poolAvailable || 0) : null)
         }));
       } catch (err) {
         if (err && err.status === 404) {
@@ -1380,9 +1386,14 @@
             ? `<span class="adm-badge" style="background:var(--accent-soft); color:var(--accent-ink);">已入账</span>`
             : `<span class="adm-badge" style="background:var(--coral-soft); color:var(--coral);">已驳回</span>`;
 
-        const poolInfo = (a.grantedTotal !== null || a.poolAvailable !== null)
-          ? `<div class="mono text-[11px] text-[#4E5569]">已获 ${PortalAPI.formatCompact(a.grantedTotal || 0)} · 可用 ${PortalAPI.formatCompact(a.poolAvailable || 0)}</div>`
-          : `<span class="text-[11px] text-[#848CA4]">—</span>`;
+        let poolInfo = `<span class="text-[11px] text-[#848CA4]">—</span>`;
+        if (a.grantedTotal !== null && a.poolAvailable !== null) {
+          poolInfo = `<div class="mono text-[11px] text-[#4E5569]">已获 ${PortalAPI.formatCompact(a.grantedTotal)} · 可用 ${PortalAPI.formatCompact(a.poolAvailable)}</div>`;
+        } else if (a.grantedTotal !== null) {
+          poolInfo = `<div class="mono text-[11px] text-[#4E5569]">已获 ${PortalAPI.formatCompact(a.grantedTotal)}</div>`;
+        } else if (a.poolAvailable !== null) {
+          poolInfo = `<div class="mono text-[11px] text-[#4E5569]">可用 ${PortalAPI.formatCompact(a.poolAvailable)}</div>`;
+        }
 
         const actionHtml = isPending
           ? `<div class="inline-flex items-center gap-1.5">
