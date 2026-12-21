@@ -29,7 +29,7 @@ if ! id -u "${SERVICE_USER}" >/dev/null 2>&1; then
 fi
 
 echo "==> 2/5 同步后端代码到 ${APP_DIR}"
-PY_FILES="pg_transfer.py db_backend.py server.py app_server.py config.py authz.py identity.py migrations.py migrate.py importer.py analytics.py onboarding.py works_service.py org_service.py relay.py relay_telemetry.py auth_otp_service.py portal_service.py roster.py pat_service.py rewards_service.py assignment_service.py coursework_service.py qa_service.py rag_service.py model_routing.py dsh_kernel.py campus_local.py campus_install.py campus_review.py teaching_api.py teaching_core.py teaching_classes.py teaching_materials.py teaching_retrieval.py teaching_sag.py teaching_submissions.py teaching_usage.py teaching_learning.py"
+PY_FILES="pg_transfer.py db_backend.py server.py app_server.py config.py authz.py identity.py migrations.py migrate.py importer.py analytics.py onboarding.py works_service.py org_service.py relay.py relay_telemetry.py auth_otp_service.py portal_service.py tp_service.py roster.py pat_service.py rewards_service.py assignment_service.py coursework_service.py qa_service.py rag_service.py model_routing.py dsh_kernel.py campus_local.py campus_install.py campus_review.py teaching_api.py teaching_core.py teaching_classes.py teaching_materials.py teaching_retrieval.py teaching_sag.py teaching_submissions.py teaching_usage.py teaching_learning.py"
 WEB_FILES="index.html overview.html student-portal.html college-dashboard.html school-ops.html platform-admin.html tailwindcss.min.js admin.html teacher.html import.html gallery.html app.js admin.js teacher.js import.js gallery.js components.js portal-api.js agent-tools.js styles.css"
 mkdir -p "${APP_DIR}"
 if [ -n "$(ls -A "${APP_DIR}" 2>/dev/null)" ]; then

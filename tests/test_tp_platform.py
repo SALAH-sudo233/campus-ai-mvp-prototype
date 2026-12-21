@@ -1,0 +1,435 @@
+import json
+import os
+import sqlite3
+import tempfile
+import time
+import unittest
+from unittest import mock
+
+import app_server
+import pg_transfer
+import relay_telemetry
+import tp_service
+from tests.support import DemoServer
+
+
+def _assert_pool_invariants(testcase, server, teacher_token):
+    code, boot = server.get("/api/tp/v1/teacher/bootstrap", token=teacher_token)
+    testcase.assertEqual(code, 200, boot)
+    ps = boot["poolStats"]
+    testcase.assertGreaterEqual(ps["poolAvailable"], 0)
+    testcase.assertEqual(
+        ps["poolAvailable"],
+        ps["grantedTotal"] - ps["activeAllocated"] - ps["archivedConsumed"],
+    )
+    with server.connect("main") as conn:
+        tid = boot["teacher"]["id"]
+        ledger_sum = conn.execute(
+            "SELECT COALESCE(SUM(delta_tokens), 0) FROM tp_pool_ledger WHERE teacher_id = ?",
+            (tid,),
+        ).fetchone()[0]
+    testcase.assertEqual(ps["poolAvailable"], ledger_sum)
+    return boot
+
+
+class TpPlatformTests(unittest.TestCase):
+    def test_invite_code_and_demo_approve_gates(self):
+        with DemoServer(env_overrides={
+            "TP_TEACHER_INVITE_CODE": "CAMPUS2026",
+            "TP_ALLOW_DEMO_SELF_APPROVE": "0",
+            "TP_DEFAULT_TRIAL_QUOTA": "3000000",
+        }) as server:
+            code, cfg = server.get("/api/tp/v1/config")
+            self.assertEqual(code, 200, cfg)
+            self.assertTrue(cfg["requireTeacherInviteCode"])
+            self.assertFalse(cfg["allowDemoSelfApprove"])
+            self.assertEqual(cfg["defaultTrialQuota"], 3000000)
+
+            # 缺邀请码或错误邀请码 -> 403
+            code, bad = server.post("/api/tp/v1/teacher/register", {
+                "name": "李老师", "title": "讲师", "school": "华中科技大学",
+                "email": "li@hust.edu.cn", "password": "pass1234", "inviteCode": "WRONG",
+            })
+            self.assertEqual(code, 403, bad)
+
+            # 正确邀请码 -> 201 + 300万试用池
+            code, reg = server.post("/api/tp/v1/teacher/register", {
+                "name": "李老师", "title": "副教授", "school": "华中科技大学",
+                "email": "li@hust.edu.cn", "password": "pass1234", "inviteCode": "CAMPUS2026",
+            })
+            self.assertEqual(code, 201, reg)
+            t_tok = reg["token"]
+            boot = _assert_pool_invariants(self, server, t_tok)
+            self.assertEqual(boot["poolStats"]["grantedTotal"], 3000000)
+
+            # 申请扩容，默认关闭教师自批 -> 403
+            code, app_res = server.post("/api/tp/v1/teacher/pool/applications", {
+                "requestedTokens": 1000000, "reason": "课程实验扩容", "requestId": "req-app-1",
+            }, token=t_tok)
+            self.assertEqual(code, 201, app_res)
+            app_id = app_res["application"]["id"]
+
+            code, demo_deny = server.post(f"/api/tp/v1/teacher/pool/applications/{app_id}/demo-approve", {}, token=t_tok)
+            self.assertEqual(code, 403, demo_deny)
+
+    def test_pool_invariants_admin_approve_isolation_and_overshoot_settle(self):
+        with DemoServer(env_overrides={"NEW_API_HARD_QUOTA": "1"}) as server:
+            admin_tok = server.admin_token()
+            # 注册教师 A 与教师 B
+            code, reg_a = server.post("/api/tp/v1/teacher/register", {
+                "name": "周明哲", "title": "副教授", "school": "华中科技大学",
+                "email": "zhou@hust.edu.cn", "password": "pass1234",
+            })
+            self.assertEqual(code, 201, reg_a)
+            tok_a = reg_a["token"]
+
+            code, reg_b = server.post("/api/tp/v1/teacher/register", {
+                "name": "王老师", "title": "讲师", "school": "武汉大学",
+                "email": "wang@whu.edu.cn", "password": "pass1234",
+            })
+            self.assertEqual(code, 201, reg_b)
+            tok_b = reg_b["token"]
+
+            # 教师 A 申请扩容 +10,000,000 -> 平台管理员审批通过
+            code, app_res = server.post("/api/tp/v1/teacher/pool/applications", {
+                "requestedTokens": 10000000, "reason": "软件工程大班教学", "requestId": "app-1",
+            }, token=tok_a)
+            self.assertEqual(code, 201, app_res)
+            app_id = app_res["application"]["id"]
+
+            # 教师 token 不可调平台管理员接口
+            code, deny_adm = server.get("/api/tp/v1/admin/applications", token=tok_a)
+            self.assertEqual(code, 401, deny_adm)
+
+            code, apps_list = server.get("/api/tp/v1/admin/applications", token=admin_tok)
+            self.assertEqual(code, 200, apps_list)
+            self.assertEqual(len(apps_list["applications"]), 1)
+            self.assertEqual(apps_list["applications"][0]["id"], app_id)
+
+            code, appr = server.post(f"/api/tp/v1/admin/applications/{app_id}/approve", {
+                "reviewNote": "同意扩容",
+            }, token=admin_tok)
+            self.assertEqual(code, 200, appr)
+            boot = _assert_pool_invariants(self, server, tok_a)
+            self.assertEqual(boot["poolStats"]["grantedTotal"], 15000000)
+
+            # 建班并导入 3 名学生（每人 1,000,000），pending_claim 绝不在 New-API 建 Key
+            code, cls_res = server.post("/api/tp/v1/teacher/classes", {
+                "courseName": "软件工程", "className": "软工2401", "termLabel": "2026 秋季",
+                "suggestedPerStudent": 1000000, "dailyLimitPerStudent": 300000,
+            }, token=tok_a)
+            self.assertEqual(code, 201, cls_res)
+            cid = cls_res["cls"]["id"]
+            claim_code = cls_res["cls"]["claimCode"]
+            self.assertEqual(len(claim_code), 6)
+
+            # 跨教师越权 403
+            code, cross = server.get(f"/api/tp/v1/teacher/classes/{cid}", token=tok_b)
+            self.assertEqual(code, 403, cross)
+
+            code, imp = server.post(f"/api/tp/v1/teacher/classes/{cid}/roster/import", {
+                "rawText": "202401001,张三\n202401002,李四\n202401003,王五",
+                "mode": "allocate", "perStudentQuota": 1000000, "requestId": "imp-1",
+            }, token=tok_a)
+            self.assertEqual(code, 200, imp)
+            self.assertEqual(len(server.new_api.tokens), 0)
+            _assert_pool_invariants(self, server, tok_a)
+
+            # 未认领撤回：1 名清零保留，验证恒等式
+            m3_id = imp["members"][2]["id"]
+            code, rec = server.post(f"/api/tp/v1/teacher/classes/{cid}/members/{m3_id}/reclaim-unclaimed", {
+                "mode": "zero",
+            }, token=tok_a)
+            self.assertEqual(code, 200, rec)
+            self.assertEqual(rec["refunded"], 1000000)
+            boot = _assert_pool_invariants(self, server, tok_a)
+            self.assertEqual(boot["poolStats"]["activeAllocated"], 2000000)
+
+            # 注册学生 1、学生 2 并认领
+            code, s1_reg = server.post("/api/tp/v1/student/register", {
+                "studentNo": "202401001", "name": "张三", "school": "华中科技大学",
+                "email": "zs@hust.edu.cn", "password": "pass1234",
+            })
+            self.assertEqual(code, 201, s1_reg)
+            s1_tok = s1_reg["token"]
+            code, s2_reg = server.post("/api/tp/v1/student/register", {
+                "studentNo": "202401002", "name": "李四", "school": "华中科技大学",
+                "email": "ls@hust.edu.cn", "password": "pass1234",
+            })
+            self.assertEqual(code, 201, s2_reg)
+            s2_tok = s2_reg["token"]
+
+            code, c1 = server.post("/api/tp/v1/student/claim", {"claimCode": claim_code}, token=s1_tok)
+            self.assertEqual(code, 200, c1)
+            self.assertTrue(c1["initialPlainKey"].startswith("sk-"))
+            code, c2 = server.post("/api/tp/v1/student/claim", {"claimCode": claim_code}, token=s2_tok)
+            self.assertEqual(code, 200, c2)
+            self.assertEqual(len(server.new_api.tokens), 2)
+
+            # 批量对齐 + 实验奖励 + 单人调减
+            m1_id = imp["members"][0]["id"]
+            m2_id = imp["members"][1]["id"]
+            code, ba = server.post(f"/api/tp/v1/teacher/classes/{cid}/quota/batch-align", {
+                "targetBase": 1200000, "memberIds": [m1_id, m2_id],
+            }, token=tok_a)
+            self.assertEqual(code, 200, ba)
+            _assert_pool_invariants(self, server, tok_a)
+
+            code, rw = server.post(f"/api/tp/v1/teacher/classes/{cid}/quota/lab-reward", {
+                "memberIds": [m1_id], "rewardTokens": 300000, "reason": "实验 1 优秀",
+            }, token=tok_a)
+            self.assertEqual(code, 200, rw)
+            _assert_pool_invariants(self, server, tok_a)
+
+            code, adj = server.post(f"/api/tp/v1/teacher/classes/{cid}/members/{m2_id}/adjust", {
+                "newBaseQuota": 800000,
+            }, token=tok_a)
+            self.assertEqual(code, 200, adj)
+            _assert_pool_invariants(self, server, tok_a)
+
+            # 模拟中转站实时 token used_quota 领先于 /api/log/ 遥测，验证缓存单调不回退
+            with server.connect("relay") as rconn:
+                rkeys = rconn.execute("SELECT owner_ref, provider_token_id FROM relay_keys WHERE state='active'").fetchall()
+                by_ref = {r["owner_ref"]: int(r["provider_token_id"]) for r in rkeys}
+            ref_s1 = tp_service.course_owner_ref_of(cid, "202401001")
+            ref_s2 = tp_service.course_owner_ref_of(cid, "202401002")
+            with server.new_api.lock:
+                server.new_api.tokens[by_ref[ref_s1]]["used_quota"] = 123456
+                server.new_api.tokens[by_ref[ref_s1]]["remain_quota"] = 1500000 - 123456
+            code, sc1 = server.get(f"/api/tp/v1/student/courses/{cid}", token=s1_tok)
+            self.assertEqual(code, 200, sc1)
+            self.assertEqual(sc1["member"]["usedTokens"], 123456)
+            code, tc1 = server.get(f"/api/tp/v1/teacher/classes/{cid}", token=tok_a)
+            self.assertEqual(code, 200, tc1)
+            m1_row = [r for r in tc1["roster"] if r["id"] == m1_id][0]
+            self.assertEqual(m1_row["usedTokens"], 123456)
+
+            # 模拟中转站消费：张三 500,000，李四极端流式超耗 950,000（高于 800,000）
+            with server.new_api.lock:
+                server.new_api.tokens[by_ref[ref_s1]]["used_quota"] = 500000
+                server.new_api.tokens[by_ref[ref_s1]]["remain_quota"] = 1000000
+                server.new_api.tokens[by_ref[ref_s2]]["used_quota"] = 950000
+                server.new_api.tokens[by_ref[ref_s2]]["remain_quota"] = 0
+
+            # 结课回收：张三回收 1,000,000，李四超耗收敛为 settled_used=800,000 (reclaimed=0)
+            code, settle = server.post(f"/api/tp/v1/teacher/classes/{cid}/archive-settle", {}, token=tok_a)
+            self.assertEqual(code, 200, settle)
+            self.assertEqual(settle["reclaimedTotal"], 1000000)
+            self.assertEqual(len(server.new_api.tokens), 0)
+            boot = _assert_pool_invariants(self, server, tok_a)
+            self.assertEqual(boot["poolStats"]["activeAllocated"], 0)
+            self.assertEqual(boot["poolStats"]["archivedConsumed"], 500000 + 800000)
+            self.assertEqual(boot["poolStats"]["poolAvailable"], 15000000 - 1300000)
+
+            # CSV 导出可用
+            code, csv_cls = server.get(f"/api/tp/v1/teacher/classes/{cid}/export.csv", token=tok_a)
+            self.assertEqual(code, 200)
+            self.assertIn("202401001", csv_cls.decode("utf-8"))
+            code, csv_led = server.get("/api/tp/v1/teacher/pool/ledger.csv", token=tok_a)
+            self.assertEqual(code, 200)
+            self.assertIn("class_settle_reclaim", csv_led.decode("utf-8"))
+
+            # 已结课 Key 不可 reveal / rotate (403)
+            code, rev_arch = server.post(f"/api/tp/v1/student/courses/{cid}/key/reveal", {}, token=s1_tok)
+            self.assertEqual(code, 403, rev_arch)
+            code, rot_arch = server.post(f"/api/tp/v1/student/courses/{cid}/key/rotate", {}, token=s1_tok)
+            self.assertEqual(code, 403, rot_arch)
+
+    def test_anti_spoof_multi_course_keys_and_reveal_rotate_pause(self):
+        with DemoServer(env_overrides={"NEW_API_HARD_QUOTA": "1"}) as server:
+            _, reg_t = server.post("/api/tp/v1/teacher/register", {
+                "name": "陈老师", "title": "教授", "school": "华中科技大学",
+                "email": "chen@hust.edu.cn", "password": "pass1234",
+            })
+            t_tok = reg_t["token"]
+            _, c1 = server.post("/api/tp/v1/teacher/classes", {
+                "courseName": "操作系统", "className": "OS-1班",
+                "suggestedPerStudent": 500000, "dailyLimitPerStudent": 100000,
+                "allowedModels": ["deepseek-chat"],
+            }, token=t_tok)
+            _, c2 = server.post("/api/tp/v1/teacher/classes", {
+                "courseName": "编译原理", "className": "CP-1班",
+                "suggestedPerStudent": 600000, "dailyLimitPerStudent": 100000,
+            }, token=t_tok)
+            c1_id, c1_code = c1["cls"]["id"], c1["cls"]["claimCode"]
+            c2_id, c2_code = c2["cls"]["id"], c2["cls"]["claimCode"]
+
+            _, imp1 = server.post(f"/api/tp/v1/teacher/classes/{c1_id}/roster/import", {
+                "rows": [{"studentNo": "202401009", "name": "陈俊杰"}],
+                "mode": "allocate", "perStudentQuota": 500000,
+            }, token=t_tok)
+            server.post(f"/api/tp/v1/teacher/classes/{c2_id}/roster/import", {
+                "rows": [{"studentNo": "202401009", "name": "陈俊杰"}],
+                "mode": "allocate", "perStudentQuota": 600000,
+            }, token=t_tok)
+            m1_id = imp1["members"][0]["id"]
+
+            # 冒领学生（同班无此人或学号相同但姓名不符）-> 403
+            _, spoof_reg = server.post("/api/tp/v1/student/register", {
+                "studentNo": "202401999", "name": "陈俊杰", "school": "华中科技大学",
+                "email": "spoof@hust.edu.cn", "password": "pass1234",
+            })
+            code, spoof_claim = server.post("/api/tp/v1/student/claim", {"claimCode": c1_code}, token=spoof_reg["token"])
+            self.assertEqual(code, 403, spoof_claim)
+
+            # 真学生登录 & 自动发现 2 门待认领课程
+            _, s_reg = server.post("/api/tp/v1/student/register", {
+                "studentNo": "202401009", "name": "陈俊杰", "school": "华中科技大学",
+                "email": "cjj@hust.edu.cn", "password": "pass1234",
+            })
+            s_tok = s_reg["token"]
+            code, s_boot = server.get("/api/tp/v1/student/bootstrap", token=s_tok)
+            self.assertEqual(code, 200, s_boot)
+            self.assertEqual(len(s_boot["pendingCourses"]), 2)
+
+            code, cl1 = server.post("/api/tp/v1/student/claim", {"claimCode": c1_code}, token=s_tok)
+            self.assertEqual(code, 200, cl1)
+            code, cl2 = server.post("/api/tp/v1/student/claim", {"claimCode": c2_code}, token=s_tok)
+            self.assertEqual(code, 200, cl2)
+            self.assertNotEqual(cl1["initialPlainKey"], cl2["initialPlainKey"])
+            self.assertEqual(len(server.new_api.tokens), 2)
+
+            # reveal 与 rotate 正常，且不同课完全隔离
+            code, rev1 = server.post(f"/api/tp/v1/student/courses/{c1_id}/key/reveal", {}, token=s_tok)
+            self.assertEqual(code, 200, rev1)
+            self.assertEqual(rev1["key"], cl1["initialPlainKey"])
+
+            # 验证学生端单课详情、/me、学号/邮箱登录、登出失效
+            code, course_detail = server.get(f"/api/tp/v1/student/courses/{c1_id}", token=s_tok)
+            self.assertEqual(code, 200, course_detail)
+            self.assertEqual(course_detail["member"]["totalQuota"], 500000)
+            self.assertEqual(len(course_detail["quotaLogs"]), 1)
+
+            code, me_res = server.get("/api/tp/v1/me", token=s_tok)
+            self.assertEqual(code, 200, me_res)
+            self.assertEqual(me_res["role"], "student")
+
+            code, s_login = server.post("/api/tp/v1/student/login", {
+                "identity": "202401009", "password": "pass1234",
+            })
+            self.assertEqual(code, 200, s_login)
+            code, _ = server.post("/api/tp/v1/logout", {}, token=s_login["token"])
+            self.assertEqual(code, 200)
+            code, after_logout = server.get("/api/tp/v1/me", token=s_login["token"])
+            self.assertEqual(code, 401, after_logout)
+
+            code, rot1 = server.post(f"/api/tp/v1/student/courses/{c1_id}/key/rotate", {}, token=s_tok)
+            self.assertEqual(code, 200, rot1)
+            self.assertNotEqual(rot1["key"], cl1["initialPlainKey"])
+
+            # 教师手动暂停 c1 成员 -> c1 reveal/rotate 被 423 拦截，c2 不受影响
+            code, pause_res = server.post(f"/api/tp/v1/teacher/classes/{c1_id}/members/{m1_id}/toggle-pause", {}, token=t_tok)
+            self.assertEqual(code, 200, pause_res)
+            self.assertEqual(pause_res["status"], "paused")
+            self.assertEqual(pause_res["pauseReason"], "manual")
+
+            code, rev_paused = server.post(f"/api/tp/v1/student/courses/{c1_id}/key/reveal", {}, token=s_tok)
+            self.assertEqual(code, 423, rev_paused)
+            code, rot_paused = server.post(f"/api/tp/v1/student/courses/{c1_id}/key/rotate", {}, token=s_tok)
+            self.assertEqual(code, 423, rot_paused)
+
+            code, rev2 = server.post(f"/api/tp/v1/student/courses/{c2_id}/key/reveal", {}, token=s_tok)
+            self.assertEqual(code, 200, rev2)
+
+            # reveal 限流：第 1、2 次已消耗，继续 8 次正常，第 11 次触发 429
+            for _ in range(8):
+                c_ok, _ = server.post(f"/api/tp/v1/student/courses/{c2_id}/key/reveal", {}, token=s_tok)
+                self.assertEqual(c_ok, 200)
+            c_rl, _ = server.post(f"/api/tp/v1/student/courses/{c2_id}/key/reveal", {}, token=s_tok)
+            self.assertEqual(c_rl, 429)
+
+            # 更新护栏模型配置
+            code, guard_res = server.request("PUT", f"/api/tp/v1/teacher/classes/{c2_id}/guardrails", {
+                "dailyLimitPerStudent": 200000, "lowBalanceWarnPct": 20, "allowedModels": ["deepseek-chat"],
+            }, token=t_tok)
+            self.assertEqual(code, 200, guard_res)
+            self.assertEqual(guard_res["cls"]["allowedModels"], ["deepseek-chat"])
+
+    def test_manual_pause_vs_daily_cap_recovery_and_pg_schema_compat(self):
+        with DemoServer(env_overrides={"NEW_API_HARD_QUOTA": "1"}) as server:
+            _, reg_t = server.post("/api/tp/v1/teacher/register", {
+                "name": "赵老师", "title": "讲师", "school": "华中科技大学",
+                "email": "zhao@hust.edu.cn", "password": "pass1234",
+            })
+            t_tok = reg_t["token"]
+            _, cls_res = server.post("/api/tp/v1/teacher/classes", {
+                "courseName": "计算机网络", "className": "网工1班",
+                "suggestedPerStudent": 500000, "dailyLimitPerStudent": 1000,
+            }, token=t_tok)
+            cid = cls_res["cls"]["id"]
+            ccode = cls_res["cls"]["claimCode"]
+
+            _, imp = server.post(f"/api/tp/v1/teacher/classes/{cid}/roster/import", {
+                "rawText": "202402001,甲同学\n202402002,乙同学",
+                "mode": "allocate", "perStudentQuota": 500000,
+            }, token=t_tok)
+            m1_id, m2_id = imp["members"][0]["id"], imp["members"][1]["id"]
+
+            _, s1 = server.post("/api/tp/v1/student/register", {
+                "studentNo": "202402001", "name": "甲同学", "school": "华中科技大学",
+                "email": "s1@hust.edu.cn", "password": "pass1234",
+            })
+            _, s2 = server.post("/api/tp/v1/student/register", {
+                "studentNo": "202402002", "name": "乙同学", "school": "华中科技大学",
+                "email": "s2@hust.edu.cn", "password": "pass1234",
+            })
+            server.post("/api/tp/v1/student/claim", {"claimCode": ccode}, token=s1["token"])
+            server.post("/api/tp/v1/student/claim", {"claimCode": ccode}, token=s2["token"])
+
+            # 教师手动暂停乙同学（manual）
+            code, p_res = server.post(f"/api/tp/v1/teacher/classes/{cid}/members/{m2_id}/toggle-pause", {}, token=t_tok)
+            self.assertEqual(code, 200, p_res)
+            self.assertEqual(p_res["pauseReason"], "manual")
+
+            # 为甲同学注入今日消费日志 >= 1000
+            ref_1 = tp_service.course_owner_ref_of(cid, "202402001")
+            with server.connect("relay") as rconn:
+                rrow = rconn.execute("SELECT token_name FROM relay_keys WHERE owner_ref = ? AND state='active'", (ref_1,)).fetchone()
+                tname_1 = rrow["token_name"]
+            now = int(time.time())
+            with server.new_api.lock:
+                server.new_api.logs.append({
+                    "id": 9001, "type": 2, "created_at": now,
+                    "token_name": tname_1, "model_name": "deepseek-chat",
+                    "prompt_tokens": 800, "completion_tokens": 500, "quota": 1300,
+                })
+
+            with mock.patch.dict(os.environ, {
+                "NEW_API_ENABLED": "1",
+                "NEW_API_BASE_URL": server.new_api.base_url,
+                "NEW_API_TOKEN": server.new_api.token,
+                "NEW_API_USER_ID": "1",
+            }):
+                relay_telemetry.sync_once(server.relay_path)
+
+                res1 = tp_service.evaluate_daily_caps(server.db_path, server.relay_path, now=now)
+                self.assertEqual(res1["paused"], 1)
+
+                with server.connect("main") as conn:
+                    m1 = conn.execute("SELECT status, pause_reason FROM tp_class_members WHERE id = ?", (m1_id,)).fetchone()
+                    m2 = conn.execute("SELECT status, pause_reason FROM tp_class_members WHERE id = ?", (m2_id,)).fetchone()
+                self.assertEqual((m1["status"], m1["pause_reason"]), ("paused", "daily_cap"))
+                self.assertEqual((m2["status"], m2["pause_reason"]), ("paused", "manual"))
+
+                # 跨自然日：甲同学（daily_cap）自动恢复，乙同学（manual）绝不误恢复
+                res2 = tp_service.evaluate_daily_caps(server.db_path, server.relay_path, now=now + 86400)
+                self.assertEqual(res2["recovered"], 1)
+            with server.connect("main") as conn:
+                m1 = conn.execute("SELECT status, pause_reason FROM tp_class_members WHERE id = ?", (m1_id,)).fetchone()
+                m2 = conn.execute("SELECT status, pause_reason FROM tp_class_members WHERE id = ?", (m2_id,)).fetchone()
+            self.assertEqual((m1["status"], m1["pause_reason"]), ("active", None))
+            self.assertEqual((m2["status"], m2["pause_reason"]), ("paused", "manual"))
+
+            # 验证所有 tp_* 表均可通过 pg_transfer DDL 提取转换，零 PostgreSQL 16 兼容问题
+            with sqlite3.connect(server.db_path) as sconn:
+                tables, indexes, _ = pg_transfer._schema(sconn)
+                tp_tables = [name for name in tables if name.startswith("tp_")]
+                self.assertEqual(len(tp_tables), 9)
+                for name in tp_tables:
+                    ddl, _ = pg_transfer._table_ddl(name, tables[name])
+                    self.assertIn("CREATE TABLE", ddl)
+                self.assertTrue(any("idx_tp_" in idx for idx in indexes))
+
+
+if __name__ == "__main__":
+    unittest.main()

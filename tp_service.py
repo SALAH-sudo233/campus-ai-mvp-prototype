@@ -1,0 +1,2961 @@
+"""课程算力管理平台（token-platform）独立后端业务引擎。
+
+提供 8 张双引擎（SQLite + PostgreSQL 16）数据表、教师算力总池 4 项资金恒等式账本、
+按课程隔离的 New-API Key 生命周期、防冒领实名认领、单日防刷熔断与平台管理员扩容审批。
+"""
+import csv
+import hashlib
+import hmac
+import inspect
+import io
+import json
+import os
+import re
+import secrets
+import time
+
+import authz
+import config
+import org_service
+import portal_service
+import relay
+
+try:
+    import relay_telemetry
+except ImportError:
+    relay_telemetry = None
+
+
+CLAIM_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+SUPPORTED_MODELS = ("deepseek-chat", "deepseek-reasoner")
+MIN_TP_PASSWORD = 4
+MAX_TP_PASSWORD = 128
+MAX_APPLICATIONS_LIMIT = 500
+MAX_ROSTER_IMPORT = 5000
+MAX_FAILURES = 5
+LOCK_SECONDS = 60
+TEACHER_SESSION_SECONDS = 7 * 86400
+STUDENT_SESSION_SECONDS = 7 * 86400
+REVEAL_RATE_LIMIT_PER_MIN = 10
+
+
+def _default_trial_quota():
+    raw = os.environ.get("TP_DEFAULT_TRIAL_QUOTA", "").strip()
+    if raw:
+        try:
+            val = int(raw)
+            if val >= 0:
+                return val
+        except ValueError:
+            pass
+    return 5_000_000
+
+
+def _teacher_invite_code():
+    return os.environ.get("TP_TEACHER_INVITE_CODE", "").strip()
+
+
+def _allow_demo_self_approve():
+    return os.environ.get("TP_ALLOW_DEMO_SELF_APPROVE", "0").strip() == "1"
+
+
+def course_owner_ref_of(class_id, student_no):
+    """生成课程成员在 Relay 中的唯一 20 位纯 ASCII 锚点。"""
+    norm_no = str(student_no or "").strip().lower()
+    digest = hashlib.sha256(("%s:%s" % (class_id, norm_no)).encode("utf-8")).hexdigest()[:16]
+    return "tpk_" + digest
+
+
+def _fmt_date(ts):
+    if not ts:
+        return None
+    return time.strftime("%Y-%m-%d", time.localtime(float(ts)))
+
+
+def _fmt_minute(ts):
+    if not ts:
+        return None
+    return time.strftime("%Y-%m-%d %H:%M", time.localtime(float(ts)))
+
+
+def _valid_email(email):
+    if not email or len(email) > 120 or "@" not in email:
+        return False
+    local, _, domain = email.partition("@")
+    if not local or not domain or "." not in domain:
+        return False
+    return bool(re.match(r"^[^\s@]+@[^\s@]+\.[^\s@]+$", email))
+
+
+def _check_password_len(password):
+    if not isinstance(password, str) or len(password) < MIN_TP_PASSWORD:
+        return "密码至少 %d 位" % MIN_TP_PASSWORD
+    if len(password) > MAX_TP_PASSWORD:
+        return "密码不能超过 %d 位" % MAX_TP_PASSWORD
+    return None
+
+
+def _parse_int(val, label, minimum=None, maximum=None):
+    if isinstance(val, bool) or val is None or str(val).strip() == "":
+        raise ValueError("%s 必须是整数" % label)
+    try:
+        num = int(val)
+    except (TypeError, ValueError):
+        raise ValueError("%s 必须是整数" % label) from None
+    if minimum is not None and num < minimum:
+        raise ValueError("%s 不能小于 %d" % (label, minimum))
+    if maximum is not None and num > maximum:
+        raise ValueError("%s 不能大于 %d" % (label, maximum))
+    return num
+
+
+def _normalize_models(raw_models):
+    if raw_models is None:
+        return list(SUPPORTED_MODELS)
+    if isinstance(raw_models, str):
+        items = [x.strip() for x in raw_models.split(",") if x.strip()]
+    elif isinstance(raw_models, (list, tuple)):
+        items = [str(x).strip() for x in raw_models if str(x).strip()]
+    else:
+        raise ValueError("allowedModels 格式不正确")
+    cleaned = []
+    for m in items:
+        if m not in SUPPORTED_MODELS:
+            raise ValueError("不支持的模型：%s" % m)
+        if m not in cleaned:
+            cleaned.append(m)
+    if not cleaned:
+        raise ValueError("请至少选择 1 个可用模型")
+    return cleaned
+
+
+def _safe_csv_cell(val):
+    if isinstance(val, (int, float)) and not isinstance(val, bool):
+        return val
+    s = "" if val is None else str(val)
+    if s and s[0] in ("=", "+", "-", "@", "\t", "\r"):
+        return "'" + s
+    return s
+
+
+def _make_csv(rows):
+    buf = io.StringIO()
+    writer = csv.writer(buf, lineterminator="\n")
+    for row in rows:
+        writer.writerow([_safe_csv_cell(cell) for cell in row])
+    return ("\ufeff" + buf.getvalue()).encode("utf-8")
+
+
+# ==============================================================================
+# 双引擎表结构初始化（SQLite + PostgreSQL 16 兼容）
+# ==============================================================================
+
+_DDL_STATEMENTS = (
+    """CREATE TABLE IF NOT EXISTS tp_teachers (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        title TEXT NOT NULL DEFAULT '讲师',
+        school TEXT NOT NULL,
+        email TEXT NOT NULL,
+        email_norm TEXT NOT NULL UNIQUE,
+        pw_salt TEXT NOT NULL,
+        pw_hash TEXT NOT NULL,
+        wallet_granted_total INTEGER NOT NULL DEFAULT 0,
+        created_at REAL NOT NULL,
+        updated_at REAL NOT NULL
+    )""",
+    """CREATE TABLE IF NOT EXISTS tp_students (
+        id TEXT PRIMARY KEY,
+        student_no TEXT NOT NULL UNIQUE,
+        student_no_norm TEXT NOT NULL UNIQUE,
+        name TEXT NOT NULL,
+        school TEXT NOT NULL,
+        email TEXT NOT NULL,
+        email_norm TEXT NOT NULL UNIQUE,
+        pw_salt TEXT NOT NULL,
+        pw_hash TEXT NOT NULL,
+        created_at REAL NOT NULL,
+        updated_at REAL NOT NULL
+    )""",
+    """CREATE TABLE IF NOT EXISTS tp_sessions (
+        token_hash TEXT PRIMARY KEY,
+        role TEXT NOT NULL,
+        principal_id TEXT NOT NULL,
+        expires_at REAL NOT NULL,
+        created_at REAL NOT NULL
+    )""",
+    "CREATE INDEX IF NOT EXISTS idx_tp_sessions_principal ON tp_sessions(role, principal_id)",
+    """CREATE TABLE IF NOT EXISTS tp_quota_applications (
+        id TEXT PRIMARY KEY,
+        teacher_id TEXT NOT NULL,
+        requested_tokens INTEGER NOT NULL,
+        reason TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'pending',
+        review_note TEXT,
+        reviewed_by TEXT,
+        request_id TEXT,
+        created_at REAL NOT NULL,
+        reviewed_at REAL
+    )""",
+    "CREATE INDEX IF NOT EXISTS idx_tp_apps_teacher ON tp_quota_applications(teacher_id, created_at)",
+    "CREATE UNIQUE INDEX IF NOT EXISTS idx_tp_apps_req ON tp_quota_applications(teacher_id, request_id) WHERE request_id IS NOT NULL",
+    """CREATE TABLE IF NOT EXISTS tp_classes (
+        id TEXT PRIMARY KEY,
+        teacher_id TEXT NOT NULL,
+        course_name TEXT NOT NULL,
+        class_name TEXT NOT NULL,
+        term_label TEXT NOT NULL DEFAULT '2026 秋季',
+        claim_code TEXT NOT NULL UNIQUE,
+        lifecycle TEXT NOT NULL DEFAULT 'active',
+        suggested_per_student INTEGER NOT NULL,
+        daily_limit_per_student INTEGER NOT NULL,
+        low_balance_warn_pct INTEGER NOT NULL DEFAULT 15,
+        allowed_models_json TEXT NOT NULL,
+        orig_allocated_snapshot INTEGER,
+        reclaimed_on_archive INTEGER,
+        archived_at REAL,
+        created_at REAL NOT NULL,
+        updated_at REAL NOT NULL
+    )""",
+    "CREATE INDEX IF NOT EXISTS idx_tp_classes_teacher ON tp_classes(teacher_id, created_at)",
+    """CREATE TABLE IF NOT EXISTS tp_class_members (
+        id TEXT PRIMARY KEY,
+        class_id TEXT NOT NULL,
+        student_no TEXT NOT NULL,
+        student_no_norm TEXT NOT NULL,
+        student_name TEXT NOT NULL,
+        student_user_id TEXT,
+        course_owner_ref TEXT NOT NULL UNIQUE,
+        status TEXT NOT NULL DEFAULT 'pending_claim',
+        pause_reason TEXT,
+        base_quota INTEGER NOT NULL DEFAULT 0,
+        reward_quota_total INTEGER NOT NULL DEFAULT 0,
+        total_quota INTEGER NOT NULL DEFAULT 0,
+        used_tokens_cached INTEGER NOT NULL DEFAULT 0,
+        today_used_cached INTEGER NOT NULL DEFAULT 0,
+        prompt_tokens_cached INTEGER NOT NULL DEFAULT 0,
+        completion_tokens_cached INTEGER NOT NULL DEFAULT 0,
+        call_count_cached INTEGER NOT NULL DEFAULT 0,
+        last_call_at REAL,
+        orig_total_snapshot INTEGER,
+        reclaimed_quota INTEGER NOT NULL DEFAULT 0,
+        api_key_masked TEXT,
+        claimed_at REAL,
+        created_at REAL NOT NULL,
+        updated_at REAL NOT NULL
+    )""",
+    "CREATE UNIQUE INDEX IF NOT EXISTS idx_tp_members_class_no ON tp_class_members(class_id, student_no_norm)",
+    "CREATE INDEX IF NOT EXISTS idx_tp_members_user ON tp_class_members(student_user_id)",
+    "CREATE INDEX IF NOT EXISTS idx_tp_members_no ON tp_class_members(student_no_norm, status)",
+    """CREATE TABLE IF NOT EXISTS tp_pool_ledger (
+        id TEXT PRIMARY KEY,
+        teacher_id TEXT NOT NULL,
+        entry_type TEXT NOT NULL,
+        class_id TEXT,
+        class_name TEXT NOT NULL DEFAULT '算力总池',
+        target_summary TEXT NOT NULL,
+        delta_tokens INTEGER NOT NULL,
+        operator_name TEXT NOT NULL,
+        note TEXT NOT NULL DEFAULT '',
+        request_id TEXT,
+        created_at REAL NOT NULL
+    )""",
+    "CREATE INDEX IF NOT EXISTS idx_tp_ledger_teacher ON tp_pool_ledger(teacher_id, created_at)",
+    """CREATE TABLE IF NOT EXISTS tp_member_quota_logs (
+        id TEXT PRIMARY KEY,
+        class_id TEXT NOT NULL,
+        member_id TEXT NOT NULL,
+        entry_type TEXT NOT NULL,
+        type_label TEXT NOT NULL,
+        delta_tokens INTEGER NOT NULL,
+        reason TEXT NOT NULL,
+        operator_name TEXT NOT NULL,
+        request_id TEXT,
+        created_at REAL NOT NULL
+    )""",
+    "CREATE INDEX IF NOT EXISTS idx_tp_qlogs_member ON tp_member_quota_logs(member_id, created_at)",
+    """CREATE TABLE IF NOT EXISTS tp_idempotency (
+        idem_key TEXT PRIMARY KEY,
+        response_json TEXT NOT NULL,
+        created_at REAL NOT NULL
+    )""",
+)
+
+
+def ensure_tables(conn):
+    """逐条执行建表与索引语句，严格兼容 SQLite 与 PostgreSQL 16。"""
+    for stmt in _DDL_STATEMENTS:
+        conn.execute(stmt)
+
+
+# ==============================================================================
+# Relay / Telemetry 优雅兼容封装
+# ==============================================================================
+
+def _relay_issue_key(relay_db, owner_ref, request_id, quota, allowed_models=None):
+    fn = relay.issue_key
+    kwargs = {"quota": int(quota or 0)}
+    if "allowed_models" in inspect.signature(fn).parameters and allowed_models is not None:
+        kwargs["allowed_models"] = list(allowed_models)
+    try:
+        return fn(relay_db, owner_ref, request_id, **kwargs)
+    except relay.AlreadyIssued:
+        return {"status": "active", "plaintext": None, "hint": relay.active_hint(relay_db, owner_ref)}
+
+
+def _relay_rotate_key(relay_db, owner_ref, request_id, quota, allowed_models=None):
+    fn = relay.rotate_key
+    kwargs = {"quota": int(quota or 0)}
+    if "allowed_models" in inspect.signature(fn).parameters and allowed_models is not None:
+        kwargs["allowed_models"] = list(allowed_models)
+    try:
+        return fn(relay_db, owner_ref, request_id, **kwargs)
+    except relay.AlreadyIssued:
+        return {"status": "active", "plaintext": None, "hint": relay.active_hint(relay_db, owner_ref)}
+
+
+def _relay_sync_owner_quota(relay_db, owner_ref, total_granted, desired_enabled=None):
+    fn = getattr(relay, "sync_owner_quota", None)
+    if callable(fn):
+        params = inspect.signature(fn).parameters
+        if "desired_enabled" in params:
+            return fn(relay_db, owner_ref, int(total_granted or 0), desired_enabled=desired_enabled)
+        res = fn(relay_db, owner_ref, int(total_granted or 0))
+        if desired_enabled is not None:
+            _relay_set_owner_key_status(relay_db, owner_ref, desired_enabled)
+        return res
+    return {"total_granted": int(total_granted or 0), "total_used": 0, "remaining": int(total_granted or 0), "upstream_status": 1}
+
+
+def _relay_set_owner_key_status(relay_db, owner_ref, enabled):
+    fn = getattr(relay, "set_owner_key_status", None)
+    if callable(fn):
+        try:
+            return fn(relay_db, owner_ref, bool(enabled))
+        except Exception:
+            return None
+    return None
+
+
+def _relay_update_owner_models(relay_db, owner_ref, allowed_models):
+    fn = getattr(relay, "update_owner_models", None)
+    if callable(fn):
+        try:
+            return fn(relay_db, owner_ref, list(allowed_models))
+        except Exception:
+            return None
+    return None
+
+
+def _relay_reveal_active_key(relay_db, owner_ref):
+    fn = getattr(relay, "reveal_active_key", None)
+    if not callable(fn):
+        raise relay.RelayUnavailable("中转站明文取钥能力尚未就绪")
+    return fn(relay_db, owner_ref)
+
+
+def _relay_revoke_and_archive_owner(relay_db, owner_ref, fallback_used=0):
+    fn = getattr(relay, "revoke_and_archive_owner", None)
+    if callable(fn):
+        try:
+            return fn(relay_db, owner_ref)
+        except Exception:
+            pass
+    sync_res = {}
+    try:
+        sync_res = _relay_sync_owner_quota(relay_db, owner_ref, 0)
+    except Exception:
+        sync_res = {}
+    total_used = int(sync_res.get("total_used") if sync_res.get("total_used") is not None else fallback_used or 0)
+    try:
+        relay.revoke_by_owner(relay_db, owner_ref)
+    except Exception:
+        pass
+    return {"owner_ref": owner_ref, "total_used": total_used, "revoked": True}
+
+
+def _empty_14d_trend(now=None):
+    now_ts = int(time.time() if now is None else now)
+    lt = time.localtime(now_ts)
+    today_start = int(time.mktime((lt.tm_year, lt.tm_mon, lt.tm_mday, 0, 0, 0, lt.tm_wday, lt.tm_yday, lt.tm_isdst)))
+    out = []
+    for i in range(14):
+        day_ts = today_start - (13 - i) * 86400
+        dlt = time.localtime(day_ts)
+        out.append({"date": "%02d-%02d" % (dlt.tm_mon, dlt.tm_mday), "prompt": 0, "completion": 0, "total": 0, "calls": 0})
+    return out
+
+
+def _empty_class_14d_trend(now=None):
+    return [{**d, "activeStudents": 0} for d in _empty_14d_trend(now)]
+
+
+def _normalize_model_usage(raw_mu):
+    out = {m: 0 for m in SUPPORTED_MODELS}
+    if isinstance(raw_mu, dict):
+        for m in SUPPORTED_MODELS:
+            val = raw_mu.get(m, 0)
+            if isinstance(val, dict):
+                out[m] = int(val.get("tokens") or 0)
+            else:
+                out[m] = int(val or 0)
+    return out
+
+
+def _telemetry_sync_once(relay_db):
+    if relay_telemetry and callable(getattr(relay_telemetry, "sync_once", None)):
+        try:
+            relay_telemetry.sync_once(relay_db, nginx_v1_log_path=os.environ.get("NGINX_V1_LOG_PATH"))
+        except Exception:
+            pass
+
+
+def _telemetry_get_course_member(relay_db, owner_ref, now=None, recent_limit=30):
+    if relay_telemetry and callable(getattr(relay_telemetry, "get_course_member_telemetry", None)):
+        try:
+            data = relay_telemetry.get_course_member_telemetry(relay_db, owner_ref, now=now, recent_limit=recent_limit)
+            return data
+        except Exception:
+            pass
+    # 兼容基线 relay_telemetry（仅含 get_owner_telemetry）
+    base_tel = {}
+    if relay_telemetry and callable(getattr(relay_telemetry, "get_owner_telemetry", None)):
+        try:
+            base_tel = relay_telemetry.get_owner_telemetry(relay_db, owner_ref, now=now)
+        except Exception:
+            base_tel = {}
+    used_tokens = 0
+    try:
+        sres = _relay_sync_owner_quota(relay_db, owner_ref, 0)
+        used_tokens = int(sres.get("total_used") or 0)
+    except Exception:
+        used_tokens = 0
+    model_usage = {}
+    for item in base_tel.get("model_breakdown") or []:
+        mid = item.get("model")
+        if mid in SUPPORTED_MODELS:
+            model_usage[mid] = {"tokens": int(item.get("tokens") or 0), "calls": int(item.get("requests") or 0), "sharePct": float(item.get("sharePct") or 0.0)}
+    return {
+        "used_tokens": used_tokens,
+        "prompt_tokens_total": 0,
+        "completion_tokens_total": 0,
+        "today_used_tokens": int(base_tel.get("today_tokens") or 0),
+        "call_count": int(base_tel.get("total_requests_7d") or 0),
+        "last_call_at": None,
+        "daily_trend_14d": _empty_14d_trend(now),
+        "model_usage": model_usage,
+        "recent_calls": [],
+    }
+
+
+def _telemetry_get_class(relay_db, owner_refs, now=None):
+    if not owner_refs:
+        return {
+            "per_owner": {},
+            "class_daily_trend_14d": _empty_class_14d_trend(now),
+            "class_model_usage": {m: 0 for m in SUPPORTED_MODELS},
+        }
+    if relay_telemetry and callable(getattr(relay_telemetry, "get_class_telemetry", None)):
+        try:
+            return relay_telemetry.get_class_telemetry(relay_db, list(owner_refs), now=now)
+        except Exception:
+            pass
+    per_owner = {}
+    trend = _empty_class_14d_trend(now)
+    model_totals = {m: 0 for m in SUPPORTED_MODELS}
+    for ref in owner_refs:
+        mt = _telemetry_get_course_member(relay_db, ref, now=now, recent_limit=0)
+        per_owner[ref] = {
+            "used_tokens": int(mt.get("used_tokens") or 0),
+            "today_used_tokens": int(mt.get("today_used_tokens") or 0),
+            "prompt_tokens_total": int(mt.get("prompt_tokens_total") or 0),
+            "completion_tokens_total": int(mt.get("completion_tokens_total") or 0),
+            "call_count": int(mt.get("call_count") or 0),
+            "last_call_at": mt.get("last_call_at"),
+        }
+        mu = _normalize_model_usage(mt.get("model_usage"))
+        for m in SUPPORTED_MODELS:
+            model_totals[m] += mu[m]
+        for idx, day in enumerate(mt.get("daily_trend_14d") or []):
+            if idx < len(trend):
+                trend[idx]["prompt"] += int(day.get("prompt") or 0)
+                trend[idx]["completion"] += int(day.get("completion") or 0)
+                trend[idx]["total"] += int(day.get("total") or 0)
+                trend[idx]["calls"] += int(day.get("calls") or 0)
+                if int(day.get("total") or 0) > 0:
+                    trend[idx]["activeStudents"] += 1
+    return {
+        "per_owner": per_owner,
+        "class_daily_trend_14d": trend,
+        "class_model_usage": model_totals,
+    }
+
+
+# ==============================================================================
+# 实体序列化与账本核心计算
+# ==============================================================================
+
+def _teacher_dict(row):
+    return {
+        "id": row["id"],
+        "name": row["name"],
+        "title": row["title"],
+        "school": row["school"],
+        "email": row["email"],
+        "walletGrantedTotal": int(row["wallet_granted_total"] or 0),
+        "createdAt": _fmt_date(row["created_at"]),
+    }
+
+
+def _student_user_dict(row):
+    return {
+        "id": row["id"],
+        "studentNo": row["student_no"],
+        "name": row["name"],
+        "school": row["school"],
+        "email": row["email"],
+        "createdAt": _fmt_date(row["created_at"]),
+    }
+
+
+def _application_dict(row):
+    return {
+        "id": row["id"],
+        "teacherId": row["teacher_id"],
+        "requestedTokens": int(row["requested_tokens"] or 0),
+        "reason": row["reason"],
+        "status": row["status"],
+        "reviewNote": row["review_note"],
+        "createdAt": _fmt_minute(row["created_at"]),
+        "reviewedAt": _fmt_minute(row["reviewed_at"]),
+        "approvedAt": _fmt_minute(row["reviewed_at"]) if row["status"] == "approved" else None,
+    }
+
+
+def _parse_allowed_models_json(raw_json):
+    try:
+        vals = json.loads(raw_json or "[]")
+        if isinstance(vals, list) and vals:
+            return [str(v) for v in vals]
+    except ValueError:
+        pass
+    return list(SUPPORTED_MODELS)
+
+
+def _compute_pool_stats(conn, teacher_id):
+    t_row = conn.execute(
+        "SELECT wallet_granted_total FROM tp_teachers WHERE id = ?", (teacher_id,)
+    ).fetchone()
+    granted_total = int(t_row["wallet_granted_total"] or 0) if t_row else 0
+    active_row = conn.execute(
+        "SELECT COALESCE(SUM(m.total_quota), 0) AS total "
+        "FROM tp_class_members m JOIN tp_classes c ON c.id = m.class_id "
+        "WHERE c.teacher_id = ? AND c.lifecycle = 'active'",
+        (teacher_id,),
+    ).fetchone()
+    archived_row = conn.execute(
+        "SELECT COALESCE(SUM(m.total_quota), 0) AS total "
+        "FROM tp_class_members m JOIN tp_classes c ON c.id = m.class_id "
+        "WHERE c.teacher_id = ? AND c.lifecycle = 'archived'",
+        (teacher_id,),
+    ).fetchone()
+    active_allocated = int(active_row["total"] or 0)
+    archived_consumed = int(archived_row["total"] or 0)
+    pool_available = granted_total - active_allocated - archived_consumed
+    return {
+        "grantedTotal": granted_total,
+        "activeAllocated": active_allocated,
+        "archivedConsumed": archived_consumed,
+        "poolAvailable": pool_available,
+    }
+
+
+def _append_pool_ledger(conn, teacher_id, entry_type, target_summary, delta_tokens, operator_name,
+                        note="", class_id=None, class_name="算力总池", request_id=None, now=None):
+    lid = "tpl_" + secrets.token_hex(8)
+    ts = float(now if now is not None else time.time())
+    conn.execute(
+        "INSERT INTO tp_pool_ledger (id, teacher_id, entry_type, class_id, class_name, "
+        "target_summary, delta_tokens, operator_name, note, request_id, created_at) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (lid, teacher_id, entry_type, class_id, class_name, target_summary,
+         int(delta_tokens), operator_name, note, request_id, ts),
+    )
+    return lid
+
+
+def _append_member_quota_log(conn, class_id, member_id, entry_type, type_label, delta_tokens,
+                             reason, operator_name, request_id=None, now=None):
+    qid = "tpq_" + secrets.token_hex(8)
+    ts = float(now if now is not None else time.time())
+    conn.execute(
+        "INSERT INTO tp_member_quota_logs (id, class_id, member_id, entry_type, type_label, "
+        "delta_tokens, reason, operator_name, request_id, created_at) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (qid, class_id, member_id, entry_type, type_label, int(delta_tokens),
+         reason, operator_name, request_id, ts),
+    )
+    return qid
+
+
+def _member_dict(row, cls_row=None, model_usage=None):
+    used_tokens = int(row["used_tokens_cached"] or 0)
+    total_quota = int(row["total_quota"] or 0)
+    orig_total = row["orig_total_snapshot"]
+    return {
+        "id": row["id"],
+        "classId": row["class_id"],
+        "studentNo": row["student_no"],
+        "name": row["student_name"],
+        "status": row["status"],
+        "pauseReason": row["pause_reason"],
+        "claimedAt": _fmt_minute(row["claimed_at"]),
+        "baseQuota": int(row["base_quota"] or 0),
+        "rewardQuotaTotal": int(row["reward_quota_total"] or 0),
+        "totalQuota": total_quota,
+        "usedTokens": used_tokens,
+        "todayUsedTokens": int(row["today_used_cached"] or 0),
+        "promptTokensTotal": int(row["prompt_tokens_cached"] or 0),
+        "completionTokensTotal": int(row["completion_tokens_cached"] or 0),
+        "callCount": int(row["call_count_cached"] or 0),
+        "lastCallAt": _fmt_minute(row["last_call_at"]),
+        "apiKeyMasked": row["api_key_masked"],
+        "originalTotalQuota": int(orig_total) if orig_total is not None else total_quota,
+        "reclaimedQuota": int(row["reclaimed_quota"] or 0),
+        "modelUsage": model_usage if model_usage is not None else {m: 0 for m in SUPPORTED_MODELS},
+    }
+
+
+def _class_stats_from_members(cls_row, members):
+    allocated = 0
+    used = 0
+    today_used = 0
+    claimed_count = 0
+    pending_count = 0
+    zero_quota_count = 0
+    zero_used_count = 0
+    low_balance_count = 0
+    paused_count = 0
+    orig_allocated = 0
+    reclaimed_total = 0
+    warn_pct = int(cls_row["low_balance_warn_pct"] or 15)
+    is_archived = cls_row["lifecycle"] == "archived"
+
+    for m in members:
+        tq = int(m["total_quota"] or 0)
+        uq = int(m["used_tokens_cached"] or 0)
+        today_q = int(m["today_used_cached"] or 0)
+        orig_q = int(m["orig_total_snapshot"]) if m["orig_total_snapshot"] is not None else tq
+        rec_q = int(m["reclaimed_quota"] or 0)
+        allocated += tq
+        used += uq
+        today_used += today_q
+        orig_allocated += orig_q
+        reclaimed_total += rec_q
+
+        if tq == 0 and not is_archived:
+            zero_quota_count += 1
+        if m["status"] == "pending_claim":
+            pending_count += 1
+        else:
+            claimed_count += 1
+            if m["status"] == "paused":
+                paused_count += 1
+            if m["status"] == "active" and uq == 0:
+                zero_used_count += 1
+            if m["status"] != "archived" and tq > 0:
+                rem_pct = ((tq - uq) / tq) * 100.0
+                if rem_pct < warn_pct:
+                    low_balance_count += 1
+
+    return {
+        "allocated": allocated,
+        "used": used,
+        "todayUsed": today_used,
+        "totalStudents": len(members),
+        "claimedCount": claimed_count,
+        "pendingCount": pending_count,
+        "zeroQuotaCount": zero_quota_count,
+        "zeroUsedCount": zero_used_count,
+        "lowBalanceCount": low_balance_count,
+        "pausedCount": paused_count,
+        "originalAllocated": int(cls_row["orig_allocated_snapshot"]) if cls_row["orig_allocated_snapshot"] is not None else orig_allocated,
+        "reclaimedTotal": int(cls_row["reclaimed_on_archive"]) if cls_row["reclaimed_on_archive"] is not None else reclaimed_total,
+        "unconsumed": max(0, allocated - used),
+    }
+
+
+def _class_dict(cls_row, stats=None):
+    data = {
+        "id": cls_row["id"],
+        "teacherId": cls_row["teacher_id"],
+        "courseName": cls_row["course_name"],
+        "className": cls_row["class_name"],
+        "termLabel": cls_row["term_label"],
+        "termTag": cls_row["term_label"],
+        "claimCode": cls_row["claim_code"],
+        "lifecycle": cls_row["lifecycle"],
+        "suggestedPerStudent": int(cls_row["suggested_per_student"] or 0),
+        "dailyLimitPerStudent": int(cls_row["daily_limit_per_student"] or 0),
+        "lowBalanceWarnPct": int(cls_row["low_balance_warn_pct"] or 15),
+        "allowedModels": _parse_allowed_models_json(cls_row["allowed_models_json"]),
+        "createdAt": _fmt_date(cls_row["created_at"]),
+        "archivedAt": _fmt_minute(cls_row["archived_at"]),
+        "originalAllocatedBeforeArchive": cls_row["orig_allocated_snapshot"],
+        "reclaimedOnArchive": cls_row["reclaimed_on_archive"],
+    }
+    if stats is not None:
+        data["stats"] = stats
+    return data
+
+
+def _update_member_telemetry_cache(conn, member_id, used_tokens, today_used, prompt_tokens,
+                                   completion_tokens, call_count, last_call_at):
+    u = max(0, int(used_tokens or 0))
+    conn.execute(
+        "UPDATE tp_class_members SET "
+        "used_tokens_cached = CASE WHEN ? > used_tokens_cached THEN ? ELSE used_tokens_cached END, "
+        "today_used_cached = ?, prompt_tokens_cached = ?, completion_tokens_cached = ?, "
+        "call_count_cached = ?, last_call_at = COALESCE(?, last_call_at) WHERE id = ?",
+        (u, u, max(0, int(today_used or 0)), max(0, int(prompt_tokens or 0)),
+         max(0, int(completion_tokens or 0)), max(0, int(call_count or 0)), last_call_at, member_id),
+    )
+
+
+def _sync_active_class_telemetry(db_fn, relay_db, class_rows):
+    """从 Relay 批量拉取在开班级成员的实时用量并刷新本地缓存。"""
+    active_cids = [c["id"] for c in class_rows if c["lifecycle"] == "active"]
+    if not active_cids:
+        return {}
+    conn = db_fn()
+    try:
+        placeholders = ",".join("?" for _ in active_cids)
+        members = conn.execute(
+            "SELECT id, class_id, course_owner_ref, status FROM tp_class_members "
+            "WHERE class_id IN (%s) AND status IN ('active', 'paused')" % placeholders,
+            tuple(active_cids),
+        ).fetchall()
+    finally:
+        conn.close()
+    if not members:
+        return {}
+
+    _telemetry_sync_once(relay_db)
+    by_class = {}
+    for m in members:
+        by_class.setdefault(m["class_id"], []).append(m)
+
+    class_tel_map = {}
+    updates = []
+    for cid, mlist in by_class.items():
+        refs = [m["course_owner_ref"] for m in mlist]
+        ctel = _telemetry_get_class(relay_db, refs)
+        class_tel_map[cid] = ctel
+        per_owner = ctel.get("per_owner") or {}
+        for m in mlist:
+            ot = per_owner.get(m["course_owner_ref"])
+            if ot:
+                updates.append((
+                    int(ot.get("used_tokens") or 0),
+                    int(ot.get("today_used_tokens") or 0),
+                    int(ot.get("prompt_tokens_total") or 0),
+                    int(ot.get("completion_tokens_total") or 0),
+                    int(ot.get("call_count") or 0),
+                    ot.get("last_call_at"),
+                    m["id"],
+                ))
+    if updates:
+        conn = db_fn()
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            for uq, tq, pq, cq, cc, lca, mid in updates:
+                _update_member_telemetry_cache(conn, mid, uq, tq, pq, cq, cc, lca)
+            conn.execute("COMMIT")
+        except BaseException:
+            if conn.in_transaction:
+                conn.execute("ROLLBACK")
+            raise
+        finally:
+            conn.close()
+    return class_tel_map
+
+
+def _check_idempotency(conn, scope_key):
+    row = conn.execute(
+        "SELECT response_json FROM tp_idempotency WHERE idem_key = ?", (scope_key,)
+    ).fetchone()
+    if row is None:
+        return None
+    try:
+        return json.loads(row["response_json"])
+    except ValueError:
+        return None
+
+
+def _save_idempotency(conn, scope_key, payload, now):
+    conn.execute(
+        "INSERT OR IGNORE INTO tp_idempotency (idem_key, response_json, created_at) VALUES (?, ?, ?)",
+        (scope_key, json.dumps(payload, ensure_ascii=False), float(now)),
+    )
+
+
+# ==============================================================================
+# 公开配置与认证
+# ==============================================================================
+
+def public_config(headers=None):
+    return {
+        "relayBaseUrl": portal_service.relay_base_url(headers),
+        "allowedModels": [m["id"] for m in config.V1_ALLOWED_MODELS],
+        "defaultTrialQuota": _default_trial_quota(),
+        "requireTeacherInviteCode": bool(_teacher_invite_code()),
+        "allowDemoSelfApprove": _allow_demo_self_approve(),
+    }
+
+
+def _new_tp_session(conn, role, principal_id, token_digest_fn, now, ttl):
+    token = secrets.token_urlsafe(32)
+    conn.execute("DELETE FROM tp_sessions WHERE expires_at < ?", (now,))
+    conn.execute(
+        "INSERT INTO tp_sessions (token_hash, role, principal_id, expires_at, created_at) "
+        "VALUES (?, ?, ?, ?, ?)",
+        (token_digest_fn(token), role, principal_id, now + ttl, now),
+    )
+    return token
+
+
+def _check_lockout(conn, fail_key, now):
+    fail = conn.execute(
+        "SELECT failures, locked_until FROM login_failures WHERE owner_ref = ?", (fail_key,)
+    ).fetchone()
+    if fail and float(fail["locked_until"] or 0) > now:
+        wait_s = int(float(fail["locked_until"]) - now) + 1
+        return 429, {"error": "尝试次数过多，请 %d 秒后再试" % wait_s}
+    return None
+
+
+def _record_login_failure(conn, fail_key, now):
+    fail = conn.execute(
+        "SELECT failures FROM login_failures WHERE owner_ref = ?", (fail_key,)
+    ).fetchone()
+    failures = (int(fail["failures"]) if fail else 0) + 1
+    locked_until = now + LOCK_SECONDS if failures >= MAX_FAILURES else 0
+    stored = 0 if locked_until else failures
+    conn.execute(
+        "INSERT INTO login_failures (owner_ref, failures, locked_until, updated_at) "
+        "VALUES (?, ?, ?, ?) ON CONFLICT(owner_ref) DO UPDATE SET failures = ?, locked_until = ?, updated_at = ?",
+        (fail_key, stored, locked_until, now, stored, locked_until, now),
+    )
+
+
+def require_tp_user(db_fn, token_digest_fn, token, expected_role=None):
+    if not token:
+        raise authz.AuthzError(401, "请先登录")
+    conn = db_fn()
+    try:
+        sess = conn.execute(
+            "SELECT role, principal_id, expires_at FROM tp_sessions WHERE token_hash = ?",
+            (token_digest_fn(token),),
+        ).fetchone()
+        if not sess or float(sess["expires_at"]) < time.time():
+            raise authz.AuthzError(401, "登录已失效，请重新登录")
+        role = sess["role"]
+        if expected_role and role != expected_role:
+            raise authz.AuthzError(403, "当前账号角色无权访问该接口")
+        if role == "teacher":
+            row = conn.execute("SELECT * FROM tp_teachers WHERE id = ?", (sess["principal_id"],)).fetchone()
+            if not row:
+                raise authz.AuthzError(401, "教师账号不存在")
+            return {"role": "teacher", "id": row["id"], "row": row}
+        if role == "student":
+            row = conn.execute("SELECT * FROM tp_students WHERE id = ?", (sess["principal_id"],)).fetchone()
+            if not row:
+                raise authz.AuthzError(401, "学生账号不存在")
+            return {"role": "student", "id": row["id"], "row": row}
+        raise authz.AuthzError(401, "无效会话")
+    finally:
+        conn.close()
+
+
+def get_me(db_fn, token_digest_fn, token):
+    user = require_tp_user(db_fn, token_digest_fn, token)
+    if user["role"] == "teacher":
+        return 200, {"ok": True, "role": "teacher", "teacher": _teacher_dict(user["row"])}
+    return 200, {"ok": True, "role": "student", "student": _student_user_dict(user["row"])}
+
+
+def logout(db_fn, lock, token_digest_fn, token):
+    if token:
+        with lock:
+            conn = db_fn()
+            try:
+                conn.execute("BEGIN IMMEDIATE")
+                conn.execute("DELETE FROM tp_sessions WHERE token_hash = ?", (token_digest_fn(token),))
+                conn.execute("COMMIT")
+            except BaseException:
+                if conn.in_transaction:
+                    conn.execute("ROLLBACK")
+                raise
+            finally:
+                conn.close()
+    return 200, {"ok": True}
+
+
+def teacher_register(db_fn, lock, hash_password_fn, token_digest_fn, data):
+    name = str((data or {}).get("name") or "").strip()
+    title = str((data or {}).get("title") or "讲师").strip() or "讲师"
+    school = str((data or {}).get("school") or "").strip()
+    email = str((data or {}).get("email") or "").strip()
+    email_norm = email.lower()
+    password = (data or {}).get("password")
+    invite_code = str((data or {}).get("inviteCode") or "").strip()
+
+    required_code = _teacher_invite_code()
+    if required_code:
+        if not invite_code or not hmac.compare_digest(invite_code, required_code):
+            return 403, {"error": "请输入有效的合作教师邀请码"}
+
+    if not name or len(name) > 60:
+        return 400, {"error": "请填写有效的教师姓名"}
+    if not school or len(school) > 100:
+        return 400, {"error": "请填写学校与院系"}
+    if not _valid_email(email_norm):
+        return 400, {"error": "请输入有效的教学邮箱"}
+    pw_err = _check_password_len(password)
+    if pw_err:
+        return 400, {"error": pw_err}
+
+    now = time.time()
+    trial_quota = _default_trial_quota()
+    salt = secrets.token_bytes(16)
+    pw_hash = hash_password_fn(password, salt)
+    tid = "tpt_" + secrets.token_hex(8)
+
+    with lock:
+        conn = db_fn()
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            if conn.execute("SELECT 1 FROM tp_teachers WHERE email_norm = ?", (email_norm,)).fetchone():
+                conn.execute("ROLLBACK")
+                return 409, {"error": "该邮箱已注册，请直接切换登录"}
+            conn.execute(
+                "INSERT INTO tp_teachers (id, name, title, school, email, email_norm, pw_salt, pw_hash, "
+                "wallet_granted_total, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (tid, name, title[:40], school, email, email_norm, salt.hex(), pw_hash, trial_quota, now, now),
+            )
+            _append_pool_ledger(
+                conn, tid, "trial_grant",
+                "%s 默认试用额度入账" % name, trial_quota, "系统自动",
+                note="新教师注册自动入账 %s Token 默认试用额度" % f"{trial_quota:,}",
+                now=now,
+            )
+            token = _new_tp_session(conn, "teacher", tid, token_digest_fn, now, TEACHER_SESSION_SECONDS)
+            row = conn.execute("SELECT * FROM tp_teachers WHERE id = ?", (tid,)).fetchone()
+            conn.execute("COMMIT")
+            return 201, {"ok": True, "token": token, "role": "teacher", "teacher": _teacher_dict(row)}
+        except BaseException:
+            if conn.in_transaction:
+                conn.execute("ROLLBACK")
+            raise
+        finally:
+            conn.close()
+
+
+def teacher_login(db_fn, lock, hash_password_fn, token_digest_fn, data):
+    email_norm = str((data or {}).get("email") or "").strip().lower()
+    password = (data or {}).get("password")
+    if not email_norm or not isinstance(password, str) or not password:
+        return 401, {"error": "教师邮箱或密码错误"}
+    fail_key = "tp_t:" + email_norm
+    now = time.time()
+
+    with lock:
+        conn = db_fn()
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            locked = _check_lockout(conn, fail_key, now)
+            if locked:
+                conn.execute("ROLLBACK")
+                return locked
+            row = conn.execute("SELECT * FROM tp_teachers WHERE email_norm = ?", (email_norm,)).fetchone()
+            salt = bytes.fromhex(row["pw_salt"]) if row else b"\x00" * 16
+            candidate = hash_password_fn(password, salt)
+            if not row or not hmac.compare_digest(candidate, row["pw_hash"]):
+                _record_login_failure(conn, fail_key, now)
+                conn.execute("COMMIT")
+                return 401, {"error": "教师邮箱或密码错误"}
+            conn.execute("DELETE FROM login_failures WHERE owner_ref = ?", (fail_key,))
+            token = _new_tp_session(conn, "teacher", row["id"], token_digest_fn, now, TEACHER_SESSION_SECONDS)
+            conn.execute("COMMIT")
+            return 200, {"ok": True, "token": token, "role": "teacher", "teacher": _teacher_dict(row)}
+        except BaseException:
+            if conn.in_transaction:
+                conn.execute("ROLLBACK")
+            raise
+        finally:
+            conn.close()
+
+
+def student_register(db_fn, lock, hash_password_fn, token_digest_fn, data):
+    student_no = str((data or {}).get("studentNo") or "").strip()
+    student_no_norm = student_no.lower()
+    name = str((data or {}).get("name") or "").strip()
+    school = str((data or {}).get("school") or "").strip()
+    email = str((data or {}).get("email") or "").strip()
+    email_norm = email.lower()
+    password = (data or {}).get("password")
+
+    if not student_no or len(student_no) > 40 or any(ch.isspace() for ch in student_no):
+        return 400, {"error": "请填写有效的学号（不含空格）"}
+    if not name or len(name) > 60:
+        return 400, {"error": "请填写真实姓名"}
+    if not school or len(school) > 100:
+        return 400, {"error": "请填写学校与院系"}
+    if not _valid_email(email_norm):
+        return 400, {"error": "请输入有效的校园邮箱"}
+    pw_err = _check_password_len(password)
+    if pw_err:
+        return 400, {"error": pw_err}
+
+    now = time.time()
+    salt = secrets.token_bytes(16)
+    pw_hash = hash_password_fn(password, salt)
+    sid = "tps_" + secrets.token_hex(8)
+
+    with lock:
+        conn = db_fn()
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            if conn.execute(
+                "SELECT 1 FROM tp_students WHERE student_no_norm = ? OR email_norm = ?",
+                (student_no_norm, email_norm),
+            ).fetchone():
+                conn.execute("ROLLBACK")
+                return 409, {"error": "该学号或邮箱已被注册绑定，请直接登录"}
+            conn.execute(
+                "INSERT INTO tp_students (id, student_no, student_no_norm, name, school, email, email_norm, "
+                "pw_salt, pw_hash, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (sid, student_no, student_no_norm, name, school, email, email_norm, salt.hex(), pw_hash, now, now),
+            )
+            token = _new_tp_session(conn, "student", sid, token_digest_fn, now, STUDENT_SESSION_SECONDS)
+            row = conn.execute("SELECT * FROM tp_students WHERE id = ?", (sid,)).fetchone()
+            conn.execute("COMMIT")
+            return 201, {"ok": True, "token": token, "role": "student", "student": _student_user_dict(row)}
+        except BaseException:
+            if conn.in_transaction:
+                conn.execute("ROLLBACK")
+            raise
+        finally:
+            conn.close()
+
+
+def student_login(db_fn, lock, hash_password_fn, token_digest_fn, data):
+    ident = str((data or {}).get("identity") or "").strip().lower()
+    password = (data or {}).get("password")
+    if not ident or not isinstance(password, str) or not password:
+        return 401, {"error": "学号/邮箱或密码错误"}
+    fail_key = "tp_s:" + ident
+    now = time.time()
+
+    with lock:
+        conn = db_fn()
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            locked = _check_lockout(conn, fail_key, now)
+            if locked:
+                conn.execute("ROLLBACK")
+                return locked
+            row = conn.execute(
+                "SELECT * FROM tp_students WHERE student_no_norm = ? OR email_norm = ?",
+                (ident, ident),
+            ).fetchone()
+            salt = bytes.fromhex(row["pw_salt"]) if row else b"\x00" * 16
+            candidate = hash_password_fn(password, salt)
+            if not row or not hmac.compare_digest(candidate, row["pw_hash"]):
+                _record_login_failure(conn, fail_key, now)
+                conn.execute("COMMIT")
+                return 401, {"error": "学号/邮箱或密码错误"}
+            conn.execute("DELETE FROM login_failures WHERE owner_ref = ?", (fail_key,))
+            token = _new_tp_session(conn, "student", row["id"], token_digest_fn, now, STUDENT_SESSION_SECONDS)
+            conn.execute("COMMIT")
+            return 200, {"ok": True, "token": token, "role": "student", "student": _student_user_dict(row)}
+        except BaseException:
+            if conn.in_transaction:
+                conn.execute("ROLLBACK")
+            raise
+        finally:
+            conn.close()
+
+
+# ==============================================================================
+# 教师端工作台、总池、班级与配额管理
+# ==============================================================================
+
+def _require_owned_class(conn, teacher_id, class_id):
+    cls_row = conn.execute("SELECT * FROM tp_classes WHERE id = ?", (class_id,)).fetchone()
+    if not cls_row:
+        raise authz.AuthzError(404, "未找到该教学班级")
+    if cls_row["teacher_id"] != teacher_id:
+        raise authz.AuthzError(403, "无权访问其他教师的班级资源")
+    return cls_row
+
+
+def teacher_bootstrap(db_fn, relay_db, teacher_user, headers=None):
+    tid = teacher_user["id"]
+    conn = db_fn()
+    try:
+        class_rows = conn.execute(
+            "SELECT * FROM tp_classes WHERE teacher_id = ? ORDER BY created_at DESC", (tid,)
+        ).fetchall()
+    finally:
+        conn.close()
+
+    _sync_active_class_telemetry(db_fn, relay_db, class_rows)
+
+    conn = db_fn()
+    try:
+        teacher_row = conn.execute("SELECT * FROM tp_teachers WHERE id = ?", (tid,)).fetchone()
+        class_rows = conn.execute(
+            "SELECT * FROM tp_classes WHERE teacher_id = ? ORDER BY created_at DESC", (tid,)
+        ).fetchall()
+        pool_stats = _compute_pool_stats(conn, tid)
+        classes = []
+        for cls_row in class_rows:
+            members = conn.execute(
+                "SELECT * FROM tp_class_members WHERE class_id = ? ORDER BY created_at ASC",
+                (cls_row["id"],),
+            ).fetchall()
+            classes.append(_class_dict(cls_row, stats=_class_stats_from_members(cls_row, members)))
+
+        ledger_rows = conn.execute(
+            "SELECT * FROM tp_pool_ledger WHERE teacher_id = ? ORDER BY created_at DESC LIMIT 300",
+            (tid,),
+        ).fetchall()
+        ledger_logs = [
+            {
+                "id": r["id"],
+                "time": _fmt_minute(r["created_at"]),
+                "teacherId": r["teacher_id"],
+                "type": r["entry_type"],
+                "classId": r["class_id"],
+                "className": r["class_name"],
+                "targetSummary": r["target_summary"],
+                "deltaTokens": int(r["delta_tokens"] or 0),
+                "operator": r["operator_name"],
+                "note": r["note"],
+            }
+            for r in ledger_rows
+        ]
+        app_rows = conn.execute(
+            "SELECT * FROM tp_quota_applications WHERE teacher_id = ? ORDER BY created_at DESC LIMIT 100",
+            (tid,),
+        ).fetchall()
+        return 200, {
+            "teacher": _teacher_dict(teacher_row),
+            "poolStats": pool_stats,
+            "classes": classes,
+            "ledgerLogs": ledger_logs,
+            "quotaApplications": [_application_dict(a) for a in app_rows],
+            "relayBaseUrl": portal_service.relay_base_url(headers),
+            "allowDemoSelfApprove": _allow_demo_self_approve(),
+        }
+    finally:
+        conn.close()
+
+
+def teacher_apply_pool(db_fn, lock, teacher_user, data):
+    tid = teacher_user["id"]
+    requested_tokens = _parse_int((data or {}).get("requestedTokens"), "申请追加额度", minimum=100_000, maximum=10_000_000_000)
+    reason = str((data or {}).get("reason") or "").strip()
+    if not reason or len(reason) > 500:
+        return 400, {"error": "请填写 1~500 字的申请用途说明"}
+    req_id = str((data or {}).get("requestId") or "").strip()[:64] or None
+    now = time.time()
+    app_id = "tpa_" + secrets.token_hex(8)
+
+    with lock:
+        conn = db_fn()
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            if req_id:
+                existing = conn.execute(
+                    "SELECT * FROM tp_quota_applications WHERE teacher_id = ? AND request_id = ?",
+                    (tid, req_id),
+                ).fetchone()
+                if existing:
+                    conn.execute("COMMIT")
+                    return 200, {"ok": True, "application": _application_dict(existing), "replayed": True}
+            conn.execute(
+                "INSERT INTO tp_quota_applications (id, teacher_id, requested_tokens, reason, status, request_id, created_at) "
+                "VALUES (?, ?, ?, ?, 'pending', ?, ?)",
+                (app_id, tid, requested_tokens, reason, req_id, now),
+            )
+            row = conn.execute("SELECT * FROM tp_quota_applications WHERE id = ?", (app_id,)).fetchone()
+            conn.execute("COMMIT")
+            return 201, {"ok": True, "application": _application_dict(row)}
+        except BaseException:
+            if conn.in_transaction:
+                conn.execute("ROLLBACK")
+            raise
+        finally:
+            conn.close()
+
+
+def teacher_demo_approve_application(db_fn, lock, teacher_user, app_id):
+    if not _allow_demo_self_approve():
+        return 403, {"error": "当前环境未开启教师演示自批扩容，请等待平台管理员审批"}
+    tid = teacher_user["id"]
+    now = time.time()
+    with lock:
+        conn = db_fn()
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            app = conn.execute("SELECT * FROM tp_quota_applications WHERE id = ?", (app_id,)).fetchone()
+            if not app:
+                conn.execute("ROLLBACK")
+                return 404, {"error": "未找到该扩容申请"}
+            if app["teacher_id"] != tid:
+                conn.execute("ROLLBACK")
+                return 403, {"error": "无权操作其他教师的扩容申请"}
+            if app["status"] == "approved":
+                pool_stats = _compute_pool_stats(conn, tid)
+                conn.execute("COMMIT")
+                return 200, {"ok": True, "application": _application_dict(app), "poolStats": pool_stats}
+            if app["status"] != "pending":
+                conn.execute("ROLLBACK")
+                return 409, {"error": "该申请已处理"}
+            tokens = int(app["requested_tokens"])
+            conn.execute(
+                "UPDATE tp_quota_applications SET status = 'approved', review_note = '演示模式自动审批通过', "
+                "reviewed_by = ?, reviewed_at = ? WHERE id = ?",
+                (tid, now, app_id),
+            )
+            conn.execute(
+                "UPDATE tp_teachers SET wallet_granted_total = wallet_granted_total + ?, updated_at = ? WHERE id = ?",
+                (tokens, now, tid),
+            )
+            _append_pool_ledger(
+                conn, tid, "wallet_approved",
+                "总池扩容审批入账（%s）" % app_id, tokens, "演示审批",
+                note="%s · 总池入账 +%s Token" % (app["reason"], f"{tokens:,}"),
+                now=now,
+            )
+            updated = conn.execute("SELECT * FROM tp_quota_applications WHERE id = ?", (app_id,)).fetchone()
+            pool_stats = _compute_pool_stats(conn, tid)
+            conn.execute("COMMIT")
+            return 200, {"ok": True, "application": _application_dict(updated), "poolStats": pool_stats}
+        except BaseException:
+            if conn.in_transaction:
+                conn.execute("ROLLBACK")
+            raise
+        finally:
+            conn.close()
+
+
+def _generate_unique_claim_code(conn):
+    for _ in range(80):
+        code = "".join(secrets.choice(CLAIM_CODE_ALPHABET) for _ in range(6))
+        if not conn.execute("SELECT 1 FROM tp_classes WHERE claim_code = ?", (code,)).fetchone():
+            return code
+    raise RuntimeError("无法生成唯一班级认领码")
+
+
+def teacher_create_class(db_fn, lock, teacher_user, data):
+    tid = teacher_user["id"]
+    course_name = str((data or {}).get("courseName") or "").strip()
+    class_name = str((data or {}).get("className") or "").strip()
+    term_label = str((data or {}).get("termLabel") or (data or {}).get("termTag") or "2026 秋季").strip() or "2026 秋季"
+    if not course_name or len(course_name) > 80:
+        return 400, {"error": "请填写课程名称（不超过 80 字符）"}
+    if not class_name or len(class_name) > 80:
+        return 400, {"error": "请填写班级名称（不超过 80 字符）"}
+    suggested = _parse_int((data or {}).get("suggestedPerStudent"), "建议人均配额", minimum=1, maximum=1_000_000_000)
+    daily_limit = _parse_int((data or {}).get("dailyLimitPerStudent"), "单日消耗上限", minimum=1, maximum=1_000_000_000)
+    allowed_models = _normalize_models((data or {}).get("allowedModels"))
+
+    now = time.time()
+    cid = "tpc_" + secrets.token_hex(8)
+    with lock:
+        conn = db_fn()
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            claim_code = _generate_unique_claim_code(conn)
+            conn.execute(
+                "INSERT INTO tp_classes (id, teacher_id, course_name, class_name, term_label, claim_code, "
+                "lifecycle, suggested_per_student, daily_limit_per_student, low_balance_warn_pct, "
+                "allowed_models_json, created_at, updated_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, 'active', ?, ?, 15, ?, ?, ?)",
+                (cid, tid, course_name, class_name, term_label[:40], claim_code,
+                 suggested, daily_limit, json.dumps(allowed_models), now, now),
+            )
+            cls_row = conn.execute("SELECT * FROM tp_classes WHERE id = ?", (cid,)).fetchone()
+            conn.execute("COMMIT")
+            return 201, {"ok": True, "cls": _class_dict(cls_row, stats=_class_stats_from_members(cls_row, []))}
+        except BaseException:
+            if conn.in_transaction:
+                conn.execute("ROLLBACK")
+            raise
+        finally:
+            conn.close()
+
+
+def teacher_get_class(db_fn, relay_db, teacher_user, class_id):
+    tid = teacher_user["id"]
+    conn = db_fn()
+    try:
+        cls_row = _require_owned_class(conn, tid, class_id)
+        members = conn.execute(
+            "SELECT * FROM tp_class_members WHERE class_id = ? ORDER BY created_at ASC", (class_id,)
+        ).fetchall()
+    finally:
+        conn.close()
+
+    claimed_refs = [m["course_owner_ref"] for m in members if m["status"] != "pending_claim"]
+    if cls_row["lifecycle"] == "active" and claimed_refs:
+        _telemetry_sync_once(relay_db)
+    ctel = _telemetry_get_class(relay_db, claimed_refs) if claimed_refs else {
+        "per_owner": {},
+        "class_daily_trend_14d": _empty_class_14d_trend(),
+        "class_model_usage": {m: 0 for m in SUPPORTED_MODELS},
+    }
+
+    # 若仍在开课中，刷新缓存列，保证与汇总口径一致
+    if cls_row["lifecycle"] == "active" and claimed_refs:
+        per_owner = ctel.get("per_owner") or {}
+        conn = db_fn()
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            for m in members:
+                ot = per_owner.get(m["course_owner_ref"])
+                if ot:
+                    _update_member_telemetry_cache(
+                        conn, m["id"],
+                        ot.get("used_tokens"), ot.get("today_used_tokens"),
+                        ot.get("prompt_tokens_total"), ot.get("completion_tokens_total"),
+                        ot.get("call_count"), ot.get("last_call_at"),
+                    )
+            members = conn.execute(
+                "SELECT * FROM tp_class_members WHERE class_id = ? ORDER BY created_at ASC", (class_id,)
+            ).fetchall()
+            conn.execute("COMMIT")
+        except BaseException:
+            if conn.in_transaction:
+                conn.execute("ROLLBACK")
+            raise
+        finally:
+            conn.close()
+
+    # 若已结课归档，使用成员级遥测拼接 14 天历史趋势与模型分布，成员总消耗取归档快照
+    roster = []
+    agg_models = {m: 0 for m in SUPPORTED_MODELS}
+    for m in members:
+        mu = None
+        if m["status"] != "pending_claim":
+            mt = _telemetry_get_course_member(relay_db, m["course_owner_ref"], recent_limit=0)
+            mu = _normalize_model_usage(mt.get("model_usage"))
+            for mk in SUPPORTED_MODELS:
+                agg_models[mk] += mu[mk]
+        roster.append(_member_dict(m, cls_row, model_usage=mu))
+
+    model_usage = ctel.get("class_model_usage") or agg_models
+    if cls_row["lifecycle"] == "archived":
+        model_usage = agg_models
+
+    stats = _class_stats_from_members(cls_row, members)
+    zero_usage = [r for r in roster if r["status"] == "active" and r["usedTokens"] == 0]
+    top_consumers = sorted(
+        [r for r in roster if r["usedTokens"] > 0],
+        key=lambda x: (-x["usedTokens"], x["studentNo"]),
+    )[:6]
+
+    return 200, {
+        "cls": _class_dict(cls_row, stats=stats),
+        "stats": stats,
+        "roster": roster,
+        "classDailyTrend14d": ctel.get("class_daily_trend_14d") or _empty_class_14d_trend(),
+        "modelUsage": {m: int(model_usage.get(m) or 0) for m in SUPPORTED_MODELS},
+        "zeroUsageStudents": zero_usage,
+        "topConsumers": top_consumers,
+    }
+
+
+def _member_quota_logs_formatted(conn, member_id):
+    rows = conn.execute(
+        "SELECT * FROM tp_member_quota_logs WHERE member_id = ? ORDER BY created_at DESC", (member_id,)
+    ).fetchall()
+    badge_map = {
+        "initial_base": "is-info",
+        "adjust": "is-approved",
+        "lab_reward": "is-active",
+        "reclaim": "is-warn",
+        "settle_reclaim": "is-archived",
+        "guardrail_pause": "is-paused",
+    }
+    reward_records = []
+    quota_adjustments = []
+    quota_logs = []
+    for r in rows:
+        t_str = _fmt_minute(r["created_at"])
+        delta = int(r["delta_tokens"] or 0)
+        etype = r["entry_type"]
+        bcls = badge_map.get(etype, "is-info")
+        if etype == "adjust" and delta < 0:
+            bcls = "is-warn"
+        quota_logs.append({
+            "id": r["id"],
+            "time": t_str,
+            "entryType": etype,
+            "typeLabel": r["type_label"],
+            "badgeCls": bcls,
+            "deltaTokens": delta,
+            "reason": r["reason"],
+            "operator": r["operator_name"],
+        })
+        if etype == "lab_reward":
+            reward_records.append({
+                "id": r["id"],
+                "time": t_str,
+                "amount": delta,
+                "reason": r["reason"],
+                "operator": r["operator_name"],
+            })
+        elif etype in ("adjust", "initial_base", "reclaim", "settle_reclaim"):
+            quota_adjustments.append({
+                "id": r["id"],
+                "time": t_str,
+                "typeLabel": r["type_label"],
+                "deltaTokens": delta,
+                "reason": r["reason"],
+                "operator": r["operator_name"],
+            })
+    return quota_logs, reward_records, quota_adjustments
+
+
+def teacher_get_member_detail(db_fn, relay_db, teacher_user, class_id, member_id):
+    tid = teacher_user["id"]
+    conn = db_fn()
+    try:
+        cls_row = _require_owned_class(conn, tid, class_id)
+        member = conn.execute(
+            "SELECT * FROM tp_class_members WHERE id = ? AND class_id = ?", (member_id, class_id)
+        ).fetchone()
+        if not member:
+            return 404, {"error": "未找到该班级学生记录"}
+        quota_logs, reward_records, quota_adjustments = _member_quota_logs_formatted(conn, member_id)
+    finally:
+        conn.close()
+
+    if member["status"] == "pending_claim":
+        tel = {
+            "daily_trend_14d": _empty_14d_trend(),
+            "model_usage": {},
+            "recent_calls": [],
+            "prompt_tokens_total": 0,
+            "completion_tokens_total": 0,
+            "call_count": 0,
+        }
+    else:
+        if cls_row["lifecycle"] == "active":
+            _telemetry_sync_once(relay_db)
+        tel = _telemetry_get_course_member(relay_db, member["course_owner_ref"], recent_limit=30)
+
+    mu = _normalize_model_usage(tel.get("model_usage"))
+    m_obj = _member_dict(member, cls_row, model_usage=mu)
+    return 200, {
+        "cls": _class_dict(cls_row),
+        "member": m_obj,
+        "dailyTrend14d": tel.get("daily_trend_14d") or _empty_14d_trend(),
+        "rewardRecords": reward_records,
+        "quotaAdjustments": quota_adjustments,
+        "quotaLogs": quota_logs,
+        "recentCalls": tel.get("recent_calls") or [],
+        "modelUsage": mu,
+        "promptTokensTotal": int(tel.get("prompt_tokens_total") or m_obj["promptTokensTotal"]),
+        "completionTokensTotal": int(tel.get("completion_tokens_total") or m_obj["completionTokensTotal"]),
+        "callCount": int(tel.get("call_count") or m_obj["callCount"]),
+    }
+
+
+def _parse_roster_entries(data):
+    rows = (data or {}).get("rows")
+    raw_text = (data or {}).get("rawText")
+    parsed = []
+    if isinstance(rows, list) and rows:
+        for idx, item in enumerate(rows, 1):
+            if not isinstance(item, dict):
+                raise ValueError("第 %d 条名单格式不正确" % idx)
+            sno = str(item.get("studentNo") or "").strip()
+            sname = str(item.get("name") or item.get("studentName") or "").strip()
+            if not sno or not sname:
+                raise ValueError("第 %d 条名单缺少学号或姓名" % idx)
+            parsed.append((sno, sname))
+    elif isinstance(raw_text, str) and raw_text.strip():
+        for idx, line in enumerate(raw_text.splitlines(), 1):
+            line = line.strip()
+            if not line:
+                continue
+            parts = [p for p in re.split(r"[,，\t\s]+", line) if p]
+            if len(parts) < 2:
+                raise ValueError("第 %d 行格式错误，请使用「学号,姓名」或「学号 姓名」格式" % idx)
+            sno = parts[0].strip()
+            sname = " ".join(parts[1:]).strip()
+            if not sno or not sname:
+                raise ValueError("第 %d 行学号或姓名为空" % idx)
+            parsed.append((sno, sname))
+    if not parsed:
+        raise ValueError("请至少输入一名学生的学号与姓名")
+    if len(parsed) > MAX_ROSTER_IMPORT:
+        raise ValueError("单次导入不能超过 %d 人" % MAX_ROSTER_IMPORT)
+    return parsed
+
+
+def teacher_import_roster(db_fn, lock, teacher_user, class_id, data):
+    tid = teacher_user["id"]
+    teacher_name = teacher_user["row"]["name"]
+    mode = str((data or {}).get("mode") or "allocate").strip().lower()
+    if mode not in ("allocate", "zero"):
+        return 400, {"error": "mode 必须为 allocate 或 zero"}
+    per_student = 0 if mode == "zero" else _parse_int((data or {}).get("perStudentQuota"), "每人初始基础配额", minimum=1, maximum=1_000_000_000)
+    parsed = _parse_roster_entries(data)
+    req_id = str((data or {}).get("requestId") or "").strip()[:64] or None
+    now = time.time()
+
+    with lock:
+        conn = db_fn()
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            cls_row = _require_owned_class(conn, tid, class_id)
+            if cls_row["lifecycle"] == "archived":
+                conn.execute("ROLLBACK")
+                return 409, {"error": "已结课班级不可再导入学生"}
+            if req_id:
+                cached = _check_idempotency(conn, "import:%s:%s:%s" % (tid, class_id, req_id))
+                if cached is not None:
+                    conn.execute("COMMIT")
+                    return 200, cached
+
+            existing_nos = {
+                r["student_no_norm"]
+                for r in conn.execute("SELECT student_no_norm FROM tp_class_members WHERE class_id = ?", (class_id,)).fetchall()
+            }
+            seen = set()
+            for sno, sname in parsed:
+                sno_norm = sno.lower()
+                if sno_norm in existing_nos or sno_norm in seen:
+                    conn.execute("ROLLBACK")
+                    return 409, {"error": "学号 %s 已存在于班级名单或本次重复" % sno}
+                seen.add(sno_norm)
+
+            need_pool = len(parsed) * per_student
+            pool_stats = _compute_pool_stats(conn, tid)
+            if need_pool > pool_stats["poolAvailable"]:
+                conn.execute("ROLLBACK")
+                return 409, {
+                    "error": "本次共需拨付 %s Token，超出算力总池可用余额（%s）" % (
+                        f"{need_pool:,}", f"{pool_stats['poolAvailable']:,}"
+                    )
+                }
+
+            created_members = []
+            for sno, sname in parsed:
+                mid = "tpm_" + secrets.token_hex(8)
+                owner_ref = course_owner_ref_of(class_id, sno)
+                conn.execute(
+                    "INSERT INTO tp_class_members (id, class_id, student_no, student_no_norm, student_name, "
+                    "course_owner_ref, status, base_quota, reward_quota_total, total_quota, created_at, updated_at) "
+                    "VALUES (?, ?, ?, ?, ?, ?, 'pending_claim', ?, 0, ?, ?, ?)",
+                    (mid, class_id, sno, sno.lower(), sname, owner_ref, per_student, per_student, now, now),
+                )
+                if per_student > 0:
+                    _append_member_quota_log(
+                        conn, class_id, mid, "initial_base", "班级初始配额", per_student,
+                        "教师导入名单时按 %s Token/人预配基础额度（%s）" % (f"{per_student:,}", cls_row["class_name"]),
+                        teacher_name, request_id=req_id, now=now,
+                    )
+                row = conn.execute("SELECT * FROM tp_class_members WHERE id = ?", (mid,)).fetchone()
+                created_members.append(_member_dict(row, cls_row))
+
+            if need_pool > 0:
+                names_preview = "、".join(s for _, s in parsed[:3]) + ("等" if len(parsed) > 3 else "")
+                _append_pool_ledger(
+                    conn, tid, "batch_alloc",
+                    "导入并拨付 %d 名学生（%s）" % (len(parsed), names_preview),
+                    -need_pool, teacher_name,
+                    note="从算力总池按 %s/人实发拨付基础额度，班级码 %s" % (f"{per_student:,}", cls_row["claim_code"]),
+                    class_id=class_id, class_name=cls_row["class_name"], request_id=req_id, now=now,
+                )
+
+            new_pool = _compute_pool_stats(conn, tid)
+            resp = {
+                "ok": True,
+                "importedCount": len(created_members),
+                "totalCost": need_pool,
+                "poolStats": new_pool,
+                "members": created_members,
+            }
+            if req_id:
+                _save_idempotency(conn, "import:%s:%s:%s" % (tid, class_id, req_id), resp, now)
+            conn.execute("COMMIT")
+            return 200, resp
+        except BaseException:
+            if conn.in_transaction:
+                conn.execute("ROLLBACK")
+            raise
+        finally:
+            conn.close()
+
+
+def _refresh_member_real_used(relay_db, member):
+    if member["status"] in ("active", "paused"):
+        try:
+            res = _relay_sync_owner_quota(relay_db, member["course_owner_ref"], int(member["total_quota"] or 0))
+            return max(int(member["used_tokens_cached"] or 0), int(res.get("total_used") or 0))
+        except Exception:
+            pass
+    return int(member["used_tokens_cached"] or 0)
+
+
+def teacher_batch_align(db_fn, lock, relay_db, teacher_user, class_id, data):
+    tid = teacher_user["id"]
+    teacher_name = teacher_user["row"]["name"]
+    target_base = _parse_int((data or {}).get("targetBase"), "基础配额基准", minimum=1, maximum=1_000_000_000)
+    member_ids = (data or {}).get("memberIds")
+    req_id = str((data or {}).get("requestId") or "").strip()[:64] or None
+    now = time.time()
+
+    # 在锁外先读取各已认领成员在 Relay 的实时消耗，防低估已用导致超扣
+    conn = db_fn()
+    try:
+        cls_row = _require_owned_class(conn, tid, class_id)
+        if cls_row["lifecycle"] == "archived":
+            return 409, {"error": "已结课班级不可调整额度"}
+        members = conn.execute("SELECT * FROM tp_class_members WHERE class_id = ?", (class_id,)).fetchall()
+    finally:
+        conn.close()
+
+    real_used_map = {}
+    for m in members:
+        if member_ids and m["id"] not in member_ids:
+            continue
+        real_used_map[m["id"]] = _refresh_member_real_used(relay_db, m)
+
+    sync_targets = []
+    with lock:
+        conn = db_fn()
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            cls_row = _require_owned_class(conn, tid, class_id)
+            if cls_row["lifecycle"] == "archived":
+                conn.execute("ROLLBACK")
+                return 409, {"error": "已结课班级不可调整额度"}
+            if req_id:
+                cached = _check_idempotency(conn, "batch_align:%s:%s:%s" % (tid, class_id, req_id))
+                if cached is not None:
+                    conn.execute("COMMIT")
+                    return 200, cached
+
+            members = conn.execute("SELECT * FROM tp_class_members WHERE class_id = ?", (class_id,)).fetchall()
+            target_set = set(member_ids) if isinstance(member_ids, list) and member_ids else None
+            affected = []
+            net_delta = 0
+            for m in members:
+                if target_set is not None and m["id"] not in target_set:
+                    continue
+                real_used = real_used_map.get(m["id"], int(m["used_tokens_cached"] or 0))
+                reward_total = int(m["reward_quota_total"] or 0)
+                cur_base = int(m["base_quota"] or 0)
+                if target_base + reward_total >= real_used and target_base != cur_base:
+                    delta = target_base - cur_base
+                    net_delta += delta
+                    affected.append((m, delta, reward_total, real_used))
+
+            pool_stats = _compute_pool_stats(conn, tid)
+            if net_delta > pool_stats["poolAvailable"]:
+                conn.execute("ROLLBACK")
+                return 409, {
+                    "error": "净增拨付 %s 超出算力总池可用余额（%s Token）" % (
+                        f"{net_delta:,}", f"{pool_stats['poolAvailable']:,}"
+                    )
+                }
+
+            for m, delta, reward_total, real_used in affected:
+                new_total = target_base + reward_total
+                conn.execute(
+                    "UPDATE tp_class_members SET base_quota = ?, total_quota = ?, used_tokens_cached = ?, updated_at = ? WHERE id = ?",
+                    (target_base, new_total, real_used, now, m["id"]),
+                )
+                _append_member_quota_log(
+                    conn, class_id, m["id"], "adjust", "教师额度调整", delta,
+                    "教师按基准批量对齐基础配额至 %s Token" % f"{target_base:,}",
+                    teacher_name, request_id=req_id, now=now,
+                )
+                if m["status"] in ("active", "paused"):
+                    sync_targets.append((m["course_owner_ref"], new_total, m["status"] == "active"))
+
+            if affected and net_delta != 0:
+                _append_pool_ledger(
+                    conn, tid, "batch_alloc" if net_delta > 0 else "quota_refund",
+                    "按基准批量对齐 %d 名学生" % len(affected),
+                    -net_delta, teacher_name,
+                    note="统一对齐基础配额至 %s Token" % f"{target_base:,}",
+                    class_id=class_id, class_name=cls_row["class_name"], request_id=req_id, now=now,
+                )
+
+            new_pool = _compute_pool_stats(conn, tid)
+            resp = {"ok": True, "updatedCount": len(affected), "netDelta": net_delta, "poolStats": new_pool}
+            if req_id:
+                _save_idempotency(conn, "batch_align:%s:%s:%s" % (tid, class_id, req_id), resp, now)
+            conn.execute("COMMIT")
+        except BaseException:
+            if conn.in_transaction:
+                conn.execute("ROLLBACK")
+            raise
+        finally:
+            conn.close()
+
+    for owner_ref, total_q, desired_enabled in sync_targets:
+        _relay_sync_owner_quota(relay_db, owner_ref, total_q, desired_enabled=desired_enabled)
+    return 200, resp
+
+
+def teacher_lab_reward(db_fn, lock, relay_db, teacher_user, class_id, data):
+    tid = teacher_user["id"]
+    teacher_name = teacher_user["row"]["name"]
+    raw_ids = (data or {}).get("memberIds")
+    if not isinstance(raw_ids, list) or not raw_ids:
+        return 400, {"error": "请至少选择 1 名受奖学生"}
+    target_ids = list(dict.fromkeys(str(x).strip() for x in raw_ids if str(x).strip()))
+    if not target_ids:
+        return 400, {"error": "请至少选择 1 名受奖学生"}
+    reward_tokens = _parse_int((data or {}).get("rewardTokens"), "实验奖励额度", minimum=1, maximum=1_000_000_000)
+    reason = str((data or {}).get("reason") or "").strip()
+    if not reason or len(reason) > 300:
+        return 400, {"error": "请填写 1~300 字的奖励事由"}
+    req_id = str((data or {}).get("requestId") or "").strip()[:64] or None
+    now = time.time()
+
+    sync_targets = []
+    with lock:
+        conn = db_fn()
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            cls_row = _require_owned_class(conn, tid, class_id)
+            if cls_row["lifecycle"] == "archived":
+                conn.execute("ROLLBACK")
+                return 409, {"error": "已结课班级不可发放奖励"}
+            if req_id:
+                cached = _check_idempotency(conn, "lab_reward:%s:%s:%s" % (tid, class_id, req_id))
+                if cached is not None:
+                    conn.execute("COMMIT")
+                    return 200, cached
+
+            placeholders = ",".join("?" for _ in target_ids)
+            rows = conn.execute(
+                "SELECT * FROM tp_class_members WHERE class_id = ? AND id IN (%s)" % placeholders,
+                tuple([class_id] + target_ids),
+            ).fetchall()
+            if len(rows) != len(target_ids):
+                conn.execute("ROLLBACK")
+                return 404, {"error": "部分目标学生不属于该班级或不存在"}
+
+            total_cost = len(rows) * reward_tokens
+            pool_stats = _compute_pool_stats(conn, tid)
+            if total_cost > pool_stats["poolAvailable"]:
+                conn.execute("ROLLBACK")
+                return 409, {
+                    "error": "奖励总额 %s 超出算力总池可用余额（%s Token）" % (
+                        f"{total_cost:,}", f"{pool_stats['poolAvailable']:,}"
+                    )
+                }
+
+            names = []
+            for m in rows:
+                new_reward = int(m["reward_quota_total"] or 0) + reward_tokens
+                new_total = int(m["base_quota"] or 0) + new_reward
+                conn.execute(
+                    "UPDATE tp_class_members SET reward_quota_total = ?, total_quota = ?, updated_at = ? WHERE id = ?",
+                    (new_reward, new_total, now, m["id"]),
+                )
+                _append_member_quota_log(
+                    conn, class_id, m["id"], "lab_reward", "实验完成奖励", reward_tokens,
+                    reason, teacher_name, request_id=req_id, now=now,
+                )
+                names.append(m["student_name"])
+                if m["status"] in ("active", "paused"):
+                    sync_targets.append((m["course_owner_ref"], new_total, m["status"] == "active"))
+
+            summary_names = "、".join(names[:3]) + (" 等" if len(names) > 3 else "")
+            _append_pool_ledger(
+                conn, tid, "lab_reward",
+                "%s（%d 人）" % (summary_names, len(names)),
+                -total_cost, teacher_name,
+                note="%s，每人 +%s" % (reason, f"{reward_tokens:,}"),
+                class_id=class_id, class_name=cls_row["class_name"], request_id=req_id, now=now,
+            )
+
+            new_pool = _compute_pool_stats(conn, tid)
+            resp = {"ok": True, "rewardedCount": len(rows), "totalCost": total_cost, "poolStats": new_pool}
+            if req_id:
+                _save_idempotency(conn, "lab_reward:%s:%s:%s" % (tid, class_id, req_id), resp, now)
+            conn.execute("COMMIT")
+        except BaseException:
+            if conn.in_transaction:
+                conn.execute("ROLLBACK")
+            raise
+        finally:
+            conn.close()
+
+    for owner_ref, total_q, desired_enabled in sync_targets:
+        _relay_sync_owner_quota(relay_db, owner_ref, total_q, desired_enabled=desired_enabled)
+    return 200, resp
+
+
+def teacher_adjust_member(db_fn, lock, relay_db, teacher_user, class_id, member_id, data):
+    tid = teacher_user["id"]
+    teacher_name = teacher_user["row"]["name"]
+    new_base = _parse_int((data or {}).get("newBaseQuota"), "新基础配额", minimum=0, maximum=1_000_000_000)
+    custom_reason = str((data or {}).get("reason") or "").strip()[:300]
+    req_id = str((data or {}).get("requestId") or "").strip()[:64] or None
+    now = time.time()
+
+    conn = db_fn()
+    try:
+        cls_row = _require_owned_class(conn, tid, class_id)
+        if cls_row["lifecycle"] == "archived":
+            return 409, {"error": "已结课班级不可调整配额"}
+        m_pre = conn.execute(
+            "SELECT * FROM tp_class_members WHERE id = ? AND class_id = ?", (member_id, class_id)
+        ).fetchone()
+        if not m_pre:
+            return 404, {"error": "未找到该班级学生记录"}
+    finally:
+        conn.close()
+
+    real_used = _refresh_member_real_used(relay_db, m_pre)
+    sync_target = None
+
+    with lock:
+        conn = db_fn()
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            cls_row = _require_owned_class(conn, tid, class_id)
+            if cls_row["lifecycle"] == "archived":
+                conn.execute("ROLLBACK")
+                return 409, {"error": "已结课班级不可调整配额"}
+            if req_id:
+                cached = _check_idempotency(conn, "adjust:%s:%s:%s" % (tid, member_id, req_id))
+                if cached is not None:
+                    conn.execute("COMMIT")
+                    return 200, cached
+
+            m = conn.execute(
+                "SELECT * FROM tp_class_members WHERE id = ? AND class_id = ?", (member_id, class_id)
+            ).fetchone()
+            if not m:
+                conn.execute("ROLLBACK")
+                return 404, {"error": "未找到该班级学生记录"}
+
+            reward_total = int(m["reward_quota_total"] or 0)
+            if new_base + reward_total < real_used:
+                conn.execute("ROLLBACK")
+                return 400, {
+                    "error": "调整后总额（%s）不能低于该生累计已消耗量（%s）" % (
+                        f"{(new_base + reward_total):,}", f"{real_used:,}"
+                    )
+                }
+
+            delta = new_base - int(m["base_quota"] or 0)
+            pool_stats = _compute_pool_stats(conn, tid)
+            if delta > pool_stats["poolAvailable"]:
+                conn.execute("ROLLBACK")
+                return 409, {
+                    "error": "增加额度 %s 超出算力总池可用余额（%s Token）" % (
+                        f"{delta:,}", f"{pool_stats['poolAvailable']:,}"
+                    )
+                }
+
+            new_total = new_base + reward_total
+            conn.execute(
+                "UPDATE tp_class_members SET base_quota = ?, total_quota = ?, used_tokens_cached = ?, updated_at = ? WHERE id = ?",
+                (new_base, new_total, real_used, now, member_id),
+            )
+            if delta != 0:
+                reason = custom_reason or (
+                    ("任课教师增拨基础配额 +" if delta > 0 else "任课教师调减未消耗配额 -") + f"{abs(delta):,}"
+                )
+                _append_member_quota_log(
+                    conn, class_id, member_id, "adjust", "教师额度调整", delta,
+                    reason, teacher_name, request_id=req_id, now=now,
+                )
+                if delta > 0:
+                    _append_pool_ledger(
+                        conn, tid, "single_adjust",
+                        "%s（%s）" % (m["student_name"], m["student_no"]),
+                        -delta, teacher_name,
+                        note="从算力总池增拨基础配额 +%s（调整后基础 %s）" % (f"{delta:,}", f"{new_base:,}"),
+                        class_id=class_id, class_name=cls_row["class_name"], request_id=req_id, now=now,
+                    )
+                else:
+                    _append_pool_ledger(
+                        conn, tid, "quota_refund",
+                        "%s（%s · 调减退回）" % (m["student_name"], m["student_no"]),
+                        abs(delta), teacher_name,
+                        note="调减未消耗基础配额，差额 +%s 退回算力总池" % f"{abs(delta):,}",
+                        class_id=class_id, class_name=cls_row["class_name"], request_id=req_id, now=now,
+                    )
+
+            if m["status"] in ("active", "paused"):
+                sync_target = (m["course_owner_ref"], new_total, m["status"] == "active")
+            updated_m = conn.execute("SELECT * FROM tp_class_members WHERE id = ?", (member_id,)).fetchone()
+            new_pool = _compute_pool_stats(conn, tid)
+            resp = {"ok": True, "member": _member_dict(updated_m, cls_row), "poolStats": new_pool}
+            if req_id:
+                _save_idempotency(conn, "adjust:%s:%s:%s" % (tid, member_id, req_id), resp, now)
+            conn.execute("COMMIT")
+        except BaseException:
+            if conn.in_transaction:
+                conn.execute("ROLLBACK")
+            raise
+        finally:
+            conn.close()
+
+    if sync_target:
+        _relay_sync_owner_quota(relay_db, *sync_target)
+    return 200, resp
+
+
+def teacher_reclaim_unclaimed(db_fn, lock, teacher_user, class_id, member_id, data):
+    tid = teacher_user["id"]
+    teacher_name = teacher_user["row"]["name"]
+    mode = str((data or {}).get("mode") or "zero").strip().lower()
+    if mode not in ("zero", "remove"):
+        return 400, {"error": "mode 必须为 zero 或 remove"}
+    req_id = str((data or {}).get("requestId") or "").strip()[:64] or None
+    now = time.time()
+
+    with lock:
+        conn = db_fn()
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            cls_row = _require_owned_class(conn, tid, class_id)
+            if cls_row["lifecycle"] == "archived":
+                conn.execute("ROLLBACK")
+                return 409, {"error": "已结课班级不可操作"}
+            if req_id:
+                cached = _check_idempotency(conn, "reclaim:%s:%s:%s" % (tid, member_id, req_id))
+                if cached is not None:
+                    conn.execute("COMMIT")
+                    return 200, cached
+
+            m = conn.execute(
+                "SELECT * FROM tp_class_members WHERE id = ? AND class_id = ?", (member_id, class_id)
+            ).fetchone()
+            if not m:
+                conn.execute("ROLLBACK")
+                return 404, {"error": "未找到该班级学生记录"}
+            if m["status"] != "pending_claim":
+                conn.execute("ROLLBACK")
+                return 409, {"error": "仅待认领状态的学生可执行撤回未认领配额"}
+
+            refund = int(m["total_quota"] or 0)
+            if refund > 0:
+                _append_pool_ledger(
+                    conn, tid, "quota_refund",
+                    "%s（%s · 待认领撤回）" % (m["student_name"], m["student_no"]),
+                    refund, teacher_name,
+                    note="%s退回算力总池 +%s" % (
+                        "撤回配额并移出名单，" if mode == "remove" else "撤回配额并保留名单，",
+                        f"{refund:,}",
+                    ),
+                    class_id=class_id, class_name=cls_row["class_name"], request_id=req_id, now=now,
+                )
+
+            if mode == "remove":
+                conn.execute("DELETE FROM tp_member_quota_logs WHERE member_id = ?", (member_id,))
+                conn.execute("DELETE FROM tp_class_members WHERE id = ?", (member_id,))
+            else:
+                conn.execute(
+                    "UPDATE tp_class_members SET base_quota = 0, reward_quota_total = 0, total_quota = 0, updated_at = ? WHERE id = ?",
+                    (now, member_id),
+                )
+                if refund > 0:
+                    _append_member_quota_log(
+                        conn, class_id, member_id, "reclaim", "撤回配额", -refund,
+                        "教师撤回未认领配额退回算力总池", teacher_name, request_id=req_id, now=now,
+                    )
+
+            new_pool = _compute_pool_stats(conn, tid)
+            resp = {"ok": True, "refunded": refund, "mode": mode, "poolStats": new_pool}
+            if req_id:
+                _save_idempotency(conn, "reclaim:%s:%s:%s" % (tid, member_id, req_id), resp, now)
+            conn.execute("COMMIT")
+            return 200, resp
+        except BaseException:
+            if conn.in_transaction:
+                conn.execute("ROLLBACK")
+            raise
+        finally:
+            conn.close()
+
+
+def teacher_toggle_pause(db_fn, lock, relay_db, teacher_user, class_id, member_id):
+    tid = teacher_user["id"]
+    teacher_name = teacher_user["row"]["name"]
+    now = time.time()
+
+    with lock:
+        conn = db_fn()
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            cls_row = _require_owned_class(conn, tid, class_id)
+            if cls_row["lifecycle"] == "archived":
+                conn.execute("ROLLBACK")
+                return 409, {"error": "已结课班级不可切换 Key 状态"}
+            m = conn.execute(
+                "SELECT * FROM tp_class_members WHERE id = ? AND class_id = ?", (member_id, class_id)
+            ).fetchone()
+            if not m:
+                conn.execute("ROLLBACK")
+                return 404, {"error": "未找到该班级学生记录"}
+            if m["status"] == "pending_claim":
+                conn.execute("ROLLBACK")
+                return 409, {"error": "该生尚未认领激活，请使用撤回配额"}
+            if m["status"] == "archived":
+                conn.execute("ROLLBACK")
+                return 409, {"error": "该生已结课归档"}
+
+            if m["status"] == "active":
+                new_status = "paused"
+                new_reason = "manual"
+                note = "教师手动暂停该生本课专属 API Key"
+            else:
+                new_status = "active"
+                new_reason = None
+                note = "教师核实后恢复该生本课专属 API Key"
+
+            conn.execute(
+                "UPDATE tp_class_members SET status = ?, pause_reason = ?, updated_at = ? WHERE id = ?",
+                (new_status, new_reason, now, member_id),
+            )
+            _append_pool_ledger(
+                conn, tid, "guardrail_pause",
+                "%s（%s）" % (m["student_name"], m["student_no"]),
+                0, teacher_name, note=note, class_id=class_id, class_name=cls_row["class_name"], now=now,
+            )
+            _append_member_quota_log(
+                conn, class_id, member_id, "guardrail_pause", "护栏风控", 0,
+                note, teacher_name, now=now,
+            )
+            updated_m = conn.execute("SELECT * FROM tp_class_members WHERE id = ?", (member_id,)).fetchone()
+            owner_ref = m["course_owner_ref"]
+            conn.execute("COMMIT")
+        except BaseException:
+            if conn.in_transaction:
+                conn.execute("ROLLBACK")
+            raise
+        finally:
+            conn.close()
+
+    _relay_set_owner_key_status(relay_db, owner_ref, new_status == "active")
+    return 200, {
+        "ok": True,
+        "status": new_status,
+        "pauseReason": new_reason,
+        "member": _member_dict(updated_m, cls_row),
+    }
+
+
+def teacher_update_guardrails(db_fn, lock, relay_db, teacher_user, class_id, data):
+    tid = teacher_user["id"]
+    daily_limit = _parse_int((data or {}).get("dailyLimitPerStudent"), "单生单日上限", minimum=1, maximum=1_000_000_000)
+    warn_pct = _parse_int((data or {}).get("lowBalanceWarnPct", 15), "低余量预警阈值", minimum=5, maximum=50)
+    allowed_models = _normalize_models((data or {}).get("allowedModels"))
+    now = time.time()
+
+    with lock:
+        conn = db_fn()
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            cls_row = _require_owned_class(conn, tid, class_id)
+            if cls_row["lifecycle"] == "archived":
+                conn.execute("ROLLBACK")
+                return 409, {"error": "已结课班级护栏配置只读"}
+            conn.execute(
+                "UPDATE tp_classes SET daily_limit_per_student = ?, low_balance_warn_pct = ?, "
+                "allowed_models_json = ?, updated_at = ? WHERE id = ?",
+                (daily_limit, warn_pct, json.dumps(allowed_models), now, class_id),
+            )
+            claimed_refs = [
+                r["course_owner_ref"]
+                for r in conn.execute(
+                    "SELECT course_owner_ref FROM tp_class_members WHERE class_id = ? AND status IN ('active', 'paused')",
+                    (class_id,),
+                ).fetchall()
+            ]
+            updated_cls = conn.execute("SELECT * FROM tp_classes WHERE id = ?", (class_id,)).fetchone()
+            members = conn.execute("SELECT * FROM tp_class_members WHERE class_id = ?", (class_id,)).fetchall()
+            conn.execute("COMMIT")
+        except BaseException:
+            if conn.in_transaction:
+                conn.execute("ROLLBACK")
+            raise
+        finally:
+            conn.close()
+
+    for owner_ref in claimed_refs:
+        _relay_update_owner_models(relay_db, owner_ref, allowed_models)
+    return 200, {"ok": True, "cls": _class_dict(updated_cls, stats=_class_stats_from_members(updated_cls, members))}
+
+
+def teacher_archive_settle(db_fn, lock, relay_db, teacher_user, class_id, data=None):
+    tid = teacher_user["id"]
+    teacher_name = teacher_user["row"]["name"]
+    req_id = str((data or {}).get("requestId") or "").strip()[:64] or None
+    now = time.time()
+
+    conn = db_fn()
+    try:
+        cls_row = _require_owned_class(conn, tid, class_id)
+        if cls_row["lifecycle"] == "archived":
+            members = conn.execute("SELECT * FROM tp_class_members WHERE class_id = ?", (class_id,)).fetchall()
+            pool_stats = _compute_pool_stats(conn, tid)
+            return 200, {
+                "ok": True,
+                "alreadyArchived": True,
+                "reclaimedTotal": int(cls_row["reclaimed_on_archive"] or 0),
+                "originalAllocated": int(cls_row["orig_allocated_snapshot"] or 0),
+                "cls": _class_dict(cls_row, stats=_class_stats_from_members(cls_row, members)),
+                "poolStats": pool_stats,
+            }
+        members = conn.execute("SELECT * FROM tp_class_members WHERE class_id = ?", (class_id,)).fetchall()
+    finally:
+        conn.close()
+
+    # 第 1 步：触发遥测同步，并在锁外逐个读取最终用量 + 软删除 New-API Key
+    _telemetry_sync_once(relay_db)
+    real_used_by_member = {}
+    for m in members:
+        if m["status"] in ("active", "paused"):
+            res = _relay_revoke_and_archive_owner(
+                relay_db, m["course_owner_ref"], fallback_used=int(m["used_tokens_cached"] or 0)
+            )
+            real_used_by_member[m["id"]] = max(0, int(res.get("total_used") or 0))
+        else:
+            real_used_by_member[m["id"]] = 0
+
+    # 第 2 步：事务内收敛 total_quota = settled_used，保证 4 项资金恒等式与流水代数和严格相等
+    with lock:
+        conn = db_fn()
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            cls_row = _require_owned_class(conn, tid, class_id)
+            if cls_row["lifecycle"] == "archived":
+                members = conn.execute("SELECT * FROM tp_class_members WHERE class_id = ?", (class_id,)).fetchall()
+                pool_stats = _compute_pool_stats(conn, tid)
+                conn.execute("COMMIT")
+                return 200, {
+                    "ok": True,
+                    "alreadyArchived": True,
+                    "reclaimedTotal": int(cls_row["reclaimed_on_archive"] or 0),
+                    "originalAllocated": int(cls_row["orig_allocated_snapshot"] or 0),
+                    "cls": _class_dict(cls_row, stats=_class_stats_from_members(cls_row, members)),
+                    "poolStats": pool_stats,
+                }
+
+            members = conn.execute("SELECT * FROM tp_class_members WHERE class_id = ?", (class_id,)).fetchall()
+            total_orig = 0
+            total_reclaimed = 0
+            total_real_used = 0
+            for m in members:
+                orig_total = int(m["total_quota"] or 0)
+                real_used = max(0, int(real_used_by_member.get(m["id"], int(m["used_tokens_cached"] or 0))))
+                reclaimed = max(0, orig_total - real_used)
+                settled_used = orig_total - reclaimed  # min(orig_total, real_used)
+                total_orig += orig_total
+                total_reclaimed += reclaimed
+                total_real_used += real_used
+
+                conn.execute(
+                    "UPDATE tp_class_members SET orig_total_snapshot = ?, reclaimed_quota = ?, "
+                    "total_quota = ?, used_tokens_cached = ?, today_used_cached = 0, "
+                    "status = 'archived', pause_reason = NULL, updated_at = ? WHERE id = ?",
+                    (orig_total, reclaimed, settled_used, real_used, now, m["id"]),
+                )
+                if reclaimed > 0:
+                    _append_member_quota_log(
+                        conn, class_id, m["id"], "settle_reclaim", "结课余量回收", -reclaimed,
+                        "课程结课归档，未消耗余量退回教师算力总池", teacher_name, request_id=req_id, now=now,
+                    )
+
+            conn.execute(
+                "UPDATE tp_classes SET lifecycle = 'archived', archived_at = ?, "
+                "orig_allocated_snapshot = ?, reclaimed_on_archive = ?, updated_at = ? WHERE id = ?",
+                (now, total_orig, total_reclaimed, now, class_id),
+            )
+            _append_pool_ledger(
+                conn, tid, "class_settle_reclaim",
+                "结课归档余量回收（%d 人 · 停用 Key）" % len(members),
+                total_reclaimed, teacher_name,
+                note="%s结课：原拨 %s，实际消耗 %s，未消耗余量 +%s 全额回收到总池" % (
+                    cls_row["course_name"], f"{total_orig:,}", f"{total_real_used:,}", f"{total_reclaimed:,}"
+                ),
+                class_id=class_id, class_name=cls_row["class_name"], request_id=req_id, now=now,
+            )
+            updated_cls = conn.execute("SELECT * FROM tp_classes WHERE id = ?", (class_id,)).fetchone()
+            updated_members = conn.execute("SELECT * FROM tp_class_members WHERE class_id = ?", (class_id,)).fetchall()
+            pool_stats = _compute_pool_stats(conn, tid)
+            conn.execute("COMMIT")
+            return 200, {
+                "ok": True,
+                "reclaimedTotal": total_reclaimed,
+                "originalAllocated": total_orig,
+                "consumedTotal": total_real_used,
+                "cls": _class_dict(updated_cls, stats=_class_stats_from_members(updated_cls, updated_members)),
+                "poolStats": pool_stats,
+            }
+        except BaseException:
+            if conn.in_transaction:
+                conn.execute("ROLLBACK")
+            raise
+        finally:
+            conn.close()
+
+
+def teacher_export_class_csv(db_fn, teacher_user, class_id):
+    tid = teacher_user["id"]
+    conn = db_fn()
+    try:
+        cls_row = _require_owned_class(conn, tid, class_id)
+        members = conn.execute(
+            "SELECT * FROM tp_class_members WHERE class_id = ? ORDER BY created_at ASC", (class_id,)
+        ).fetchall()
+    finally:
+        conn.close()
+
+    rows = [["班级", "学号", "姓名", "状态", "基础配额", "实验奖励", "总可用额度", "累计已消耗", "今日消耗", "调用次数", "结课回收余量"]]
+    for m in members:
+        rows.append([
+            cls_row["class_name"], m["student_no"], m["student_name"], m["status"],
+            int(m["base_quota"] or 0), int(m["reward_quota_total"] or 0), int(m["total_quota"] or 0),
+            int(m["used_tokens_cached"] or 0), int(m["today_used_cached"] or 0),
+            int(m["call_count_cached"] or 0), int(m["reclaimed_quota"] or 0),
+        ])
+    filename = "%s-token-usage.csv" % cls_row["claim_code"]
+    return _make_csv(rows), filename
+
+
+def teacher_export_ledger_csv(db_fn, teacher_user):
+    tid = teacher_user["id"]
+    conn = db_fn()
+    try:
+        logs = conn.execute(
+            "SELECT * FROM tp_pool_ledger WHERE teacher_id = ? ORDER BY created_at DESC", (tid,)
+        ).fetchall()
+    finally:
+        conn.close()
+
+    rows = [["时间", "类型", "所属班级/总池", "涉及对象", "总池变动", "操作人", "备注"]]
+    for r in logs:
+        rows.append([
+            _fmt_minute(r["created_at"]), r["entry_type"], r["class_name"],
+            r["target_summary"], int(r["delta_tokens"] or 0), r["operator_name"], r["note"],
+        ])
+    return _make_csv(rows), "tp-pool-ledger.csv"
+
+
+# ==============================================================================
+# 学生端：实名认领、单课工作台、按需取明文、安全轮换
+# ==============================================================================
+
+def student_bootstrap(db_fn, relay_db, student_user, headers=None):
+    srow = student_user["row"]
+    sid = srow["id"]
+    sno_norm = srow["student_no_norm"]
+    sname = srow["name"].strip()
+
+    conn = db_fn()
+    try:
+        claimed_rows = conn.execute(
+            "SELECT m.*, c.course_name, c.class_name, c.term_label, c.claim_code, c.lifecycle, "
+            "c.daily_limit_per_student, c.low_balance_warn_pct, c.allowed_models_json, c.archived_at, "
+            "t.name AS teacher_name, t.title AS teacher_title "
+            "FROM tp_class_members m "
+            "JOIN tp_classes c ON c.id = m.class_id "
+            "JOIN tp_teachers t ON t.id = c.teacher_id "
+            "WHERE m.student_user_id = ? AND m.status != 'pending_claim' "
+            "ORDER BY m.claimed_at DESC, m.created_at DESC",
+            (sid,),
+        ).fetchall()
+        pending_rows = conn.execute(
+            "SELECT m.*, c.course_name, c.class_name, c.term_label, c.claim_code, c.lifecycle, "
+            "c.daily_limit_per_student, c.low_balance_warn_pct, c.allowed_models_json, "
+            "t.name AS teacher_name, t.title AS teacher_title "
+            "FROM tp_class_members m "
+            "JOIN tp_classes c ON c.id = m.class_id "
+            "JOIN tp_teachers t ON t.id = c.teacher_id "
+            "WHERE c.lifecycle = 'active' AND m.status = 'pending_claim' "
+            "AND m.student_no_norm = ? AND m.student_name = ? "
+            "ORDER BY m.created_at DESC",
+            (sno_norm, sname),
+        ).fetchall()
+    finally:
+        conn.close()
+
+    # 刷新学生已认领且未归档课程的实时遥测缓存
+    active_refs = [r["course_owner_ref"] for r in claimed_rows if r["lifecycle"] == "active" and r["status"] in ("active", "paused")]
+    if active_refs:
+        _telemetry_sync_once(relay_db)
+        tel_map = (_telemetry_get_class(relay_db, active_refs).get("per_owner") or {})
+        conn = db_fn()
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            for r in claimed_rows:
+                ot = tel_map.get(r["course_owner_ref"])
+                if ot and r["lifecycle"] == "active":
+                    _update_member_telemetry_cache(
+                        conn, r["id"],
+                        ot.get("used_tokens"), ot.get("today_used_tokens"),
+                        ot.get("prompt_tokens_total"), ot.get("completion_tokens_total"),
+                        ot.get("call_count"), ot.get("last_call_at"),
+                    )
+            claimed_rows = conn.execute(
+                "SELECT m.*, c.course_name, c.class_name, c.term_label, c.claim_code, c.lifecycle, "
+                "c.daily_limit_per_student, c.low_balance_warn_pct, c.allowed_models_json, c.archived_at, "
+                "t.name AS teacher_name, t.title AS teacher_title "
+                "FROM tp_class_members m "
+                "JOIN tp_classes c ON c.id = m.class_id "
+                "JOIN tp_teachers t ON t.id = c.teacher_id "
+                "WHERE m.student_user_id = ? AND m.status != 'pending_claim' "
+                "ORDER BY m.claimed_at DESC, m.created_at DESC",
+                (sid,),
+            ).fetchall()
+            conn.execute("COMMIT")
+        except BaseException:
+            if conn.in_transaction:
+                conn.execute("ROLLBACK")
+            raise
+        finally:
+            conn.close()
+
+    claimed_courses = []
+    for r in claimed_rows:
+        m_obj = _member_dict(r)
+        claimed_courses.append({
+            "classId": r["class_id"],
+            "courseName": r["course_name"],
+            "className": r["class_name"],
+            "termLabel": r["term_label"],
+            "termTag": r["term_label"],
+            "claimCode": r["claim_code"],
+            "lifecycle": r["lifecycle"],
+            "archivedAt": _fmt_minute(r["archived_at"]),
+            "dailyLimitPerStudent": int(r["daily_limit_per_student"] or 0),
+            "lowBalanceWarnPct": int(r["low_balance_warn_pct"] or 15),
+            "allowedModels": _parse_allowed_models_json(r["allowed_models_json"]),
+            "teacherName": r["teacher_name"],
+            "teacherTitle": r["teacher_title"],
+            "member": m_obj,
+        })
+
+    pending_courses = [
+        {
+            "classId": r["class_id"],
+            "courseName": r["course_name"],
+            "className": r["class_name"],
+            "termLabel": r["term_label"],
+            "termTag": r["term_label"],
+            "claimCode": r["claim_code"],
+            "teacherName": r["teacher_name"],
+            "teacherTitle": r["teacher_title"],
+            "totalQuota": int(r["total_quota"] or 0),
+            "baseQuota": int(r["base_quota"] or 0),
+            "rewardQuotaTotal": int(r["reward_quota_total"] or 0),
+        }
+        for r in pending_rows
+    ]
+
+    return 200, {
+        "student": _student_user_dict(srow),
+        "relayBaseUrl": portal_service.relay_base_url(headers),
+        "claimedCourses": claimed_courses,
+        "pendingCourses": pending_courses,
+    }
+
+
+def student_claim(db_fn, lock, relay_db, student_user, data):
+    srow = student_user["row"]
+    sid = srow["id"]
+    sno_norm = srow["student_no_norm"]
+    sname = srow["name"].strip()
+    claim_code = str((data or {}).get("claimCode") or "").strip().upper()
+    if not claim_code:
+        return 400, {"error": "请输入 6 位班级认领码"}
+
+    now = time.time()
+    issue_args = None
+    already_resp = None
+
+    with lock:
+        conn = db_fn()
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            cls_row = conn.execute("SELECT * FROM tp_classes WHERE claim_code = ?", (claim_code,)).fetchone()
+            if not cls_row:
+                conn.execute("ROLLBACK")
+                return 404, {"error": "未找到班级认领码「%s」，请向任课教师核实" % claim_code}
+            if cls_row["lifecycle"] == "archived":
+                conn.execute("ROLLBACK")
+                return 409, {"error": "「%s」已结课归档，无法新认领" % cls_row["class_name"]}
+
+            member = conn.execute(
+                "SELECT * FROM tp_class_members WHERE class_id = ? AND student_no_norm = ?",
+                (cls_row["id"], sno_norm),
+            ).fetchone()
+            if not member or member["student_name"].strip() != sname:
+                conn.execute("ROLLBACK")
+                return 403, {
+                    "error": "实名核验未通过：该班级白名单中不存在当前登录账号「%s · %s」，严禁跨学号冒领！" % (
+                        srow["student_no"], srow["name"]
+                    )
+                }
+
+            if member["status"] != "pending_claim":
+                if member["student_user_id"] and member["student_user_id"] != sid:
+                    conn.execute("ROLLBACK")
+                    return 403, {"error": "该学号记录已被其他实名账户绑定"}
+                already_resp = {
+                    "ok": True,
+                    "classId": cls_row["id"],
+                    "initialPlainKey": None,
+                    "apiKeyMasked": member["api_key_masked"],
+                    "alreadyClaimed": True,
+                }
+                conn.execute("COMMIT")
+            else:
+                conn.execute(
+                    "UPDATE tp_class_members SET status = 'active', student_user_id = ?, claimed_at = ?, updated_at = ? "
+                    "WHERE id = ? AND status = 'pending_claim'",
+                    (sid, now, now, member["id"]),
+                )
+                issue_args = (
+                    member["id"],
+                    member["course_owner_ref"],
+                    cls_row["id"],
+                    member["student_no"],
+                    int(member["total_quota"] or 0),
+                    _parse_allowed_models_json(cls_row["allowed_models_json"]),
+                )
+                conn.execute("COMMIT")
+        except BaseException:
+            if conn.in_transaction:
+                conn.execute("ROLLBACK")
+            raise
+        finally:
+            conn.close()
+
+    if already_resp is not None:
+        return 200, already_resp
+
+    member_id, owner_ref, class_id, student_no, total_quota, allowed_models = issue_args
+    relay.upsert_account(
+        relay_db, owner_ref, "course_member", "%s:%s" % (class_id, student_no),
+        srow["name"], user_id=sid, org_id=class_id,
+    )
+    req_id = "tp-claim:%s:%s" % (class_id, member_id)
+    key_res = _relay_issue_key(relay_db, owner_ref, req_id, quota=total_quota, allowed_models=allowed_models)
+    if total_quota == 0 and key_res.get("status") == "active":
+        _relay_sync_owner_quota(relay_db, owner_ref, 0, desired_enabled=True)
+
+    masked = key_res.get("hint")
+    plain = key_res.get("plaintext")
+    if masked:
+        with lock:
+            conn = db_fn()
+            try:
+                conn.execute("BEGIN IMMEDIATE")
+                conn.execute(
+                    "UPDATE tp_class_members SET api_key_masked = ?, updated_at = ? WHERE id = ?",
+                    (masked, time.time(), member_id),
+                )
+                conn.execute("COMMIT")
+            except BaseException:
+                if conn.in_transaction:
+                    conn.execute("ROLLBACK")
+                raise
+            finally:
+                conn.close()
+
+    return 200, {
+        "ok": True,
+        "classId": class_id,
+        "initialPlainKey": plain,
+        "apiKeyMasked": masked,
+    }
+
+
+def _require_student_course(conn, student_id, class_id):
+    row = conn.execute(
+        "SELECT m.*, c.course_name, c.class_name, c.term_label, c.claim_code, c.lifecycle, "
+        "c.daily_limit_per_student, c.low_balance_warn_pct, c.allowed_models_json, c.archived_at, "
+        "t.name AS teacher_name, t.title AS teacher_title "
+        "FROM tp_class_members m "
+        "JOIN tp_classes c ON c.id = m.class_id "
+        "JOIN tp_teachers t ON t.id = c.teacher_id "
+        "WHERE m.class_id = ? AND m.student_user_id = ? AND m.status != 'pending_claim'",
+        (class_id, student_id),
+    ).fetchone()
+    if not row:
+        raise authz.AuthzError(403, "未找到您已认领的该课程记录")
+    return row
+
+
+def student_get_course(db_fn, relay_db, student_user, class_id, headers=None):
+    sid = student_user["id"]
+    conn = db_fn()
+    try:
+        row = _require_student_course(conn, sid, class_id)
+    finally:
+        conn.close()
+
+    owner_ref = row["course_owner_ref"]
+    sync_total_used = 0
+    if row["lifecycle"] == "active" and row["status"] in ("active", "paused"):
+        _telemetry_sync_once(relay_db)
+        try:
+            sres = _relay_sync_owner_quota(
+                relay_db, owner_ref, int(row["total_quota"] or 0), desired_enabled=(row["status"] == "active")
+            )
+            sync_total_used = int((sres or {}).get("total_used") or 0)
+        except Exception:
+            pass
+    tel = _telemetry_get_course_member(relay_db, owner_ref, recent_limit=30)
+    mu = _normalize_model_usage(tel.get("model_usage"))
+    effective_used = max(sync_total_used, int(tel.get("used_tokens") or 0))
+
+    if row["lifecycle"] == "active":
+        conn = db_fn()
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            _update_member_telemetry_cache(
+                conn, row["id"], effective_used,
+                tel.get("today_used_tokens"), tel.get("prompt_tokens_total"),
+                tel.get("completion_tokens_total"), tel.get("call_count"), tel.get("last_call_at"),
+            )
+            row = _require_student_course(conn, sid, class_id)
+            quota_logs, _, _ = _member_quota_logs_formatted(conn, row["id"])
+            conn.execute("COMMIT")
+        except BaseException:
+            if conn.in_transaction:
+                conn.execute("ROLLBACK")
+            raise
+        finally:
+            conn.close()
+    else:
+        conn = db_fn()
+        try:
+            quota_logs, _, _ = _member_quota_logs_formatted(conn, row["id"])
+        finally:
+            conn.close()
+
+    member_obj = _member_dict(row, model_usage=mu)
+    course_obj = {
+        "id": row["class_id"],
+        "classId": row["class_id"],
+        "courseName": row["course_name"],
+        "className": row["class_name"],
+        "termLabel": row["term_label"],
+        "termTag": row["term_label"],
+        "claimCode": row["claim_code"],
+        "lifecycle": row["lifecycle"],
+        "archivedAt": _fmt_minute(row["archived_at"]),
+        "dailyLimitPerStudent": int(row["daily_limit_per_student"] or 0),
+        "lowBalanceWarnPct": int(row["low_balance_warn_pct"] or 15),
+        "allowedModels": _parse_allowed_models_json(row["allowed_models_json"]),
+        "teacherName": row["teacher_name"],
+        "teacherTitle": row["teacher_title"],
+        "relayBaseUrl": portal_service.relay_base_url(headers),
+    }
+    return 200, {
+        "course": course_obj,
+        "member": member_obj,
+        "dailyTrend14d": tel.get("daily_trend_14d") or _empty_14d_trend(),
+        "modelUsage": mu,
+        "promptTokensTotal": int(tel.get("prompt_tokens_total") or member_obj["promptTokensTotal"]),
+        "completionTokensTotal": int(tel.get("completion_tokens_total") or member_obj["completionTokensTotal"]),
+        "callCount": int(tel.get("call_count") or member_obj["callCount"]),
+        "recentCalls": tel.get("recent_calls") or [],
+        "quotaLogs": quota_logs,
+    }
+
+
+def _check_active_course_key_or_error(row):
+    if row["lifecycle"] == "archived" or row["status"] == "archived":
+        return 403, {"error": "该课程已结课归档，本课专属 API Key 已停用"}
+    if row["status"] == "paused":
+        if row["pause_reason"] == "daily_cap":
+            return 423, {"error": "已触发今日单日防刷上限，明日 00:00 自动恢复"}
+        return 423, {"error": "该课程专属 API Key 已被任课教师暂停"}
+    if row["status"] != "active":
+        return 403, {"error": "当前课程 Key 状态不可用"}
+    return None
+
+
+def student_reveal_key(db_fn, lock, relay_db, student_user, class_id):
+    sid = student_user["id"]
+    now = time.time()
+
+    with lock:
+        conn = db_fn()
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            row = _require_student_course(conn, sid, class_id)
+            blocked = _check_active_course_key_or_error(row)
+            if blocked:
+                conn.execute("ROLLBACK")
+                return blocked
+            recent = conn.execute(
+                "SELECT COUNT(*) FROM audit_events WHERE actor_user_id = ? AND action = 'tp.key.reveal' AND created_at >= ?",
+                (sid, now - 60),
+            ).fetchone()[0]
+            if recent >= REVEAL_RATE_LIMIT_PER_MIN:
+                conn.execute("ROLLBACK")
+                return 429, {"error": "获取密钥过于频繁，请 1 分钟后再试"}
+            owner_ref = row["course_owner_ref"]
+            conn.execute("COMMIT")
+        except BaseException:
+            if conn.in_transaction:
+                conn.execute("ROLLBACK")
+            raise
+        finally:
+            conn.close()
+
+    try:
+        revealed = _relay_reveal_active_key(relay_db, owner_ref)
+    except relay.RelayUnavailable as exc:
+        return 503, {"error": str(exc)}
+
+    with lock:
+        conn = db_fn()
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            org_service.audit(
+                conn, sid, "tp_student", None, "tp.key.reveal", "tp_class_member", row["id"],
+                metadata={"classId": class_id, "hint": revealed.get("hint")},
+            )
+            conn.execute("COMMIT")
+        except BaseException:
+            if conn.in_transaction:
+                conn.execute("ROLLBACK")
+            raise
+        finally:
+            conn.close()
+
+    return 200, {"ok": True, "key": revealed["key"]}
+
+
+def student_rotate_key(db_fn, lock, relay_db, student_user, class_id, data=None):
+    sid = student_user["id"]
+    rid = str((data or {}).get("requestId") or ("tprot-" + secrets.token_hex(8)))[:64]
+
+    conn = db_fn()
+    try:
+        row = _require_student_course(conn, sid, class_id)
+        blocked = _check_active_course_key_or_error(row)
+        if blocked:
+            return blocked
+        owner_ref = row["course_owner_ref"]
+        total_quota = int(row["total_quota"] or 0)
+        allowed_models = _parse_allowed_models_json(row["allowed_models_json"])
+        member_id = row["id"]
+    finally:
+        conn.close()
+
+    key_res = _relay_rotate_key(
+        relay_db, owner_ref, "tp-rotate:" + rid, quota=total_quota, allowed_models=allowed_models
+    )
+    if key_res.get("status") != "active" or not key_res.get("plaintext"):
+        return 503, {"error": "密钥重置暂未就绪，请稍后重试", "status": key_res.get("status")}
+
+    hint = key_res.get("hint")
+    with lock:
+        conn = db_fn()
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            conn.execute(
+                "UPDATE tp_class_members SET api_key_masked = ?, updated_at = ? WHERE id = ?",
+                (hint, time.time(), member_id),
+            )
+            org_service.audit(
+                conn, sid, "tp_student", None, "tp.key.rotate", "tp_class_member", member_id,
+                request_id=rid, metadata={"classId": class_id, "hint": hint},
+            )
+            conn.execute("COMMIT")
+        except BaseException:
+            if conn.in_transaction:
+                conn.execute("ROLLBACK")
+            raise
+        finally:
+            conn.close()
+
+    return 200, {"ok": True, "key": key_res["plaintext"], "hint": hint}
+
+
+# ==============================================================================
+# 平台管理员：课程教师算力总池扩容审批收口
+# ==============================================================================
+
+def _require_platform_admin(principal):
+    if not principal or principal.get("role") != authz.PLATFORM_ADMIN:
+        raise authz.AuthzError(403, "仅平台管理员可处理课程教师算力扩容审批")
+
+
+def admin_list_applications(db_fn, principal):
+    _require_platform_admin(principal)
+    conn = db_fn()
+    try:
+        rows = conn.execute(
+            "SELECT a.*, t.name AS teacher_name, t.email AS teacher_email, "
+            "t.school AS teacher_school, t.wallet_granted_total AS current_granted_total "
+            "FROM tp_quota_applications a "
+            "JOIN tp_teachers t ON t.id = a.teacher_id "
+            "ORDER BY CASE a.status WHEN 'pending' THEN 0 ELSE 1 END, a.created_at DESC LIMIT ?",
+            (MAX_APPLICATIONS_LIMIT,),
+        ).fetchall()
+        apps = [
+            {
+                "id": r["id"],
+                "teacherId": r["teacher_id"],
+                "teacherName": r["teacher_name"],
+                "teacherEmail": r["teacher_email"],
+                "teacherSchool": r["teacher_school"],
+                "currentGrantedTotal": int(r["current_granted_total"] or 0),
+                "requestedTokens": int(r["requested_tokens"] or 0),
+                "reason": r["reason"],
+                "status": r["status"],
+                "reviewNote": r["review_note"],
+                "createdAt": float(r["created_at"]),
+                "reviewedAt": float(r["reviewed_at"]) if r["reviewed_at"] is not None else None,
+            }
+            for r in rows
+        ]
+        return 200, {"applications": apps}
+    finally:
+        conn.close()
+
+
+def admin_approve_application(db_fn, lock, principal, app_id, data=None):
+    _require_platform_admin(principal)
+    note = str((data or {}).get("reviewNote") or "平台管理员审批通过").strip()[:300]
+    reviewer = principal.get("user_id") or authz.PLATFORM_ADMIN
+    now = time.time()
+
+    with lock:
+        conn = db_fn()
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            app = conn.execute("SELECT * FROM tp_quota_applications WHERE id = ?", (app_id,)).fetchone()
+            if not app:
+                conn.execute("ROLLBACK")
+                return 404, {"error": "未找到该扩容申请"}
+            if app["status"] == "approved":
+                conn.execute("COMMIT")
+                return 200, {"ok": True, "application": _application_dict(app)}
+            if app["status"] == "rejected":
+                conn.execute("ROLLBACK")
+                return 409, {"error": "该申请已被驳回，无法审批通过"}
+
+            tokens = int(app["requested_tokens"] or 0)
+            conn.execute(
+                "UPDATE tp_quota_applications SET status = 'approved', review_note = ?, "
+                "reviewed_by = ?, reviewed_at = ? WHERE id = ?",
+                (note, reviewer, now, app_id),
+            )
+            conn.execute(
+                "UPDATE tp_teachers SET wallet_granted_total = wallet_granted_total + ?, updated_at = ? WHERE id = ?",
+                (tokens, now, app["teacher_id"]),
+            )
+            _append_pool_ledger(
+                conn, app["teacher_id"], "wallet_approved",
+                "总池扩容审批入账（%s）" % app_id,
+                tokens, "平台审核",
+                note="%s · 总池入账 +%s Token" % (app["reason"], f"{tokens:,}"),
+                now=now,
+            )
+            org_service.audit(
+                conn, principal.get("user_id"), principal["role"], None,
+                "tp.application_approved", "tp_quota_application", app_id,
+                metadata={"teacherId": app["teacher_id"], "requestedTokens": tokens, "reviewNote": note},
+            )
+            updated = conn.execute("SELECT * FROM tp_quota_applications WHERE id = ?", (app_id,)).fetchone()
+            conn.execute("COMMIT")
+            return 200, {"ok": True, "application": _application_dict(updated)}
+        except BaseException:
+            if conn.in_transaction:
+                conn.execute("ROLLBACK")
+            raise
+        finally:
+            conn.close()
+
+
+def admin_reject_application(db_fn, lock, principal, app_id, data=None):
+    _require_platform_admin(principal)
+    note = str((data or {}).get("reviewNote") or "平台管理员驳回本次扩容申请").strip()[:300]
+    reviewer = principal.get("user_id") or authz.PLATFORM_ADMIN
+    now = time.time()
+
+    with lock:
+        conn = db_fn()
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            app = conn.execute("SELECT * FROM tp_quota_applications WHERE id = ?", (app_id,)).fetchone()
+            if not app:
+                conn.execute("ROLLBACK")
+                return 404, {"error": "未找到该扩容申请"}
+            if app["status"] == "rejected":
+                conn.execute("COMMIT")
+                return 200, {"ok": True, "application": _application_dict(app)}
+            if app["status"] == "approved":
+                conn.execute("ROLLBACK")
+                return 409, {"error": "该申请已审批入账，无法驳回"}
+
+            conn.execute(
+                "UPDATE tp_quota_applications SET status = 'rejected', review_note = ?, "
+                "reviewed_by = ?, reviewed_at = ? WHERE id = ?",
+                (note, reviewer, now, app_id),
+            )
+            org_service.audit(
+                conn, principal.get("user_id"), principal["role"], None,
+                "tp.application_rejected", "tp_quota_application", app_id,
+                metadata={"teacherId": app["teacher_id"], "reviewNote": note},
+            )
+            updated = conn.execute("SELECT * FROM tp_quota_applications WHERE id = ?", (app_id,)).fetchone()
+            conn.execute("COMMIT")
+            return 200, {"ok": True, "application": _application_dict(updated)}
+        except BaseException:
+            if conn.in_transaction:
+                conn.execute("ROLLBACK")
+            raise
+        finally:
+            conn.close()
+
+
+# ==============================================================================
+# 后台 30s 守护巡检：单日消耗防刷熔断与跨日自动恢复（绝不误恢复 manual）
+# ==============================================================================
+
+def _resolve_db_fn(db_or_fn):
+    if callable(db_or_fn):
+        return db_or_fn
+    import db_backend
+    return lambda: db_backend.connect(db_or_fn)
+
+
+def evaluate_daily_caps(db_or_fn, relay_db, lock=None, now=None):
+    """巡检在开班级 active/paused 成员单日消耗：超限熔断，跨日仅自动恢复 daily_cap。"""
+    db_fn = _resolve_db_fn(db_or_fn)
+    now_ts = time.time() if now is None else float(now)
+
+    conn = db_fn()
+    try:
+        rows = conn.execute(
+            "SELECT m.id, m.class_id, m.student_no, m.student_name, m.course_owner_ref, "
+            "m.status, m.pause_reason, c.teacher_id, c.class_name, c.daily_limit_per_student "
+            "FROM tp_class_members m "
+            "JOIN tp_classes c ON c.id = m.class_id "
+            "WHERE c.lifecycle = 'active' AND m.status IN ('active', 'paused')"
+        ).fetchall()
+    finally:
+        conn.close()
+
+    if not rows:
+        return {"paused": 0, "recovered": 0}
+
+    all_refs = [r["course_owner_ref"] for r in rows]
+    ctel = _telemetry_get_class(relay_db, all_refs, now=now_ts)
+    per_owner = ctel.get("per_owner") or {}
+
+    toggles = []
+    paused_count = 0
+    recovered_count = 0
+
+    def _apply():
+        nonlocal paused_count, recovered_count
+        wconn = db_fn()
+        try:
+            wconn.execute("BEGIN IMMEDIATE")
+            for r in rows:
+                ot = per_owner.get(r["course_owner_ref"])
+                if not ot:
+                    continue
+                today_used = int(ot.get("today_used_tokens") or 0)
+                total_used = int(ot.get("used_tokens") or 0)
+                daily_limit = int(r["daily_limit_per_student"] or 0)
+
+                _update_member_telemetry_cache(
+                    wconn, r["id"], total_used, today_used,
+                    ot.get("prompt_tokens_total"), ot.get("completion_tokens_total"),
+                    ot.get("call_count"), ot.get("last_call_at"),
+                )
+
+                fresh = wconn.execute(
+                    "SELECT status, pause_reason FROM tp_class_members WHERE id = ?", (r["id"],)
+                ).fetchone()
+                if not fresh:
+                    continue
+
+                if fresh["status"] == "active" and daily_limit > 0 and today_used >= daily_limit:
+                    note = "今日已消耗 %s Token，触发单日 %s 防刷上限自动熔断，明日 00:00 自动恢复" % (
+                        f"{today_used:,}", f"{daily_limit:,}"
+                    )
+                    wconn.execute(
+                        "UPDATE tp_class_members SET status = 'paused', pause_reason = 'daily_cap', updated_at = ? WHERE id = ?",
+                        (now_ts, r["id"]),
+                    )
+                    _append_pool_ledger(
+                        wconn, r["teacher_id"], "guardrail_pause",
+                        "%s（%s）" % (r["student_name"], r["student_no"]),
+                        0, "系统护栏", note=note,
+                        class_id=r["class_id"], class_name=r["class_name"], now=now_ts,
+                    )
+                    _append_member_quota_log(
+                        wconn, r["class_id"], r["id"], "guardrail_pause", "护栏风控", 0,
+                        note, "系统护栏", now=now_ts,
+                    )
+                    toggles.append((r["course_owner_ref"], False))
+                    paused_count += 1
+                elif fresh["status"] == "paused" and fresh["pause_reason"] == "daily_cap" and (daily_limit <= 0 or today_used < daily_limit):
+                    note = "跨自然日单日消耗已重置，自动恢复本课专属 API Key"
+                    wconn.execute(
+                        "UPDATE tp_class_members SET status = 'active', pause_reason = NULL, updated_at = ? WHERE id = ?",
+                        (now_ts, r["id"]),
+                    )
+                    _append_pool_ledger(
+                        wconn, r["teacher_id"], "guardrail_pause",
+                        "%s（%s）" % (r["student_name"], r["student_no"]),
+                        0, "系统护栏", note=note,
+                        class_id=r["class_id"], class_name=r["class_name"], now=now_ts,
+                    )
+                    _append_member_quota_log(
+                        wconn, r["class_id"], r["id"], "guardrail_pause", "护栏风控", 0,
+                        note, "系统护栏", now=now_ts,
+                    )
+                    toggles.append((r["course_owner_ref"], True))
+                    recovered_count += 1
+            wconn.execute("COMMIT")
+        except BaseException:
+            if wconn.in_transaction:
+                wconn.execute("ROLLBACK")
+            raise
+        finally:
+            wconn.close()
+
+    if lock is not None:
+        with lock:
+            _apply()
+    else:
+        _apply()
+
+    for owner_ref, enabled in toggles:
+        _relay_set_owner_key_status(relay_db, owner_ref, enabled)
+
+    return {"paused": paused_count, "recovered": recovered_count}
