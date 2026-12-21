@@ -556,6 +556,69 @@ class TpPlatformTests(unittest.TestCase):
                 ).fetchall()
             self.assertEqual({(r["owner_ref"], r["mode"]) for r in accs}, {(ref_a, "course_member"), (ref_b, "course_member")})
 
+    def test_zero_quota_claim_batch_align_and_pending_self_heal_e2e(self):
+        with DemoServer(env_overrides={"NEW_API_HARD_QUOTA": "1"}) as server:
+            server.new_api.raw_key_without_sk_prefix = True
+            server.new_api.disable_get_key = True
+            _, reg_t = server.post("/api/tp/v1/teacher/register", {
+                "name": "林老师", "title": "讲师", "school": "华中科技大学",
+                "email": "lin.zero@hust.edu.cn", "password": "pass1234",
+            })
+            t_tok = reg_t["token"]
+            _, cls_res = server.post("/api/tp/v1/teacher/classes", {
+                "courseName": "算法设计", "className": "ALG-1",
+                "suggestedPerStudent": 500000, "dailyLimitPerStudent": 100000,
+            }, token=t_tok)
+            cid, ccode = cls_res["cls"]["id"], cls_res["cls"]["claimCode"]
+            _, imp = server.post(f"/api/tp/v1/teacher/classes/{cid}/roster/import", {
+                "rawText": "202408001,一同学\n202408002,二同学", "mode": "zero",
+            }, token=t_tok)
+            m1_id, m2_id = imp["members"][0]["id"], imp["members"][1]["id"]
+
+            _, s1_reg = server.post("/api/tp/v1/student/register", {
+                "studentNo": "202408001", "name": "一同学", "school": "华中科技大学",
+                "email": "y1@hust.edu.cn", "password": "pass1234",
+            })
+            _, s2_reg = server.post("/api/tp/v1/student/register", {
+                "studentNo": "202408002", "name": "二同学", "school": "华中科技大学",
+                "email": "y2@hust.edu.cn", "password": "pass1234",
+            })
+            s1_tok, s2_tok = s1_reg["token"], s2_reg["token"]
+
+            # 0 额度认领 + sk- 前缀补全 + batch-align 到 500,000
+            code, c1 = server.post("/api/tp/v1/student/claim", {"claimCode": ccode}, token=s1_tok)
+            self.assertEqual(code, 200, c1)
+            self.assertTrue((c1["initialPlainKey"] or "").startswith("sk-"))
+            self.assertTrue((c1["apiKeyMasked"] or "").startswith("sk-"))
+
+            # 故障导致 s2 卡在 pending，随后恢复并用 batch-align + get_course + reveal 自愈
+            server.new_api.fail_mode = "http_500"
+            code, c2 = server.post("/api/tp/v1/student/claim", {"claimCode": ccode}, token=s2_tok)
+            self.assertEqual(code, 200, c2)
+            self.assertIsNone(c2["apiKeyMasked"])
+            server.new_api.fail_mode = None
+
+            code, ba = server.post(f"/api/tp/v1/teacher/classes/{cid}/quota/batch-align", {
+                "targetBase": 500000, "memberIds": [m1_id, m2_id],
+            }, token=t_tok)
+            self.assertEqual(code, 200, ba)
+
+            for sno in ("202408001", "202408002"):
+                ref = tp_service.course_owner_ref_of(cid, sno)
+                with server.connect("relay") as rconn:
+                    rk = rconn.execute("SELECT state, token_name FROM relay_keys WHERE owner_ref = ?", (ref,)).fetchone()
+                self.assertEqual(rk["state"], "active")
+                tok = server.new_api.token_by_name(rk["token_name"])
+                self.assertEqual(tok["remain_quota"], 500000)
+                self.assertEqual(tok["status"], 1)
+
+            code, sc2 = server.get(f"/api/tp/v1/student/courses/{cid}", token=s2_tok)
+            self.assertEqual(code, 200, sc2)
+            self.assertTrue((sc2["member"]["apiKeyMasked"] or "").startswith("sk-"))
+            code, rev2 = server.post(f"/api/tp/v1/student/courses/{cid}/key/reveal", {}, token=s2_tok)
+            self.assertEqual(code, 200, rev2)
+            self.assertTrue(rev2["key"].startswith("sk-"))
+
 
 if __name__ == "__main__":
     unittest.main()

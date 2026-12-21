@@ -29,6 +29,7 @@ class FakeNewApi:
         self.disable_get_key = False
         self.disable_get_token = False
         self.disable_search = False
+        self.raw_key_without_sk_prefix = False
         self.search_count = 0
         self.server = None
         self.thread = None
@@ -93,7 +94,13 @@ class FakeNewApi:
                 if not self._authorized():
                     return self._json(401, {"success": False, "message": "unauthorized"})
                 parsed = urllib.parse.urlparse(self.path)
-                if parsed.path in ("/api/token/", "/api/token"):
+                if parsed.path == "/api/token":
+                    self.send_response(307)
+                    self.send_header("Location", "/api/token/")
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
+                if parsed.path == "/api/token/":
                     with fake.lock:
                         fake.list_count += 1
                         values = list(fake.tokens.values())
@@ -174,6 +181,8 @@ class FakeNewApi:
                         fake.key_fetch_count += 1
                         fake.last_key_method = "GET"
                         key = item["key"]
+                        if fake.raw_key_without_sk_prefix and key.startswith("sk-"):
+                            key = key[3:]
                     return self._json(200, {"success": True, "message": "", "data": {"key": key}})
                 return self._json(404, {"success": False, "message": "not found"})
 
@@ -181,7 +190,13 @@ class FakeNewApi:
                 if not self._authorized():
                     return self._json(401, {"success": False, "message": "unauthorized"})
                 parsed = urllib.parse.urlparse(self.path)
-                if parsed.path in ("/api/token/", "/api/token"):
+                if parsed.path == "/api/token":
+                    self.send_response(307)
+                    self.send_header("Location", "/api/token/")
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
+                if parsed.path == "/api/token/":
                     mode = fake.fail_mode
                     if self._fail(mode):
                         return None
@@ -235,6 +250,8 @@ class FakeNewApi:
                         fake.key_fetch_count += 1
                         fake.last_key_method = "POST"
                         key = item["key"]
+                        if fake.raw_key_without_sk_prefix and key.startswith("sk-"):
+                            key = key[3:]
                     return self._json(200, {"success": True, "message": "", "data": {"key": key}})
                 return self._json(404, {"success": False, "message": "not found"})
 
@@ -242,7 +259,13 @@ class FakeNewApi:
                 if not self._authorized():
                     return self._json(401, {"success": False, "message": "unauthorized"})
                 parsed = urllib.parse.urlparse(self.path)
-                if parsed.path in ("/api/token/", "/api/token"):
+                if parsed.path == "/api/token":
+                    self.send_response(307)
+                    self.send_header("Location", "/api/token/")
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
+                if parsed.path == "/api/token/":
                     if fake.fail_mode == "update_token_500":
                         return self._json(500, {"success": False, "message": "upstream error"})
                     query = urllib.parse.parse_qs(parsed.query)
@@ -277,7 +300,13 @@ class FakeNewApi:
                             payload = self._masked(item)
                             return self._json(200, {"success": True, "message": "", "data": payload})
                         if (
-                            int(item.get("status", 1)) == 4
+                            (
+                                int(item.get("status", 1)) == 4
+                                or (
+                                    not item.get("unlimited_quota", False)
+                                    and int(item.get("remain_quota") or 0) <= 0
+                                )
+                            )
                             and data.get("status") is not None
                             and int(data["status"]) == 1
                         ):

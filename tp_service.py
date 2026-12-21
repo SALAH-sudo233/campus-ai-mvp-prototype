@@ -3,6 +3,7 @@
 提供 8 张双引擎（SQLite + PostgreSQL 16）数据表、教师算力总池 4 项资金恒等式账本、
 按课程隔离的 New-API Key 生命周期、防冒领实名认领、单日防刷熔断与平台管理员扩容审批。
 """
+import contextlib
 import csv
 import hashlib
 import hmac
@@ -372,6 +373,59 @@ def _relay_revoke_and_archive_owner(relay_db, owner_ref, fallback_used=0):
     except Exception:
         pass
     return {"owner_ref": owner_ref, "total_used": total_used, "revoked": True}
+
+
+def _sql_backfill_member_key_hint(conn, member_id, hint, now=None):
+    if not hint:
+        return
+    conn.execute(
+        "UPDATE tp_class_members SET api_key_masked = ?, updated_at = ? "
+        "WHERE id = ? AND (api_key_masked IS NULL OR api_key_masked = '')",
+        (hint, now or time.time(), member_id),
+    )
+
+
+def _backfill_member_key_hint(db_fn, relay_db, member_id, owner_ref, lock=None, hint=None):
+    resolved = hint or relay.active_hint(relay_db, owner_ref)
+    if not resolved:
+        return None
+    ctx = lock if lock is not None else contextlib.nullcontext()
+    with ctx:
+        conn = db_fn()
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            _sql_backfill_member_key_hint(conn, member_id, resolved)
+            conn.execute("COMMIT")
+        except BaseException:
+            if conn.in_transaction:
+                conn.execute("ROLLBACK")
+            raise
+        finally:
+            conn.close()
+    return resolved
+
+
+def _heal_missing_member_hints(relay_db, members):
+    backfill_hints = {}
+    for m in members:
+        if m["status"] in ("active", "paused") and not m["api_key_masked"]:
+            owner_ref = m["course_owner_ref"]
+            hint = None
+            try:
+                sres = _relay_sync_owner_quota(
+                    relay_db, owner_ref, int(m["total_quota"] or 0), desired_enabled=(m["status"] == "active")
+                )
+                hint = (sres or {}).get("key_hint")
+            except Exception:
+                pass
+            if not hint:
+                try:
+                    hint = relay.active_hint(relay_db, owner_ref)
+                except Exception:
+                    pass
+            if hint:
+                backfill_hints[m["id"]] = hint
+    return backfill_hints
 
 
 def _empty_14d_trend(now=None):
@@ -1311,7 +1365,9 @@ def teacher_get_class(db_fn, relay_db, teacher_user, class_id):
         conn.close()
 
     claimed_refs = [m["course_owner_ref"] for m in members if m["status"] != "pending_claim"]
+    backfill_hints = {}
     if cls_row["lifecycle"] == "active" and claimed_refs:
+        backfill_hints = _heal_missing_member_hints(relay_db, members)
         _telemetry_sync_once(relay_db)
     ctel = _telemetry_get_class(relay_db, claimed_refs) if claimed_refs else {
         "per_owner": {},
@@ -1326,6 +1382,8 @@ def teacher_get_class(db_fn, relay_db, teacher_user, class_id):
         try:
             conn.execute("BEGIN IMMEDIATE")
             for m in members:
+                if m["id"] in backfill_hints:
+                    _sql_backfill_member_key_hint(conn, m["id"], backfill_hints[m["id"]])
                 ot = per_owner.get(m["course_owner_ref"])
                 if ot:
                     _update_member_telemetry_cache(
@@ -1608,7 +1666,12 @@ def teacher_import_roster(db_fn, lock, teacher_user, class_id, data):
 def _refresh_member_real_used(relay_db, member):
     if member["status"] in ("active", "paused"):
         try:
-            res = _relay_sync_owner_quota(relay_db, member["course_owner_ref"], int(member["total_quota"] or 0))
+            res = _relay_sync_owner_quota(
+                relay_db,
+                member["course_owner_ref"],
+                int(member["total_quota"] or 0),
+                desired_enabled=(member["status"] == "active"),
+            )
             return max(int(member["used_tokens_cached"] or 0), int(res.get("total_used") or 0))
         except Exception:
             pass
@@ -1668,6 +1731,11 @@ def teacher_batch_align(db_fn, lock, relay_db, teacher_user, class_id, data):
                     delta = target_base - cur_base
                     net_delta += delta
                     affected.append((m, delta, reward_total, real_used))
+                elif m["status"] in ("active", "paused") and not m["api_key_masked"]:
+                    sync_targets.append((
+                        m["id"], m["course_owner_ref"], cur_base + reward_total,
+                        m["status"] == "active", m["api_key_masked"],
+                    ))
 
             pool_stats = _compute_pool_stats(conn, tid)
             if net_delta > pool_stats["poolAvailable"]:
@@ -1690,7 +1758,9 @@ def teacher_batch_align(db_fn, lock, relay_db, teacher_user, class_id, data):
                     teacher_name, request_id=req_id, now=now,
                 )
                 if m["status"] in ("active", "paused"):
-                    sync_targets.append((m["course_owner_ref"], new_total, m["status"] == "active"))
+                    sync_targets.append((
+                        m["id"], m["course_owner_ref"], new_total, m["status"] == "active", m["api_key_masked"],
+                    ))
 
             if affected and net_delta != 0:
                 _append_pool_ledger(
@@ -1713,8 +1783,12 @@ def teacher_batch_align(db_fn, lock, relay_db, teacher_user, class_id, data):
         finally:
             conn.close()
 
-    for owner_ref, total_q, desired_enabled in sync_targets:
-        _relay_sync_owner_quota(relay_db, owner_ref, total_q, desired_enabled=desired_enabled)
+    for member_id, owner_ref, total_q, desired_enabled, existing_masked in sync_targets:
+        sres = _relay_sync_owner_quota(relay_db, owner_ref, total_q, desired_enabled=desired_enabled)
+        if not existing_masked:
+            _backfill_member_key_hint(
+                db_fn, relay_db, member_id, owner_ref, lock=lock, hint=(sres or {}).get("key_hint"),
+            )
     return 200, resp
 
 
@@ -1782,7 +1856,9 @@ def teacher_lab_reward(db_fn, lock, relay_db, teacher_user, class_id, data):
                 )
                 names.append(m["student_name"])
                 if m["status"] in ("active", "paused"):
-                    sync_targets.append((m["course_owner_ref"], new_total, m["status"] == "active"))
+                    sync_targets.append((
+                        m["id"], m["course_owner_ref"], new_total, m["status"] == "active", m["api_key_masked"],
+                    ))
 
             summary_names = "、".join(names[:3]) + (" 等" if len(names) > 3 else "")
             _append_pool_ledger(
@@ -1805,8 +1881,12 @@ def teacher_lab_reward(db_fn, lock, relay_db, teacher_user, class_id, data):
         finally:
             conn.close()
 
-    for owner_ref, total_q, desired_enabled in sync_targets:
-        _relay_sync_owner_quota(relay_db, owner_ref, total_q, desired_enabled=desired_enabled)
+    for member_id, owner_ref, total_q, desired_enabled, existing_masked in sync_targets:
+        sres = _relay_sync_owner_quota(relay_db, owner_ref, total_q, desired_enabled=desired_enabled)
+        if not existing_masked:
+            _backfill_member_key_hint(
+                db_fn, relay_db, member_id, owner_ref, lock=lock, hint=(sres or {}).get("key_hint"),
+            )
     return 200, resp
 
 
@@ -1905,7 +1985,9 @@ def teacher_adjust_member(db_fn, lock, relay_db, teacher_user, class_id, member_
                     )
 
             if m["status"] in ("active", "paused"):
-                sync_target = (m["course_owner_ref"], new_total, m["status"] == "active")
+                sync_target = (
+                    m["id"], m["course_owner_ref"], new_total, m["status"] == "active", m["api_key_masked"],
+                )
             updated_m = conn.execute("SELECT * FROM tp_class_members WHERE id = ?", (member_id,)).fetchone()
             new_pool = _compute_pool_stats(conn, tid)
             resp = {"ok": True, "member": _member_dict(updated_m, cls_row), "poolStats": new_pool}
@@ -1920,7 +2002,14 @@ def teacher_adjust_member(db_fn, lock, relay_db, teacher_user, class_id, member_
             conn.close()
 
     if sync_target:
-        _relay_sync_owner_quota(relay_db, *sync_target)
+        m_id, owner_ref, total_q, desired_enabled, existing_masked = sync_target
+        sres = _relay_sync_owner_quota(relay_db, owner_ref, total_q, desired_enabled=desired_enabled)
+        if not existing_masked:
+            hint = _backfill_member_key_hint(
+                db_fn, relay_db, m_id, owner_ref, lock=lock, hint=(sres or {}).get("key_hint"),
+            )
+            if hint:
+                resp["member"]["apiKeyMasked"] = hint
     return 200, resp
 
 
@@ -2301,15 +2390,19 @@ def student_bootstrap(db_fn, relay_db, student_user, headers=None):
     finally:
         conn.close()
 
-    # 刷新学生已认领且未归档课程的实时遥测缓存
-    active_refs = [r["course_owner_ref"] for r in claimed_rows if r["lifecycle"] == "active" and r["status"] in ("active", "paused")]
+    # 刷新学生已认领且未归档课程的实时遥测缓存（并按需自愈/回填缺失的密钥掩码）
+    active_claimed = [r for r in claimed_rows if r["lifecycle"] == "active" and r["status"] in ("active", "paused")]
+    active_refs = [r["course_owner_ref"] for r in active_claimed]
     if active_refs:
+        backfill_hints = _heal_missing_member_hints(relay_db, active_claimed)
         _telemetry_sync_once(relay_db)
         tel_map = (_telemetry_get_class(relay_db, active_refs).get("per_owner") or {})
         conn = db_fn()
         try:
             conn.execute("BEGIN IMMEDIATE")
             for r in claimed_rows:
+                if r["id"] in backfill_hints:
+                    _sql_backfill_member_key_hint(conn, r["id"], backfill_hints[r["id"]])
                 ot = tel_map.get(r["course_owner_ref"])
                 if ot and r["lifecycle"] == "active":
                     _update_member_telemetry_cache(
@@ -2519,6 +2612,7 @@ def student_get_course(db_fn, relay_db, student_user, class_id, headers=None):
 
     owner_ref = row["course_owner_ref"]
     sync_total_used = 0
+    backfill_hint = None
     if row["lifecycle"] == "active" and row["status"] in ("active", "paused"):
         _telemetry_sync_once(relay_db)
         try:
@@ -2526,8 +2620,15 @@ def student_get_course(db_fn, relay_db, student_user, class_id, headers=None):
                 relay_db, owner_ref, int(row["total_quota"] or 0), desired_enabled=(row["status"] == "active")
             )
             sync_total_used = int((sres or {}).get("total_used") or 0)
+            if not row["api_key_masked"]:
+                backfill_hint = (sres or {}).get("key_hint")
         except Exception:
             pass
+        if not row["api_key_masked"] and not backfill_hint:
+            try:
+                backfill_hint = relay.active_hint(relay_db, owner_ref)
+            except Exception:
+                pass
     tel = _telemetry_get_course_member(relay_db, owner_ref, recent_limit=30)
     mu = _normalize_model_usage(tel.get("model_usage"))
     effective_used = max(sync_total_used, int(tel.get("used_tokens") or 0))
@@ -2536,6 +2637,8 @@ def student_get_course(db_fn, relay_db, student_user, class_id, headers=None):
         conn = db_fn()
         try:
             conn.execute("BEGIN IMMEDIATE")
+            if backfill_hint:
+                _sql_backfill_member_key_hint(conn, row["id"], backfill_hint)
             _update_member_telemetry_cache(
                 conn, row["id"], effective_used,
                 tel.get("today_used_tokens"), tel.get("prompt_tokens_total"),
@@ -2620,7 +2723,11 @@ def student_reveal_key(db_fn, lock, relay_db, student_user, class_id):
             if recent >= REVEAL_RATE_LIMIT_PER_MIN:
                 conn.execute("ROLLBACK")
                 return 429, {"error": "获取密钥过于频繁，请 1 分钟后再试"}
+            member_id = row["id"]
             owner_ref = row["course_owner_ref"]
+            total_quota = int(row["total_quota"] or 0)
+            allowed_models = _parse_allowed_models_json(row["allowed_models_json"])
+            existing_masked = row["api_key_masked"]
             conn.execute("COMMIT")
         except BaseException:
             if conn.in_transaction:
@@ -2632,14 +2739,31 @@ def student_reveal_key(db_fn, lock, relay_db, student_user, class_id):
     try:
         revealed = _relay_reveal_active_key(relay_db, owner_ref)
     except relay.RelayUnavailable as exc:
-        return 503, {"error": str(exc)}
+        try:
+            _relay_sync_owner_quota(relay_db, owner_ref, total_quota, desired_enabled=True)
+            if relay.status_for_owner(relay_db, owner_ref) == "none":
+                _relay_issue_key(
+                    relay_db, owner_ref, "tp-heal:%s:%s" % (class_id, member_id),
+                    quota=total_quota, allowed_models=allowed_models,
+                )
+            revealed = _relay_reveal_active_key(relay_db, owner_ref)
+        except relay.RelayUnavailable as retry_exc:
+            return 503, {"error": str(retry_exc)}
+        except Exception:
+            return 503, {"error": str(exc)}
+
+    hint_to_backfill = None
+    if not existing_masked:
+        hint_to_backfill = revealed.get("hint") or relay.active_hint(relay_db, owner_ref)
 
     with lock:
         conn = db_fn()
         try:
             conn.execute("BEGIN IMMEDIATE")
+            if hint_to_backfill:
+                _sql_backfill_member_key_hint(conn, member_id, hint_to_backfill)
             org_service.audit(
-                conn, sid, "tp_student", None, "tp.key.reveal", "tp_class_member", row["id"],
+                conn, sid, "tp_student", None, "tp.key.reveal", "tp_class_member", member_id,
                 metadata={"classId": class_id, "hint": revealed.get("hint")},
             )
             conn.execute("COMMIT")

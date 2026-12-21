@@ -444,7 +444,12 @@ class NewApiClient:
             "group": "",
         }
         try:
-            return self._request("POST", "/api/token", payload)
+            try:
+                return self._request("POST", "/api/token/", payload)
+            except NewApiError as exc:
+                if exc.status not in (404, 405):
+                    raise
+                return self._request("POST", "/api/token", payload)
         except NewApiError as exc:
             if exc.duplicate:
                 existing = self.find_token(name)
@@ -502,7 +507,6 @@ class NewApiClient:
         payload = {
             "id": int(current.get("id") or token_id),
             "name": str(current.get("name") or ""),
-            "status": int(status if status is not None else (current.get("status") or 1)),
             "remain_quota": int(remain_quota if remain_quota is not None else (current.get("remain_quota") or 0)),
             "unlimited_quota": bool(
                 unlimited_quota if unlimited_quota is not None else current.get("unlimited_quota", False)
@@ -517,6 +521,8 @@ class NewApiClient:
             "allow_ips": str(current.get("allow_ips") or ""),
             "group": str(current.get("group") or ""),
         }
+        if status is not None:
+            payload["status"] = int(status)
         try:
             body = self._request("PUT", "/api/token/", payload)
         except NewApiError as exc:
@@ -591,9 +597,12 @@ class NewApiClient:
             key = data.get("key") or data.get("token") or data.get("value")
         else:
             key = data if isinstance(data, str) else None
+        key = str(key or "").strip()
         if not key:
             raise NewApiError("upstream_5xx", "token key missing", provider_token_id=token_id)
-        return str(key)
+        if not key.startswith("sk-"):
+            key = "sk-" + key
+        return key
 
     def delete_token(self, token_id):
         try:
@@ -1764,26 +1773,65 @@ def reveal_active_key(path, owner_ref):
 
 
 def sync_owner_quota(path, owner_ref, total_granted, desired_enabled=None):
-    """对齐平台总授信额度、归档历史消耗与当前 active token 剩余限额（支持 status=4 两步复活）。"""
+    """对齐平台总授信额度、归档历史消耗与当前 active token 剩余限额（支持 status=4 两步复活与自愈）。"""
     conn = connect(path)
     try:
         archived_used = _read_archived_used(conn, owner_ref)
         active = conn.execute(
-            "SELECT id, provider_token_id, used_quota, upstream_status FROM relay_keys "
+            "SELECT id, provider_token_id, used_quota, remaining_quota, upstream_status, key_hint FROM relay_keys "
             "WHERE owner_ref = ? AND state = 'active' LIMIT 1",
             (owner_ref,),
         ).fetchone()
     finally:
         conn.close()
 
+    total_granted_int = int(total_granted or 0)
+    client = _client()
+    if active is None:
+        has_stuck = False
+        conn = connect(path)
+        try:
+            stuck = conn.execute(
+                "SELECT id FROM relay_keys WHERE owner_ref = ? AND state IN ('pending', 'failed') LIMIT 1",
+                (owner_ref,),
+            ).fetchone()
+            if stuck is not None:
+                has_stuck = True
+                conn.execute("BEGIN IMMEDIATE")
+                conn.execute(
+                    "UPDATE relay_keys SET quota = ? WHERE owner_ref = ? AND state IN ('pending', 'failed')",
+                    (total_granted_int, owner_ref),
+                )
+                conn.execute("COMMIT")
+        except BaseException:
+            if conn.in_transaction:
+                conn.execute("ROLLBACK")
+            raise
+        finally:
+            conn.close()
+        if has_stuck and client.config.enabled:
+            try:
+                manual_reissue(path, owner_ref, quota_lookup=lambda _: total_granted_int)
+            except NewApiError:
+                pass
+            conn = connect(path)
+            try:
+                active = conn.execute(
+                    "SELECT id, provider_token_id, used_quota, remaining_quota, upstream_status, key_hint FROM relay_keys "
+                    "WHERE owner_ref = ? AND state = 'active' LIMIT 1",
+                    (owner_ref,),
+                ).fetchone()
+            finally:
+                conn.close()
+
     active_used = max(0, int(active["used_quota"] or 0)) if active is not None else 0
+    local_remain = _int_or_none(active["remaining_quota"]) if active is not None else None
     local_upstream_status = int(
         active["upstream_status"] if active is not None and active["upstream_status"] is not None else 1
     )
     upstream_status = local_upstream_status
     provider_id = int(active["provider_token_id"]) if (active is not None and active["provider_token_id"]) else None
     remote_remain = None
-    client = _client()
     if client.config.enabled and provider_id:
         try:
             tok = client.get_token(provider_id)
@@ -1795,38 +1843,34 @@ def sync_owner_quota(path, owner_ref, total_granted, desired_enabled=None):
         except NewApiError:
             pass
 
-    total_granted_int = int(total_granted or 0)
     total_used = archived_used + active_used
     target_remain = max(0, total_granted_int - total_used)
     expected_enabled = bool(desired_enabled) if desired_enabled is not None else (local_upstream_status != 2)
+    persisted_remain = target_remain
 
     if client.config.enabled and client.config.enforce_quota and provider_id:
+        if remote_remain is None or remote_remain != target_remain:
+            try:
+                updated = client.update_token(provider_id, remain_quota=target_remain)
+                if updated.get("remain_quota") is not None:
+                    persisted_remain = int(updated["remain_quota"])
+                if updated.get("status") is not None:
+                    upstream_status = int(updated["status"])
+            except NewApiError:
+                persisted_remain = (
+                    remote_remain if remote_remain is not None
+                    else (local_remain if local_remain is not None else target_remain)
+                )
         try:
-            if upstream_status == 4 and target_remain > 0:
-                if remote_remain is None or remote_remain != target_remain:
-                    step1_status = 2 if (local_upstream_status == 2 and desired_enabled is None) or desired_enabled is False else upstream_status
-                    updated = client.update_token(provider_id, remain_quota=target_remain, status=step1_status)
-                    if updated.get("status") is not None:
-                        upstream_status = int(updated["status"])
-                if expected_enabled:
-                    revived = client.update_token(provider_id, status=1, status_only=True)
-                    upstream_status = int(revived.get("status") if revived.get("status") is not None else 1)
-                elif desired_enabled is False and upstream_status != 2:
-                    disabled = client.update_token(provider_id, status=2, status_only=True)
-                    upstream_status = int(disabled.get("status") if disabled.get("status") is not None else 2)
-                elif local_upstream_status == 2 and desired_enabled is None:
-                    upstream_status = 2
-            else:
-                if remote_remain is not None and remote_remain != target_remain:
-                    client.update_token(provider_id, remain_quota=target_remain, status=upstream_status)
-                if desired_enabled is True and upstream_status == 2 and target_remain > 0:
-                    revived = client.update_token(provider_id, status=1, status_only=True)
-                    upstream_status = int(revived.get("status") if revived.get("status") is not None else 1)
-                elif desired_enabled is False and upstream_status == 1:
-                    disabled = client.update_token(provider_id, status=2, status_only=True)
-                    upstream_status = int(disabled.get("status") if disabled.get("status") is not None else 2)
+            if upstream_status in (2, 4) and expected_enabled and target_remain > 0:
+                revived = client.update_token(provider_id, status=1, status_only=True)
+                upstream_status = int(revived.get("status") if revived.get("status") is not None else 1)
+            elif not expected_enabled and upstream_status != 2:
+                disabled = client.update_token(provider_id, status=2, status_only=True)
+                upstream_status = int(disabled.get("status") if disabled.get("status") is not None else 2)
         except NewApiError:
-            pass
+            if local_upstream_status == 2 and desired_enabled is None:
+                upstream_status = 2
 
     now = time.time()
     conn = connect(path)
@@ -1835,7 +1879,7 @@ def sync_owner_quota(path, owner_ref, total_granted, desired_enabled=None):
         if active is not None:
             conn.execute(
                 "UPDATE relay_keys SET used_quota = ?, remaining_quota = ?, upstream_status = ? WHERE id = ?",
-                (active_used, target_remain, upstream_status, active["id"]),
+                (active_used, persisted_remain, upstream_status, active["id"]),
             )
         conn.execute(
             "UPDATE relay_accounts SET last_synced_at = ? WHERE owner_ref = ?",
@@ -1854,8 +1898,9 @@ def sync_owner_quota(path, owner_ref, total_granted, desired_enabled=None):
         "archived_used": archived_used,
         "active_used": active_used,
         "total_used": total_used,
-        "remaining": target_remain,
+        "remaining": persisted_remain,
         "upstream_status": upstream_status,
+        "key_hint": active["key_hint"] if active is not None else None,
     }
 
 

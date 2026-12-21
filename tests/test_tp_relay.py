@@ -4,6 +4,7 @@ import json
 import os
 import sqlite3
 import tempfile
+import threading
 import time
 import unittest
 from unittest import mock
@@ -11,6 +12,7 @@ from unittest import mock
 import migrations
 import relay
 import relay_telemetry
+import tp_service
 from tests.fake_new_api import FakeNewApi
 
 
@@ -278,6 +280,142 @@ class TpRelayTests(unittest.TestCase):
             empty_cls = relay_telemetry.get_class_telemetry(db_path, [], now=now_ts)
             self.assertEqual(empty_cls["per_owner"], {})
             self.assertEqual(len(empty_cls["class_daily_trend_14d"]), 14)
+
+    def test_trailing_slash_sk_prefix_zero_claim_and_self_heal(self):
+        with FakeNewApi() as fake, tempfile.TemporaryDirectory() as tmp, hard_quota_env(fake):
+            fake.raw_key_without_sk_prefix = True
+            fake.disable_get_key = True
+            relay_db = os.path.join(tmp, "relay.sqlite")
+            main_db = os.path.join(tmp, "main.sqlite")
+            relay.init(relay_db)
+
+            def db_fn():
+                conn = sqlite3.connect(main_db, timeout=15)
+                conn.row_factory = sqlite3.Row
+                conn.isolation_level = None
+                return conn
+
+            conn = db_fn()
+            try:
+                conn.execute(
+                    "CREATE TABLE IF NOT EXISTS audit_events ("
+                    "id INTEGER PRIMARY KEY AUTOINCREMENT, actor_user_id TEXT, actor_role TEXT, org_id TEXT, "
+                    "action TEXT, resource_type TEXT, resource_id TEXT, request_id TEXT, metadata_json TEXT, created_at REAL)"
+                )
+                tp_service.ensure_tables(conn)
+            finally:
+                conn.close()
+
+            lock = threading.RLock()
+            hash_pw = lambda pw, salt: relay.digest(salt.hex() + ":" + pw)
+            digest_fn = relay.digest
+
+            _, t_reg = tp_service.teacher_register(db_fn, lock, hash_pw, digest_fn, {
+                "name": "张老师", "title": "副教授", "school": "华中科技大学",
+                "email": "zhang.fix@hust.edu.cn", "password": "pass1234",
+            })
+            t_user = tp_service.require_tp_user(db_fn, digest_fn, t_reg["token"], expected_role="teacher")
+            _, cls_res = tp_service.teacher_create_class(db_fn, lock, t_user, {
+                "courseName": "数据结构", "className": "DS-1", "suggestedPerStudent": 500000, "dailyLimitPerStudent": 100000,
+            })
+            cid = cls_res["cls"]["id"]
+            claim_code = cls_res["cls"]["claimCode"]
+            _, imp = tp_service.teacher_import_roster(db_fn, lock, t_user, cid, {
+                "rawText": "202409001,甲\n202409002,乙\n202409003,丙", "mode": "zero",
+            })
+            m1_id, m2_id, m3_id = [m["id"] for m in imp["members"]]
+
+            def reg_student(no, name, email):
+                _, r = tp_service.student_register(db_fn, lock, hash_pw, digest_fn, {
+                    "studentNo": no, "name": name, "school": "华中科技大学", "email": email, "password": "pass1234",
+                })
+                return tp_service.require_tp_user(db_fn, digest_fn, r["token"], expected_role="student")
+
+            s1 = reg_student("202409001", "甲", "s1.fix@hust.edu.cn")
+            s2 = reg_student("202409002", "乙", "s2.fix@hust.edu.cn")
+            s3 = reg_student("202409003", "丙", "s3.fix@hust.edu.cn")
+
+            # 1) 0 额度认领：POST /api/token/ + POST /key 无 sk- 前缀自动补齐 sk-，再 batch-align 到 500,000
+            code, c1 = tp_service.student_claim(db_fn, lock, relay_db, s1, {"claimCode": claim_code})
+            self.assertEqual(code, 200)
+            self.assertTrue(c1["initialPlainKey"].startswith("sk-"))
+            self.assertTrue(c1["apiKeyMasked"].startswith("sk-"))
+            _, ba1 = tp_service.teacher_batch_align(db_fn, lock, relay_db, t_user, cid, {
+                "targetBase": 500000, "memberIds": [m1_id],
+            })
+            self.assertEqual(ba1["updatedCount"], 1)
+            ref1 = tp_service.course_owner_ref_of(cid, "202409001")
+            with sqlite3.connect(relay_db) as rconn:
+                rconn.row_factory = sqlite3.Row
+                rk1 = rconn.execute("SELECT state, remaining_quota FROM relay_keys WHERE owner_ref = ?", (ref1,)).fetchone()
+                self.assertEqual(rk1["state"], "active")
+                self.assertEqual(rk1["remaining_quota"], 500000)
+            tok1 = fake.token_by_name(relay.token_name(ref1, "tp-claim:%s:%s" % (cid, m1_id)))
+            self.assertEqual(tok1["remain_quota"], 500000)
+            self.assertEqual(tok1["status"], 1)
+
+            # 2) 上游故障导致认领卡在 pending 且 api_key_masked=NULL；恢复后 batch-align / get_course / reveal 自愈并回填掩码
+            fake.fail_mode = "http_500"
+            _, c2 = tp_service.student_claim(db_fn, lock, relay_db, s2, {"claimCode": claim_code})
+            _, c3 = tp_service.student_claim(db_fn, lock, relay_db, s3, {"claimCode": claim_code})
+            self.assertIsNone(c2["apiKeyMasked"])
+            self.assertIsNone(c3["apiKeyMasked"])
+            fake.fail_mode = None
+
+            # s2 通过 batch-align 自愈到 active + remain_quota=500000 + 回填 api_key_masked
+            tp_service.teacher_batch_align(db_fn, lock, relay_db, t_user, cid, {
+                "targetBase": 500000, "memberIds": [m2_id],
+            })
+            _, sc2 = tp_service.student_get_course(db_fn, relay_db, s2, cid)
+            self.assertTrue((sc2["member"]["apiKeyMasked"] or "").startswith("sk-"))
+            ref2 = tp_service.course_owner_ref_of(cid, "202409002")
+            self.assertEqual(fake.token_by_name(relay.token_name(ref2, "tp-claim:%s:%s" % (cid, m2_id)))["remain_quota"], 500000)
+
+            # s3 直接调 reveal_key：自愈并回填 api_key_masked + 返回 sk- 明文
+            code, rev3 = tp_service.student_reveal_key(db_fn, lock, relay_db, s3, cid)
+            self.assertEqual(code, 200)
+            self.assertTrue(rev3["key"].startswith("sk-"))
+            _, s3_boot = tp_service.student_bootstrap(db_fn, relay_db, s3)
+            self.assertTrue((s3_boot["claimedCourses"][0]["member"]["apiKeyMasked"] or "").startswith("sk-"))
+
+            # 3) 上游 update_token 失败及全断网（get_token + update_token 均失败）时不虚假写入 target_remain
+            fake.fail_mode = "update_token_500"
+            failed_sync = relay.sync_owner_quota(relay_db, ref2, 700000)
+            self.assertEqual(failed_sync["remaining"], 500000)
+            self.assertTrue((failed_sync["key_hint"] or "").startswith("sk-"))
+            fake.fail_mode = None
+
+            with mock.patch.dict(os.environ, {"NEW_API_TOKEN": "bad-token"}):
+                outage_sync = relay.sync_owner_quota(relay_db, ref2, 900000)
+            self.assertEqual(outage_sync["remaining"], 500000)
+            with sqlite3.connect(relay_db) as rconn:
+                rconn.row_factory = sqlite3.Row
+                rk2 = rconn.execute("SELECT remaining_quota FROM relay_keys WHERE owner_ref = ?", (ref2,)).fetchone()
+                self.assertEqual(rk2["remaining_quota"], 500000)
+
+            # 4) 暂停成员在卡 pending 时触发 _refresh_member_real_used 自愈必须保持 status=2；
+            # 且 local_upstream_status=2, desired_enabled=None 会把上游漂移的 status=1 拉回 2
+            _, imp_p = tp_service.teacher_import_roster(db_fn, lock, t_user, cid, {
+                "rawText": "202409004,丁", "mode": "allocate", "perStudentQuota": 200000,
+            })
+            m4_id = imp_p["members"][0]["id"]
+            s4 = reg_student("202409004", "丁", "s4.fix@hust.edu.cn")
+            fake.fail_mode = "http_500"
+            tp_service.student_claim(db_fn, lock, relay_db, s4, {"claimCode": claim_code})
+            fake.fail_mode = None
+            tp_service.teacher_toggle_pause(db_fn, lock, relay_db, t_user, cid, m4_id)
+            code, bad_adj = tp_service.teacher_adjust_member(db_fn, lock, relay_db, t_user, cid, m4_id, {
+                "newBaseQuota": 900000000,
+            })
+            self.assertEqual(code, 409)
+            ref4 = tp_service.course_owner_ref_of(cid, "202409004")
+            t4_name = relay.token_name(ref4, "tp-claim:%s:%s" % (cid, m4_id))
+            self.assertEqual(fake.token_by_name(t4_name)["status"], 2)
+
+            fake.set_quota(t4_name, status=1)
+            synced_paused = relay.sync_owner_quota(relay_db, ref4, 200000, desired_enabled=None)
+            self.assertEqual(synced_paused["upstream_status"], 2)
+            self.assertEqual(fake.token_by_name(t4_name)["status"], 2)
 
 
 if __name__ == "__main__":
