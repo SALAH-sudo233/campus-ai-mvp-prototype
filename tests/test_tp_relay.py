@@ -25,7 +25,7 @@ def hard_quota_env(fake, **extra):
         "NEW_API_USER_ID": "1",
         "NEW_API_TIMEOUT": "2",
         "NEW_API_HARD_QUOTA": "1",
-        "NEW_API_ALLOWED_MODELS": "deepseek-chat,deepseek-reasoner",
+        "NEW_API_ALLOWED_MODELS": "deepseek-flash,deepseek-v4-pro",
     }
     values.update(extra)
     with mock.patch.dict(os.environ, values, clear=False):
@@ -151,24 +151,24 @@ class TpRelayTests(unittest.TestCase):
             owner = "tpk_aaaa1111bbbb2222"
             relay.upsert_account(db_path, owner, "course_member", "CLS1:2024002", "李四")
 
-            issued = relay.issue_key(db_path, owner, "r1", quota=5000, allowed_models=["deepseek-chat"])
+            issued = relay.issue_key(db_path, owner, "r1", quota=5000, allowed_models=["deepseek-flash"])
             self.assertEqual(issued["status"], "active")
             tname1 = relay.token_name(owner, "r1")
             t1 = fake.token_by_name(tname1)
             self.assertTrue(t1["model_limits_enabled"])
-            self.assertEqual(t1["model_limits"], "deepseek-chat")
+            self.assertEqual(t1["model_limits"], "deepseek-flash")
 
             # 动态更新课程模型白名单
-            updated = relay.update_owner_models(db_path, owner, ["deepseek-chat", "deepseek-reasoner"])
+            updated = relay.update_owner_models(db_path, owner, ["deepseek-flash", "deepseek-v4-pro"])
             self.assertTrue(updated["updated"])
-            self.assertEqual(updated["allowed_models"], "deepseek-chat,deepseek-reasoner")
-            self.assertEqual(fake.token_by_name(tname1)["model_limits"], "deepseek-chat,deepseek-reasoner")
+            self.assertEqual(updated["allowed_models"], "deepseek-flash,deepseek-v4-pro")
+            self.assertEqual(fake.token_by_name(tname1)["model_limits"], "deepseek-flash,deepseek-v4-pro")
 
             # 消费一部分并轮换，再模拟结课归档与 delete_fail 补偿
             fake.set_quota(tname1, remaining=4200, used=800)
-            relay.rotate_key(db_path, owner, "r2", quota=5000, allowed_models="deepseek-reasoner")
+            relay.rotate_key(db_path, owner, "r2", quota=5000, allowed_models="deepseek-v4-pro")
             tname2 = relay.token_name(owner, "r2")
-            self.assertEqual(fake.token_by_name(tname2)["model_limits"], "deepseek-reasoner")
+            self.assertEqual(fake.token_by_name(tname2)["model_limits"], "deepseek-v4-pro")
             fake.set_quota(tname2, remaining=3700, used=500)
 
             fake.fail_mode = "delete_fail"
@@ -212,7 +212,7 @@ class TpRelayTests(unittest.TestCase):
             for i in range(103):
                 fake.add_log(
                     t1_name,
-                    model_name="deepseek-chat",
+                    model_name="deepseek-flash",
                     prompt_tokens=10,
                     completion_tokens=5,
                     quota=15,
@@ -221,7 +221,7 @@ class TpRelayTests(unittest.TestCase):
                 )
             fake.add_log(
                 t1_name,
-                model_name="deepseek-reasoner",
+                model_name="deepseek-v4-pro",
                 prompt_tokens=200,
                 completion_tokens=100,
                 quota=300,
@@ -229,7 +229,7 @@ class TpRelayTests(unittest.TestCase):
             )
             fake.add_log(
                 t2_name,
-                model_name="deepseek-chat",
+                model_name="deepseek-flash",
                 prompt_tokens=40,
                 completion_tokens=60,
                 quota=100,
@@ -242,7 +242,7 @@ class TpRelayTests(unittest.TestCase):
                 }) + "\n")
                 handle.write(json.dumps({
                     "ts": now_ts - 2, "status": 429, "key_sha16": sha1,
-                    "latency_ms": 18, "model": "deepseek-chat", "ua": "Cursor/0.45.0"
+                    "latency_ms": 18, "model": "deepseek-flash", "ua": "Cursor/0.45.0"
                 }) + "\n")
 
             sync_res = relay_telemetry.sync_once(db_path, nginx_v1_log_path=nginx_log)
@@ -259,8 +259,8 @@ class TpRelayTests(unittest.TestCase):
             self.assertEqual(len(m1["daily_trend_14d"]), 14)
             self.assertEqual(m1["daily_trend_14d"][-1]["prompt"], 200)
             self.assertEqual(m1["daily_trend_14d"][-1]["completion"], 100)
-            self.assertEqual(m1["model_usage"]["deepseek-chat"]["calls"], 103)
-            self.assertEqual(m1["model_usage"]["deepseek-reasoner"]["tokens"], 300)
+            self.assertEqual(m1["model_usage"]["deepseek-flash"]["calls"], 103)
+            self.assertEqual(m1["model_usage"]["deepseek-v4-pro"]["tokens"], 300)
             self.assertEqual(len(m1["recent_calls"]), 5)
             self.assertIn("429", m1["recent_calls"][0]["status"])
             self.assertEqual(m1["recent_calls"][0]["clientApp"], "Cursor")
@@ -274,8 +274,8 @@ class TpRelayTests(unittest.TestCase):
             self.assertIsNone(cls["per_owner"]["tpk_empty"]["last_call_at"])
             self.assertEqual(len(cls["class_daily_trend_14d"]), 14)
             self.assertEqual(cls["class_daily_trend_14d"][-1]["activeStudents"], 2)
-            self.assertEqual(cls["class_model_usage"]["deepseek-chat"], 103 * 15 + 100)
-            self.assertEqual(cls["class_model_usage"]["deepseek-reasoner"], 300)
+            self.assertEqual(cls["class_model_usage"]["deepseek-flash"], 103 * 15 + 100)
+            self.assertEqual(cls["class_model_usage"]["deepseek-v4-pro"], 300)
 
             empty_cls = relay_telemetry.get_class_telemetry(db_path, [], now=now_ts)
             self.assertEqual(empty_cls["per_owner"], {})
@@ -553,6 +553,23 @@ class TpRelayTests(unittest.TestCase):
             self.assertNotIn("archived", csv_arch_text)
             _, md3 = tp_service.teacher_get_member_detail(db_fn, relay_db, t_user, cid, m3_id)
             self.assertTrue({"initial_base", "settle_reclaim"}.issubset({x["entryType"] for x in md3["quotaLogs"]}))
+
+    def test_legacy_model_aliases_fold_cleanly(self):
+        self.assertEqual(
+            tp_service._parse_allowed_models_json('["deepseek-chat", "deepseek-flash", "deepseek-reasoner"]'),
+            ["deepseek-flash", "deepseek-v4-pro"],
+        )
+        self.assertEqual(tp_service._parse_allowed_models_json("[]"), ["deepseek-flash", "deepseek-v4-pro"])
+        self.assertEqual(
+            tp_service._normalize_model_usage({
+                "deepseek-chat": {"tokens": 1200, "calls": 3},
+                "deepseek-flash": {"tokens": 800, "calls": 2},
+                "deepseek-reasoner": 450,
+            }),
+            {"deepseek-flash": 2000, "deepseek-v4-pro": 450},
+        )
+        with self.assertRaises(ValueError):
+            tp_service._normalize_models(["deepseek-chat"])
 
 
 if __name__ == "__main__":

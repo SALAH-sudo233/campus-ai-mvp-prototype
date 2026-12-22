@@ -270,7 +270,7 @@ class TpPlatformTests(unittest.TestCase):
             _, c1 = server.post("/api/tp/v1/teacher/classes", {
                 "courseName": "操作系统", "className": "OS-1班",
                 "suggestedPerStudent": 500000, "dailyLimitPerStudent": 100000,
-                "allowedModels": ["deepseek-chat"],
+                "allowedModels": ["deepseek-flash"],
             }, token=t_tok)
             _, c2 = server.post("/api/tp/v1/teacher/classes", {
                 "courseName": "编译原理", "className": "CP-1班",
@@ -365,10 +365,10 @@ class TpPlatformTests(unittest.TestCase):
 
             # 更新护栏模型配置
             code, guard_res = server.request("PUT", f"/api/tp/v1/teacher/classes/{c2_id}/guardrails", {
-                "dailyLimitPerStudent": 200000, "lowBalanceWarnPct": 20, "allowedModels": ["deepseek-chat"],
+                "dailyLimitPerStudent": 200000, "lowBalanceWarnPct": 20, "allowedModels": ["deepseek-flash"],
             }, token=t_tok)
             self.assertEqual(code, 200, guard_res)
-            self.assertEqual(guard_res["cls"]["allowedModels"], ["deepseek-chat"])
+            self.assertEqual(guard_res["cls"]["allowedModels"], ["deepseek-flash"])
 
     def test_manual_pause_vs_daily_cap_recovery_and_pg_schema_compat(self):
         with DemoServer(env_overrides={"NEW_API_HARD_QUOTA": "1"}) as server:
@@ -415,7 +415,7 @@ class TpPlatformTests(unittest.TestCase):
             with server.new_api.lock:
                 server.new_api.logs.append({
                     "id": 9001, "type": 2, "created_at": now,
-                    "token_name": tname_1, "model_name": "deepseek-chat",
+                    "token_name": tname_1, "model_name": "deepseek-flash",
                     "prompt_tokens": 800, "completion_tokens": 500, "quota": 1300,
                 })
 
@@ -490,13 +490,13 @@ class TpPlatformTests(unittest.TestCase):
             code, c_a = server.post("/api/tp/v1/teacher/classes", {
                 "courseName": "课程A", "className": "A班",
                 "suggestedPerStudent": 200000, "dailyLimitPerStudent": 500000,
-                "allowedModels": ["deepseek-chat"],
+                "allowedModels": ["deepseek-flash"],
             }, token=t_tok)
             self.assertEqual(code, 201, c_a)
             code, c_b = server.post("/api/tp/v1/teacher/classes", {
                 "courseName": "课程B", "className": "B班",
                 "suggestedPerStudent": 300000, "dailyLimitPerStudent": 500000,
-                "allowedModels": ["deepseek-chat", "deepseek-reasoner"],
+                "allowedModels": ["deepseek-flash", "deepseek-v4-pro"],
             }, token=t_tok)
             self.assertEqual(code, 201, c_b)
             cid_a, code_a = c_a["cls"]["id"], c_a["cls"]["claimCode"]
@@ -540,10 +540,10 @@ class TpPlatformTests(unittest.TestCase):
                 tok_a = server.new_api.tokens[tid_a]
                 tok_b = server.new_api.tokens[tid_b]
                 self.assertFalse(tok_a["unlimited_quota"])
-                self.assertEqual(tok_a["model_limits"], "deepseek-chat")
+                self.assertEqual(tok_a["model_limits"], "deepseek-flash")
                 self.assertEqual(tok_a["remain_quota"], 200000)
                 self.assertFalse(tok_b["unlimited_quota"])
-                self.assertEqual(tok_b["model_limits"], "deepseek-chat,deepseek-reasoner")
+                self.assertEqual(tok_b["model_limits"], "deepseek-flash,deepseek-v4-pro")
                 self.assertEqual(tok_b["remain_quota"], 300000)
                 # 模拟课程 A Token 耗尽变 status=4
                 tok_a["used_quota"] = 200000
@@ -574,7 +574,7 @@ class TpPlatformTests(unittest.TestCase):
             with server.new_api.lock:
                 self.assertNotIn(tid_a, server.new_api.tokens)
                 self.assertEqual(server.new_api.tokens[tid_a_new]["remain_quota"], 100000)
-                self.assertEqual(server.new_api.tokens[tid_a_new]["model_limits"], "deepseek-chat")
+                self.assertEqual(server.new_api.tokens[tid_a_new]["model_limits"], "deepseek-flash")
                 # 模拟新 Key 又消费 20,000
                 server.new_api.tokens[tid_a_new]["used_quota"] = 20000
                 server.new_api.tokens[tid_a_new]["remain_quota"] = 80000

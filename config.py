@@ -12,8 +12,8 @@ V1_INCENTIVE_POOL_TOTAL = 20_000_000
 V1_WARN_THRESHOLD_PCT = 80
 V1_MAX_24H_IPS = 8
 V1_ALLOWED_MODELS = [
-    {"id": "deepseek-chat", "label": "DeepSeek-V3 (通用对话 / 代码主力)"},
-    {"id": "deepseek-reasoner", "label": "DeepSeek-R1 (深度思考 / 复杂推理)"},
+    {"id": "deepseek-flash", "label": "DeepSeek-V4.1-Flash (日常编码 / 实验主力)"},
+    {"id": "deepseek-v4-pro", "label": "DeepSeek-V4-Pro (深度思考 / 复杂推理)"},
 ]
 PILOT_EMAIL_SUFFIX = "@hust.edu.cn"
 WHU_ORG = {

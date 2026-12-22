@@ -74,7 +74,7 @@
         lastCallAt: "2026-12-17 16:42",
         apiKeyPlain: "sk-demo-se2401-9f8a7c6b5d4e3f2a1b0c",
         apiKeyMasked: "sk-demo-****...1b0c",
-        modelUsage: { "deepseek-chat": 2950000, "deepseek-reasoner": 1330000 },
+        modelUsage: { "deepseek-flash": 2950000, "deepseek-v4-pro": 1330000 },
         dailyTrend14d: buildTrend([
           [92000, 54000], [110000, 64000], [68000, 40000], [84000, 49000],
           [118000, 70000], [105000, 62000], [132000, 78000], [98000, 58000],
@@ -86,18 +86,18 @@
           { id: "rw_02", time: "2026-12-12 20:05", amount: 200000, reason: "实验 3：微服务幂等测试覆盖率达标奖励", operator: "周明哲" }
         ],
         recentCalls: [
-          { id: "call_se_101", time: "2026-12-17 16:42:18", model: "deepseek-reasoner", clientApp: "Cursor IDE", promptTokens: 4120, completionTokens: 2380, totalTokens: 6500, latencyMs: 1840, status: 200 },
-          { id: "call_se_102", time: "2026-12-17 15:18:04", model: "deepseek-chat", clientApp: "Cursor IDE", promptTokens: 6200, completionTokens: 3400, totalTokens: 9600, latencyMs: 1120, status: 200 },
-          { id: "call_se_103", time: "2026-12-17 11:09:45", model: "deepseek-chat", clientApp: "Claude Code", promptTokens: 8900, completionTokens: 4100, totalTokens: 13000, latencyMs: 1480, status: 200 },
-          { id: "call_se_104", time: "2026-12-17 09:34:12", model: "deepseek-reasoner", clientApp: "Python SDK", promptTokens: 5400, completionTokens: 3600, totalTokens: 9000, latencyMs: 2150, status: 200 },
-          { id: "call_se_105", time: "2026-12-16 21:15:33", model: "deepseek-chat", clientApp: "Cursor IDE", promptTokens: 7400, completionTokens: 4200, totalTokens: 11600, latencyMs: 1290, status: 200 },
-          { id: "call_se_106", time: "2026-12-16 19:48:20", model: "deepseek-reasoner", clientApp: "Claude Code", promptTokens: 6800, completionTokens: 4500, totalTokens: 11300, latencyMs: 2310, status: 200 },
-          { id: "call_se_107", time: "2026-12-16 14:22:09", model: "deepseek-chat", clientApp: "VS Code", promptTokens: 4300, completionTokens: 2100, totalTokens: 6400, latencyMs: 960, status: 200 },
-          { id: "call_se_108", time: "2026-12-15 20:06:51", model: "deepseek-chat", clientApp: "Cursor IDE", promptTokens: 9200, completionTokens: 4800, totalTokens: 14000, latencyMs: 1520, status: 200 },
-          { id: "call_se_109", time: "2026-12-15 16:40:17", model: "deepseek-reasoner", clientApp: "Python SDK", promptTokens: 5100, completionTokens: 3300, totalTokens: 8400, latencyMs: 1980, status: 200 },
-          { id: "call_se_110", time: "2026-12-14 22:03:11", model: "deepseek-chat", clientApp: "Claude Code", promptTokens: 7800, completionTokens: 3900, totalTokens: 11700, latencyMs: 1360, status: 200 },
-          { id: "call_se_111", time: "2026-12-14 15:11:29", model: "deepseek-chat", clientApp: "Cursor IDE", promptTokens: 3900, completionTokens: 2200, totalTokens: 6100, latencyMs: 890, status: 200 },
-          { id: "call_se_112", time: "2026-12-13 19:27:44", model: "deepseek-reasoner", clientApp: "Cursor IDE", promptTokens: 6400, completionTokens: 3800, totalTokens: 10200, latencyMs: 2040, status: 200 }
+          { id: "call_se_101", time: "2026-12-17 16:42:18", model: "deepseek-v4-pro", clientApp: "Cursor IDE", promptTokens: 4120, completionTokens: 2380, totalTokens: 6500, latencyMs: 1840, status: 200 },
+          { id: "call_se_102", time: "2026-12-17 15:18:04", model: "deepseek-flash", clientApp: "Cursor IDE", promptTokens: 6200, completionTokens: 3400, totalTokens: 9600, latencyMs: 1120, status: 200 },
+          { id: "call_se_103", time: "2026-12-17 11:09:45", model: "deepseek-flash", clientApp: "Claude Code", promptTokens: 8900, completionTokens: 4100, totalTokens: 13000, latencyMs: 1480, status: 200 },
+          { id: "call_se_104", time: "2026-12-17 09:34:12", model: "deepseek-v4-pro", clientApp: "Python SDK", promptTokens: 5400, completionTokens: 3600, totalTokens: 9000, latencyMs: 2150, status: 200 },
+          { id: "call_se_105", time: "2026-12-16 21:15:33", model: "deepseek-flash", clientApp: "Cursor IDE", promptTokens: 7400, completionTokens: 4200, totalTokens: 11600, latencyMs: 1290, status: 200 },
+          { id: "call_se_106", time: "2026-12-16 19:48:20", model: "deepseek-v4-pro", clientApp: "Claude Code", promptTokens: 6800, completionTokens: 4500, totalTokens: 11300, latencyMs: 2310, status: 200 },
+          { id: "call_se_107", time: "2026-12-16 14:22:09", model: "deepseek-flash", clientApp: "VS Code", promptTokens: 4300, completionTokens: 2100, totalTokens: 6400, latencyMs: 960, status: 200 },
+          { id: "call_se_108", time: "2026-12-15 20:06:51", model: "deepseek-flash", clientApp: "Cursor IDE", promptTokens: 9200, completionTokens: 4800, totalTokens: 14000, latencyMs: 1520, status: 200 },
+          { id: "call_se_109", time: "2026-12-15 16:40:17", model: "deepseek-v4-pro", clientApp: "Python SDK", promptTokens: 5100, completionTokens: 3300, totalTokens: 8400, latencyMs: 1980, status: 200 },
+          { id: "call_se_110", time: "2026-12-14 22:03:11", model: "deepseek-flash", clientApp: "Claude Code", promptTokens: 7800, completionTokens: 3900, totalTokens: 11700, latencyMs: 1360, status: 200 },
+          { id: "call_se_111", time: "2026-12-14 15:11:29", model: "deepseek-flash", clientApp: "Cursor IDE", promptTokens: 3900, completionTokens: 2200, totalTokens: 6100, latencyMs: 890, status: 200 },
+          { id: "call_se_112", time: "2026-12-13 19:27:44", model: "deepseek-v4-pro", clientApp: "Cursor IDE", promptTokens: 6400, completionTokens: 3800, totalTokens: 10200, latencyMs: 2040, status: 200 }
         ]
       },
       {
@@ -119,7 +119,7 @@
         lastCallAt: "2026-12-17 16:15",
         apiKeyPlain: "sk-demo-se2401-4a2b8c1d9e0f3a4b5c6d",
         apiKeyMasked: "sk-demo-****...5c6d",
-        modelUsage: { "deepseek-chat": 3620000, "deepseek-reasoner": 1500000 },
+        modelUsage: { "deepseek-flash": 3620000, "deepseek-v4-pro": 1500000 },
         dailyTrend14d: buildTrend([
           [110000, 65000], [125000, 72000], [95000, 56000], [108000, 64000],
           [130000, 78000], [116000, 68000], [140000, 84000], [122000, 72000],
@@ -130,10 +130,10 @@
           { id: "rw_03", time: "2026-11-28 18:10", amount: 300000, reason: "实验 2：需求建模与接口契约按时完成奖励", operator: "周明哲" }
         ],
         recentCalls: [
-          { id: "call_se_201", time: "2026-12-17 16:15:08", model: "deepseek-chat", clientApp: "Cursor IDE", promptTokens: 5800, completionTokens: 3200, totalTokens: 9000, latencyMs: 1180, status: 200 },
-          { id: "call_se_202", time: "2026-12-17 14:40:22", model: "deepseek-reasoner", clientApp: "VS Code", promptTokens: 4600, completionTokens: 2900, totalTokens: 7500, latencyMs: 1920, status: 200 },
-          { id: "call_se_203", time: "2026-12-16 20:19:40", model: "deepseek-chat", clientApp: "Claude Code", promptTokens: 8200, completionTokens: 4400, totalTokens: 12600, latencyMs: 1410, status: 200 },
-          { id: "call_se_204", time: "2026-12-15 17:05:13", model: "deepseek-chat", clientApp: "Cursor IDE", promptTokens: 6100, completionTokens: 3500, totalTokens: 9600, latencyMs: 1240, status: 200 }
+          { id: "call_se_201", time: "2026-12-17 16:15:08", model: "deepseek-flash", clientApp: "Cursor IDE", promptTokens: 5800, completionTokens: 3200, totalTokens: 9000, latencyMs: 1180, status: 200 },
+          { id: "call_se_202", time: "2026-12-17 14:40:22", model: "deepseek-v4-pro", clientApp: "VS Code", promptTokens: 4600, completionTokens: 2900, totalTokens: 7500, latencyMs: 1920, status: 200 },
+          { id: "call_se_203", time: "2026-12-16 20:19:40", model: "deepseek-flash", clientApp: "Claude Code", promptTokens: 8200, completionTokens: 4400, totalTokens: 12600, latencyMs: 1410, status: 200 },
+          { id: "call_se_204", time: "2026-12-15 17:05:13", model: "deepseek-flash", clientApp: "Cursor IDE", promptTokens: 6100, completionTokens: 3500, totalTokens: 9600, latencyMs: 1240, status: 200 }
         ]
       },
       {
@@ -155,7 +155,7 @@
         lastCallAt: "2026-12-17 16:55",
         apiKeyPlain: "sk-demo-se2401-7e3f1a9c2b4d6e8f0a1c",
         apiKeyMasked: "sk-demo-****...0a1c",
-        modelUsage: { "deepseek-chat": 5680000, "deepseek-reasoner": 3900000 },
+        modelUsage: { "deepseek-flash": 5680000, "deepseek-v4-pro": 3900000 },
         dailyTrend14d: buildTrend([
           [185000, 112000], [210000, 128000], [160000, 96000], [195000, 118000],
           [224000, 134000], [202000, 122000], [240000, 145000], [198000, 118000],
@@ -164,11 +164,11 @@
         ]),
         rewardRecords: [],
         recentCalls: [
-          { id: "call_se_301", time: "2026-12-17 16:55:19", model: "deepseek-reasoner", clientApp: "Claude Code", promptTokens: 9400, completionTokens: 5600, totalTokens: 15000, latencyMs: 2480, status: 200 },
-          { id: "call_se_302", time: "2026-12-17 15:42:07", model: "deepseek-reasoner", clientApp: "Cursor IDE", promptTokens: 7800, completionTokens: 4200, totalTokens: 12000, latencyMs: 2120, status: 200 },
-          { id: "call_se_303", time: "2026-12-17 11:28:54", model: "deepseek-chat", clientApp: "Cursor IDE", promptTokens: 6900, completionTokens: 3800, totalTokens: 10700, latencyMs: 1320, status: 200 },
-          { id: "call_se_304", time: "2026-12-16 22:18:30", model: "deepseek-chat", clientApp: "Python SDK", promptTokens: 8100, completionTokens: 4500, totalTokens: 12600, latencyMs: 1450, status: 200 },
-          { id: "call_se_305", time: "2026-12-16 18:04:11", model: "deepseek-reasoner", clientApp: "Claude Code", promptTokens: 7200, completionTokens: 4900, totalTokens: 12100, latencyMs: 2290, status: 200 }
+          { id: "call_se_301", time: "2026-12-17 16:55:19", model: "deepseek-v4-pro", clientApp: "Claude Code", promptTokens: 9400, completionTokens: 5600, totalTokens: 15000, latencyMs: 2480, status: 200 },
+          { id: "call_se_302", time: "2026-12-17 15:42:07", model: "deepseek-v4-pro", clientApp: "Cursor IDE", promptTokens: 7800, completionTokens: 4200, totalTokens: 12000, latencyMs: 2120, status: 200 },
+          { id: "call_se_303", time: "2026-12-17 11:28:54", model: "deepseek-flash", clientApp: "Cursor IDE", promptTokens: 6900, completionTokens: 3800, totalTokens: 10700, latencyMs: 1320, status: 200 },
+          { id: "call_se_304", time: "2026-12-16 22:18:30", model: "deepseek-flash", clientApp: "Python SDK", promptTokens: 8100, completionTokens: 4500, totalTokens: 12600, latencyMs: 1450, status: 200 },
+          { id: "call_se_305", time: "2026-12-16 18:04:11", model: "deepseek-v4-pro", clientApp: "Claude Code", promptTokens: 7200, completionTokens: 4900, totalTokens: 12100, latencyMs: 2290, status: 200 }
         ]
       },
       {
@@ -190,7 +190,7 @@
         lastCallAt: "2026-12-17 15:48",
         apiKeyPlain: "sk-demo-se2401-2c4e6a8b0d1f3e5a7c9b",
         apiKeyMasked: "sk-demo-****...7c9b",
-        modelUsage: { "deepseek-chat": 2840000, "deepseek-reasoner": 1000000 },
+        modelUsage: { "deepseek-flash": 2840000, "deepseek-v4-pro": 1000000 },
         dailyTrend14d: buildTrend([
           [78000, 46000], [88000, 52000], [64000, 38000], [72000, 42000],
           [94000, 56000], [86000, 50000], [102000, 60000], [80000, 48000],
@@ -201,9 +201,9 @@
           { id: "rw_04", time: "2026-12-12 20:05", amount: 200000, reason: "实验 3：微服务幂等测试覆盖率达标奖励", operator: "周明哲" }
         ],
         recentCalls: [
-          { id: "call_se_401", time: "2026-12-17 15:48:11", model: "deepseek-chat", clientApp: "VS Code", promptTokens: 4900, completionTokens: 2700, totalTokens: 7600, latencyMs: 1080, status: 200 },
-          { id: "call_se_402", time: "2026-12-17 10:15:39", model: "deepseek-reasoner", clientApp: "Cursor IDE", promptTokens: 5200, completionTokens: 3100, totalTokens: 8300, latencyMs: 1960, status: 200 },
-          { id: "call_se_403", time: "2026-12-16 19:40:02", model: "deepseek-chat", clientApp: "Cursor IDE", promptTokens: 6400, completionTokens: 3600, totalTokens: 10000, latencyMs: 1210, status: 200 }
+          { id: "call_se_401", time: "2026-12-17 15:48:11", model: "deepseek-flash", clientApp: "VS Code", promptTokens: 4900, completionTokens: 2700, totalTokens: 7600, latencyMs: 1080, status: 200 },
+          { id: "call_se_402", time: "2026-12-17 10:15:39", model: "deepseek-v4-pro", clientApp: "Cursor IDE", promptTokens: 5200, completionTokens: 3100, totalTokens: 8300, latencyMs: 1960, status: 200 },
+          { id: "call_se_403", time: "2026-12-16 19:40:02", model: "deepseek-flash", clientApp: "Cursor IDE", promptTokens: 6400, completionTokens: 3600, totalTokens: 10000, latencyMs: 1210, status: 200 }
         ]
       },
       {
@@ -225,7 +225,7 @@
         lastCallAt: "2026-12-17 16:30",
         apiKeyPlain: "sk-demo-se2401-6f1d8b3e5a7c9d2f4b6e",
         apiKeyMasked: "sk-demo-****...4b6e",
-        modelUsage: { "deepseek-chat": 6120000, "deepseek-reasoner": 3060000 },
+        modelUsage: { "deepseek-flash": 6120000, "deepseek-v4-pro": 3060000 },
         dailyTrend14d: buildTrend([
           [164000, 98000], [178000, 108000], [142000, 86000], [158000, 94000],
           [192000, 116000], [174000, 104000], [208000, 124000], [182000, 110000],
@@ -234,9 +234,9 @@
         ]),
         rewardRecords: [],
         recentCalls: [
-          { id: "call_se_501", time: "2026-12-17 16:30:44", model: "deepseek-chat", clientApp: "Cursor IDE", promptTokens: 7600, completionTokens: 4300, totalTokens: 11900, latencyMs: 1390, status: 200 },
-          { id: "call_se_502", time: "2026-12-17 13:55:18", model: "deepseek-reasoner", clientApp: "Claude Code", promptTokens: 6900, completionTokens: 4400, totalTokens: 11300, latencyMs: 2180, status: 200 },
-          { id: "call_se_503", time: "2026-12-16 21:08:25", model: "deepseek-chat", clientApp: "Cursor IDE", promptTokens: 8400, completionTokens: 4800, totalTokens: 13200, latencyMs: 1470, status: 200 }
+          { id: "call_se_501", time: "2026-12-17 16:30:44", model: "deepseek-flash", clientApp: "Cursor IDE", promptTokens: 7600, completionTokens: 4300, totalTokens: 11900, latencyMs: 1390, status: 200 },
+          { id: "call_se_502", time: "2026-12-17 13:55:18", model: "deepseek-v4-pro", clientApp: "Claude Code", promptTokens: 6900, completionTokens: 4400, totalTokens: 11300, latencyMs: 2180, status: 200 },
+          { id: "call_se_503", time: "2026-12-16 21:08:25", model: "deepseek-flash", clientApp: "Cursor IDE", promptTokens: 8400, completionTokens: 4800, totalTokens: 13200, latencyMs: 1470, status: 200 }
         ]
       },
       {
@@ -258,7 +258,7 @@
         lastCallAt: null,
         apiKeyPlain: "sk-demo-se2401-8a9b0c1d2e3f4a5b6c7d",
         apiKeyMasked: "sk-demo-****...6c7d",
-        modelUsage: { "deepseek-chat": 0, "deepseek-reasoner": 0 },
+        modelUsage: { "deepseek-flash": 0, "deepseek-v4-pro": 0 },
         dailyTrend14d: buildZeroTrend(),
         rewardRecords: [],
         recentCalls: []
@@ -282,7 +282,7 @@
         lastCallAt: "2026-12-17 16:08",
         apiKeyPlain: "sk-demo-se2401-3b5d7f9a1c3e5b7d9f1a",
         apiKeyMasked: "sk-demo-****...9f1a",
-        modelUsage: { "deepseek-chat": 4250000, "deepseek-reasoner": 2200000 },
+        modelUsage: { "deepseek-flash": 4250000, "deepseek-v4-pro": 2200000 },
         dailyTrend14d: buildTrend([
           [130000, 78000], [146000, 86000], [112000, 66000], [128000, 76000],
           [154000, 92000], [138000, 82000], [164000, 98000], [142000, 84000],
@@ -293,9 +293,9 @@
           { id: "rw_05", time: "2026-11-28 18:10", amount: 300000, reason: "实验 2：需求建模与接口契约按时完成奖励", operator: "周明哲" }
         ],
         recentCalls: [
-          { id: "call_se_701", time: "2026-12-17 16:08:52", model: "deepseek-chat", clientApp: "Cursor IDE", promptTokens: 6700, completionTokens: 3900, totalTokens: 10600, latencyMs: 1260, status: 200 },
-          { id: "call_se_702", time: "2026-12-17 11:44:16", model: "deepseek-reasoner", clientApp: "Python SDK", promptTokens: 5900, completionTokens: 3800, totalTokens: 9700, latencyMs: 2050, status: 200 },
-          { id: "call_se_703", time: "2026-12-16 20:32:09", model: "deepseek-chat", clientApp: "VS Code", promptTokens: 7100, completionTokens: 4100, totalTokens: 11200, latencyMs: 1310, status: 200 }
+          { id: "call_se_701", time: "2026-12-17 16:08:52", model: "deepseek-flash", clientApp: "Cursor IDE", promptTokens: 6700, completionTokens: 3900, totalTokens: 10600, latencyMs: 1260, status: 200 },
+          { id: "call_se_702", time: "2026-12-17 11:44:16", model: "deepseek-v4-pro", clientApp: "Python SDK", promptTokens: 5900, completionTokens: 3800, totalTokens: 9700, latencyMs: 2050, status: 200 },
+          { id: "call_se_703", time: "2026-12-16 20:32:09", model: "deepseek-flash", clientApp: "VS Code", promptTokens: 7100, completionTokens: 4100, totalTokens: 11200, latencyMs: 1310, status: 200 }
         ]
       },
       {
@@ -317,7 +317,7 @@
         lastCallAt: "2026-12-17 14:26",
         apiKeyPlain: "sk-demo-se2401-1a3c5e7f9b2d4f6a8c0e",
         apiKeyMasked: "sk-demo-****...8c0e",
-        modelUsage: { "deepseek-chat": 1750000, "deepseek-reasoner": 400000 },
+        modelUsage: { "deepseek-flash": 1750000, "deepseek-v4-pro": 400000 },
         dailyTrend14d: buildTrend([
           [42000, 24000], [50000, 28000], [34000, 20000], [46000, 26000],
           [56000, 32000], [48000, 28000], [62000, 36000], [44000, 26000],
@@ -326,9 +326,9 @@
         ]),
         rewardRecords: [],
         recentCalls: [
-          { id: "call_se_801", time: "2026-12-17 14:26:33", model: "deepseek-chat", clientApp: "VS Code", promptTokens: 4200, completionTokens: 2400, totalTokens: 6600, latencyMs: 980, status: 200 },
-          { id: "call_se_802", time: "2026-12-16 16:50:19", model: "deepseek-chat", clientApp: "Cursor IDE", promptTokens: 5300, completionTokens: 2900, totalTokens: 8200, latencyMs: 1150, status: 200 },
-          { id: "call_se_803", time: "2026-12-15 19:14:07", model: "deepseek-reasoner", clientApp: "Python SDK", promptTokens: 3800, completionTokens: 2500, totalTokens: 6300, latencyMs: 1890, status: 200 }
+          { id: "call_se_801", time: "2026-12-17 14:26:33", model: "deepseek-flash", clientApp: "VS Code", promptTokens: 4200, completionTokens: 2400, totalTokens: 6600, latencyMs: 980, status: 200 },
+          { id: "call_se_802", time: "2026-12-16 16:50:19", model: "deepseek-flash", clientApp: "Cursor IDE", promptTokens: 5300, completionTokens: 2900, totalTokens: 8200, latencyMs: 1150, status: 200 },
+          { id: "call_se_803", time: "2026-12-15 19:14:07", model: "deepseek-v4-pro", clientApp: "Python SDK", promptTokens: 3800, completionTokens: 2500, totalTokens: 6300, latencyMs: 1890, status: 200 }
         ]
       },
       {
@@ -350,7 +350,7 @@
         lastCallAt: null,
         apiKeyPlain: null,
         apiKeyMasked: null,
-        modelUsage: { "deepseek-chat": 0, "deepseek-reasoner": 0 },
+        modelUsage: { "deepseek-flash": 0, "deepseek-v4-pro": 0 },
         dailyTrend14d: buildZeroTrend(),
         rewardRecords: [],
         recentCalls: []
@@ -374,7 +374,7 @@
         lastCallAt: null,
         apiKeyPlain: null,
         apiKeyMasked: null,
-        modelUsage: { "deepseek-chat": 0, "deepseek-reasoner": 0 },
+        modelUsage: { "deepseek-flash": 0, "deepseek-v4-pro": 0 },
         dailyTrend14d: buildZeroTrend(),
         rewardRecords: [],
         recentCalls: []
@@ -398,7 +398,7 @@
         lastCallAt: "2026-12-16 22:14",
         apiKeyPlain: "sk-demo-se2401-5e7a9c1e3b5d7f9a1c3e",
         apiKeyMasked: "sk-demo-****...1c3e",
-        modelUsage: { "deepseek-chat": 3960000, "deepseek-reasoner": 900000 },
+        modelUsage: { "deepseek-flash": 3960000, "deepseek-v4-pro": 900000 },
         dailyTrend14d: buildTrend([
           [82000, 48000], [94000, 56000], [72000, 42000], [88000, 52000],
           [102000, 60000], [96000, 56000], [112000, 66000], [90000, 54000],
@@ -407,9 +407,9 @@
         ]),
         rewardRecords: [],
         recentCalls: [
-          { id: "call_se_1101", time: "2026-12-16 22:14:55", model: "deepseek-chat", clientApp: "Python SDK", promptTokens: 16200, completionTokens: 9800, totalTokens: 26000, latencyMs: 1680, status: 429 },
-          { id: "call_se_1102", time: "2026-12-16 22:14:41", model: "deepseek-chat", clientApp: "Python SDK", promptTokens: 15800, completionTokens: 9200, totalTokens: 25000, latencyMs: 1590, status: 200 },
-          { id: "call_se_1103", time: "2026-12-16 22:14:28", model: "deepseek-chat", clientApp: "Python SDK", promptTokens: 15400, completionTokens: 9600, totalTokens: 25000, latencyMs: 1620, status: 200 }
+          { id: "call_se_1101", time: "2026-12-16 22:14:55", model: "deepseek-flash", clientApp: "Python SDK", promptTokens: 16200, completionTokens: 9800, totalTokens: 26000, latencyMs: 1680, status: 429 },
+          { id: "call_se_1102", time: "2026-12-16 22:14:41", model: "deepseek-flash", clientApp: "Python SDK", promptTokens: 15800, completionTokens: 9200, totalTokens: 25000, latencyMs: 1590, status: 200 },
+          { id: "call_se_1103", time: "2026-12-16 22:14:28", model: "deepseek-flash", clientApp: "Python SDK", promptTokens: 15400, completionTokens: 9600, totalTokens: 25000, latencyMs: 1620, status: 200 }
         ]
       },
       {
@@ -431,7 +431,7 @@
         lastCallAt: "2026-12-17 15:52",
         apiKeyPlain: "sk-demo-se2401-9c1e3a5b7d9f1a3c5e7b",
         apiKeyMasked: "sk-demo-****...5e7b",
-        modelUsage: { "deepseek-chat": 3890000, "deepseek-reasoner": 1600000 },
+        modelUsage: { "deepseek-flash": 3890000, "deepseek-v4-pro": 1600000 },
         dailyTrend14d: buildTrend([
           [116000, 68000], [130000, 76000], [98000, 58000], [112000, 66000],
           [138000, 82000], [122000, 72000], [146000, 88000], [126000, 74000],
@@ -442,9 +442,9 @@
           { id: "rw_06", time: "2026-12-12 20:05", amount: 200000, reason: "实验 3：微服务幂等测试覆盖率达标奖励", operator: "周明哲" }
         ],
         recentCalls: [
-          { id: "call_se_1201", time: "2026-12-17 15:52:10", model: "deepseek-chat", clientApp: "Cursor IDE", promptTokens: 6100, completionTokens: 3400, totalTokens: 9500, latencyMs: 1180, status: 200 },
-          { id: "call_se_1202", time: "2026-12-17 10:42:03", model: "deepseek-reasoner", clientApp: "Claude Code", promptTokens: 5700, completionTokens: 3600, totalTokens: 9300, latencyMs: 2010, status: 200 },
-          { id: "call_se_1203", time: "2026-12-16 18:15:47", model: "deepseek-chat", clientApp: "VS Code", promptTokens: 5300, completionTokens: 3000, totalTokens: 8300, latencyMs: 1090, status: 200 }
+          { id: "call_se_1201", time: "2026-12-17 15:52:10", model: "deepseek-flash", clientApp: "Cursor IDE", promptTokens: 6100, completionTokens: 3400, totalTokens: 9500, latencyMs: 1180, status: 200 },
+          { id: "call_se_1202", time: "2026-12-17 10:42:03", model: "deepseek-v4-pro", clientApp: "Claude Code", promptTokens: 5700, completionTokens: 3600, totalTokens: 9300, latencyMs: 2010, status: 200 },
+          { id: "call_se_1203", time: "2026-12-16 18:15:47", model: "deepseek-flash", clientApp: "VS Code", promptTokens: 5300, completionTokens: 3000, totalTokens: 8300, latencyMs: 1090, status: 200 }
         ]
       },
       {
@@ -466,7 +466,7 @@
         lastCallAt: null,
         apiKeyPlain: "sk-demo-se2401-2d4f6a8c0e2a4c6e8a0c",
         apiKeyMasked: "sk-demo-****...8a0c",
-        modelUsage: { "deepseek-chat": 0, "deepseek-reasoner": 0 },
+        modelUsage: { "deepseek-flash": 0, "deepseek-v4-pro": 0 },
         dailyTrend14d: buildZeroTrend(),
         rewardRecords: [],
         recentCalls: []
@@ -490,7 +490,7 @@
         lastCallAt: "2026-12-17 14:55",
         apiKeyPlain: "sk-demo-se2401-4f6a8c0e2b4d6f8a0c2e",
         apiKeyMasked: "sk-demo-****...0c2e",
-        modelUsage: { "deepseek-chat": 2490000, "deepseek-reasoner": 800000 },
+        modelUsage: { "deepseek-flash": 2490000, "deepseek-v4-pro": 800000 },
         dailyTrend14d: buildTrend([
           [68000, 40000], [76000, 44000], [54000, 32000], [64000, 38000],
           [82000, 48000], [74000, 44000], [88000, 52000], [70000, 42000],
@@ -499,9 +499,9 @@
         ]),
         rewardRecords: [],
         recentCalls: [
-          { id: "call_se_1401", time: "2026-12-17 14:55:21", model: "deepseek-chat", clientApp: "Cursor IDE", promptTokens: 4800, completionTokens: 2700, totalTokens: 7500, latencyMs: 1040, status: 200 },
-          { id: "call_se_1402", time: "2026-12-17 09:48:15", model: "deepseek-chat", clientApp: "VS Code", promptTokens: 4100, completionTokens: 2300, totalTokens: 6400, latencyMs: 920, status: 200 },
-          { id: "call_se_1403", time: "2026-12-16 20:10:04", model: "deepseek-reasoner", clientApp: "Python SDK", promptTokens: 5200, completionTokens: 3100, totalTokens: 8300, latencyMs: 1910, status: 200 }
+          { id: "call_se_1401", time: "2026-12-17 14:55:21", model: "deepseek-flash", clientApp: "Cursor IDE", promptTokens: 4800, completionTokens: 2700, totalTokens: 7500, latencyMs: 1040, status: 200 },
+          { id: "call_se_1402", time: "2026-12-17 09:48:15", model: "deepseek-flash", clientApp: "VS Code", promptTokens: 4100, completionTokens: 2300, totalTokens: 6400, latencyMs: 920, status: 200 },
+          { id: "call_se_1403", time: "2026-12-16 20:10:04", model: "deepseek-v4-pro", clientApp: "Python SDK", promptTokens: 5200, completionTokens: 3100, totalTokens: 8300, latencyMs: 1910, status: 200 }
         ]
       },
       {
@@ -523,7 +523,7 @@
         lastCallAt: null,
         apiKeyPlain: null,
         apiKeyMasked: null,
-        modelUsage: { "deepseek-chat": 0, "deepseek-reasoner": 0 },
+        modelUsage: { "deepseek-flash": 0, "deepseek-v4-pro": 0 },
         dailyTrend14d: buildZeroTrend(),
         rewardRecords: [],
         recentCalls: []
@@ -550,7 +550,7 @@
         lastCallAt: "2026-12-17 15:40",
         apiKeyPlain: "sk-demo-cl2504-112233445566778899aa",
         apiKeyMasked: "sk-demo-****...99aa",
-        modelUsage: { "deepseek-chat": 412000 },
+        modelUsage: { "deepseek-flash": 412000 },
         dailyTrend14d: buildTrend([
           [8500, 5000], [9200, 5500], [7400, 4400], [8800, 5200],
           [10400, 6200], [9600, 5800], [11200, 6600], [9000, 5400],
@@ -561,9 +561,9 @@
           { id: "rw_cl_01", time: "2026-12-08 19:20", amount: 100000, reason: "指针与链表综合实验满分激励", operator: "周明哲" }
         ],
         recentCalls: [
-          { id: "call_cl_101", time: "2026-12-17 15:40:12", model: "deepseek-chat", clientApp: "VS Code", promptTokens: 2100, completionTokens: 1300, totalTokens: 3400, latencyMs: 780, status: 200 },
-          { id: "call_cl_102", time: "2026-12-17 10:18:45", model: "deepseek-chat", clientApp: "VS Code", promptTokens: 2400, completionTokens: 1500, totalTokens: 3900, latencyMs: 820, status: 200 },
-          { id: "call_cl_103", time: "2026-12-16 19:05:33", model: "deepseek-chat", clientApp: "Cursor IDE", promptTokens: 2900, completionTokens: 1700, totalTokens: 4600, latencyMs: 890, status: 200 }
+          { id: "call_cl_101", time: "2026-12-17 15:40:12", model: "deepseek-flash", clientApp: "VS Code", promptTokens: 2100, completionTokens: 1300, totalTokens: 3400, latencyMs: 780, status: 200 },
+          { id: "call_cl_102", time: "2026-12-17 10:18:45", model: "deepseek-flash", clientApp: "VS Code", promptTokens: 2400, completionTokens: 1500, totalTokens: 3900, latencyMs: 820, status: 200 },
+          { id: "call_cl_103", time: "2026-12-16 19:05:33", model: "deepseek-flash", clientApp: "Cursor IDE", promptTokens: 2900, completionTokens: 1700, totalTokens: 4600, latencyMs: 890, status: 200 }
         ]
       },
       {
@@ -585,7 +585,7 @@
         lastCallAt: "2026-12-17 16:22",
         apiKeyPlain: "sk-demo-cl2504-2233445566778899aabb",
         apiKeyMasked: "sk-demo-****...aabb",
-        modelUsage: { "deepseek-chat": 628000 },
+        modelUsage: { "deepseek-flash": 628000 },
         dailyTrend14d: buildTrend([
           [12800, 7600], [14200, 8400], [11400, 6800], [13200, 7800],
           [15600, 9200], [14400, 8600], [16800, 10000], [13800, 8200],
@@ -594,9 +594,9 @@
         ]),
         rewardRecords: [],
         recentCalls: [
-          { id: "call_cl_201", time: "2026-12-17 16:22:08", model: "deepseek-chat", clientApp: "VS Code", promptTokens: 2800, completionTokens: 1700, totalTokens: 4500, latencyMs: 840, status: 200 },
-          { id: "call_cl_202", time: "2026-12-17 14:11:29", model: "deepseek-chat", clientApp: "VS Code", promptTokens: 3100, completionTokens: 1900, totalTokens: 5000, latencyMs: 910, status: 200 },
-          { id: "call_cl_203", time: "2026-12-16 20:44:15", model: "deepseek-chat", clientApp: "Cursor IDE", promptTokens: 3400, completionTokens: 2000, totalTokens: 5400, latencyMs: 950, status: 200 }
+          { id: "call_cl_201", time: "2026-12-17 16:22:08", model: "deepseek-flash", clientApp: "VS Code", promptTokens: 2800, completionTokens: 1700, totalTokens: 4500, latencyMs: 840, status: 200 },
+          { id: "call_cl_202", time: "2026-12-17 14:11:29", model: "deepseek-flash", clientApp: "VS Code", promptTokens: 3100, completionTokens: 1900, totalTokens: 5000, latencyMs: 910, status: 200 },
+          { id: "call_cl_203", time: "2026-12-16 20:44:15", model: "deepseek-flash", clientApp: "Cursor IDE", promptTokens: 3400, completionTokens: 2000, totalTokens: 5400, latencyMs: 950, status: 200 }
         ]
       },
       {
@@ -618,7 +618,7 @@
         lastCallAt: "2026-12-17 15:10",
         apiKeyPlain: "sk-demo-cl2504-33445566778899aabbcc",
         apiKeyMasked: "sk-demo-****...bbcc",
-        modelUsage: { "deepseek-chat": 356000 },
+        modelUsage: { "deepseek-flash": 356000 },
         dailyTrend14d: buildTrend([
           [7200, 4200], [8000, 4800], [6400, 3800], [7600, 4500],
           [9000, 5400], [8200, 4800], [9600, 5600], [7800, 4600],
@@ -629,9 +629,9 @@
           { id: "rw_cl_02", time: "2026-12-08 19:20", amount: 100000, reason: "指针与链表综合实验满分激励", operator: "周明哲" }
         ],
         recentCalls: [
-          { id: "call_cl_301", time: "2026-12-17 15:10:41", model: "deepseek-chat", clientApp: "VS Code", promptTokens: 2300, completionTokens: 1400, totalTokens: 3700, latencyMs: 790, status: 200 },
-          { id: "call_cl_302", time: "2026-12-16 18:32:17", model: "deepseek-chat", clientApp: "VS Code", promptTokens: 2600, completionTokens: 1500, totalTokens: 4100, latencyMs: 850, status: 200 },
-          { id: "call_cl_303", time: "2026-12-15 16:45:02", model: "deepseek-chat", clientApp: "Python SDK", promptTokens: 2200, completionTokens: 1300, totalTokens: 3500, latencyMs: 760, status: 200 }
+          { id: "call_cl_301", time: "2026-12-17 15:10:41", model: "deepseek-flash", clientApp: "VS Code", promptTokens: 2300, completionTokens: 1400, totalTokens: 3700, latencyMs: 790, status: 200 },
+          { id: "call_cl_302", time: "2026-12-16 18:32:17", model: "deepseek-flash", clientApp: "VS Code", promptTokens: 2600, completionTokens: 1500, totalTokens: 4100, latencyMs: 850, status: 200 },
+          { id: "call_cl_303", time: "2026-12-15 16:45:02", model: "deepseek-flash", clientApp: "Python SDK", promptTokens: 2200, completionTokens: 1300, totalTokens: 3500, latencyMs: 760, status: 200 }
         ]
       },
       {
@@ -653,7 +653,7 @@
         lastCallAt: "2026-12-17 13:55",
         apiKeyPlain: "sk-demo-cl2504-445566778899aabbccdd",
         apiKeyMasked: "sk-demo-****...ccdd",
-        modelUsage: { "deepseek-chat": 248000 },
+        modelUsage: { "deepseek-flash": 248000 },
         dailyTrend14d: buildTrend([
           [5000, 3000], [5600, 3300], [4500, 2700], [5200, 3100],
           [6200, 3700], [5800, 3400], [6800, 4000], [5400, 3200],
@@ -662,9 +662,9 @@
         ]),
         rewardRecords: [],
         recentCalls: [
-          { id: "call_cl_401", time: "2026-12-17 13:55:24", model: "deepseek-chat", clientApp: "VS Code", promptTokens: 1900, completionTokens: 1100, totalTokens: 3000, latencyMs: 740, status: 200 },
-          { id: "call_cl_402", time: "2026-12-16 17:19:50", model: "deepseek-chat", clientApp: "VS Code", promptTokens: 2100, completionTokens: 1200, totalTokens: 3300, latencyMs: 770, status: 200 },
-          { id: "call_cl_403", time: "2026-12-15 15:08:11", model: "deepseek-chat", clientApp: "VS Code", promptTokens: 1800, completionTokens: 1100, totalTokens: 2900, latencyMs: 720, status: 200 }
+          { id: "call_cl_401", time: "2026-12-17 13:55:24", model: "deepseek-flash", clientApp: "VS Code", promptTokens: 1900, completionTokens: 1100, totalTokens: 3000, latencyMs: 740, status: 200 },
+          { id: "call_cl_402", time: "2026-12-16 17:19:50", model: "deepseek-flash", clientApp: "VS Code", promptTokens: 2100, completionTokens: 1200, totalTokens: 3300, latencyMs: 770, status: 200 },
+          { id: "call_cl_403", time: "2026-12-15 15:08:11", model: "deepseek-flash", clientApp: "VS Code", promptTokens: 1800, completionTokens: 1100, totalTokens: 2900, latencyMs: 720, status: 200 }
         ]
       },
       {
@@ -686,7 +686,7 @@
         lastCallAt: null,
         apiKeyPlain: "sk-demo-cl2504-5566778899aabbccddee",
         apiKeyMasked: "sk-demo-****...ddee",
-        modelUsage: { "deepseek-chat": 0 },
+        modelUsage: { "deepseek-flash": 0 },
         dailyTrend14d: buildZeroTrend(),
         rewardRecords: [],
         recentCalls: []
@@ -710,7 +710,7 @@
         lastCallAt: null,
         apiKeyPlain: null,
         apiKeyMasked: null,
-        modelUsage: { "deepseek-chat": 0 },
+        modelUsage: { "deepseek-flash": 0 },
         dailyTrend14d: buildZeroTrend(),
         rewardRecords: [],
         recentCalls: []
@@ -734,7 +734,7 @@
         lastCallAt: null,
         apiKeyPlain: null,
         apiKeyMasked: null,
-        modelUsage: { "deepseek-chat": 0 },
+        modelUsage: { "deepseek-flash": 0 },
         dailyTrend14d: buildZeroTrend(),
         rewardRecords: [],
         recentCalls: []
@@ -758,7 +758,7 @@
         lastCallAt: "2026-12-15 21:30",
         apiKeyPlain: "sk-demo-cl2504-66778899aabbccddeeff",
         apiKeyMasked: "sk-demo-****...eeff",
-        modelUsage: { "deepseek-chat": 389000 },
+        modelUsage: { "deepseek-flash": 389000 },
         dailyTrend14d: buildTrend([
           [8000, 4800], [9200, 5400], [7400, 4400], [8400, 5000],
           [9800, 5800], [8600, 5100], [10400, 6200], [8200, 4900],
@@ -767,9 +767,9 @@
         ]),
         rewardRecords: [],
         recentCalls: [
-          { id: "call_cl_801", time: "2026-12-15 21:30:18", model: "deepseek-chat", clientApp: "Python SDK", promptTokens: 5400, completionTokens: 3200, totalTokens: 8600, latencyMs: 1120, status: 429 },
-          { id: "call_cl_802", time: "2026-12-15 21:30:04", model: "deepseek-chat", clientApp: "Python SDK", promptTokens: 5100, completionTokens: 3100, totalTokens: 8200, latencyMs: 1090, status: 200 },
-          { id: "call_cl_803", time: "2026-12-15 21:29:48", model: "deepseek-chat", clientApp: "Python SDK", promptTokens: 4900, completionTokens: 2900, totalTokens: 7800, latencyMs: 1040, status: 200 }
+          { id: "call_cl_801", time: "2026-12-15 21:30:18", model: "deepseek-flash", clientApp: "Python SDK", promptTokens: 5400, completionTokens: 3200, totalTokens: 8600, latencyMs: 1120, status: 429 },
+          { id: "call_cl_802", time: "2026-12-15 21:30:04", model: "deepseek-flash", clientApp: "Python SDK", promptTokens: 5100, completionTokens: 3100, totalTokens: 8200, latencyMs: 1090, status: 200 },
+          { id: "call_cl_803", time: "2026-12-15 21:29:48", model: "deepseek-flash", clientApp: "Python SDK", promptTokens: 4900, completionTokens: 2900, totalTokens: 7800, latencyMs: 1040, status: 200 }
         ]
       },
       {
@@ -791,7 +791,7 @@
         lastCallAt: "2026-12-17 16:04",
         apiKeyPlain: "sk-demo-cl2504-778899aabbccddeeff00",
         apiKeyMasked: "sk-demo-****...ff00",
-        modelUsage: { "deepseek-chat": 512000 },
+        modelUsage: { "deepseek-flash": 512000 },
         dailyTrend14d: buildTrend([
           [10400, 6200], [11600, 6800], [9200, 5400], [10800, 6400],
           [12600, 7400], [11200, 6600], [13400, 8000], [11000, 6500],
@@ -802,9 +802,9 @@
           { id: "rw_cl_03", time: "2026-12-11 17:45", amount: 50000, reason: "文件读写综合测试提前提交奖励", operator: "周明哲" }
         ],
         recentCalls: [
-          { id: "call_cl_901", time: "2026-12-17 16:04:19", model: "deepseek-chat", clientApp: "VS Code", promptTokens: 2700, completionTokens: 1600, totalTokens: 4300, latencyMs: 810, status: 200 },
-          { id: "call_cl_902", time: "2026-12-17 11:22:08", model: "deepseek-chat", clientApp: "Cursor IDE", promptTokens: 2900, completionTokens: 1700, totalTokens: 4600, latencyMs: 860, status: 200 },
-          { id: "call_cl_903", time: "2026-12-16 19:50:44", model: "deepseek-chat", clientApp: "VS Code", promptTokens: 2500, completionTokens: 1500, totalTokens: 4000, latencyMs: 790, status: 200 }
+          { id: "call_cl_901", time: "2026-12-17 16:04:19", model: "deepseek-flash", clientApp: "VS Code", promptTokens: 2700, completionTokens: 1600, totalTokens: 4300, latencyMs: 810, status: 200 },
+          { id: "call_cl_902", time: "2026-12-17 11:22:08", model: "deepseek-flash", clientApp: "Cursor IDE", promptTokens: 2900, completionTokens: 1700, totalTokens: 4600, latencyMs: 860, status: 200 },
+          { id: "call_cl_903", time: "2026-12-16 19:50:44", model: "deepseek-flash", clientApp: "VS Code", promptTokens: 2500, completionTokens: 1500, totalTokens: 4000, latencyMs: 790, status: 200 }
         ]
       },
       {
@@ -826,7 +826,7 @@
         lastCallAt: "2026-12-17 12:18",
         apiKeyPlain: "sk-demo-cl2504-8899aabbccddeeff0011",
         apiKeyMasked: "sk-demo-****...0011",
-        modelUsage: { "deepseek-chat": 185000 },
+        modelUsage: { "deepseek-flash": 185000 },
         dailyTrend14d: buildTrend([
           [3800, 2200], [4200, 2500], [3400, 2000], [4000, 2300],
           [4800, 2800], [4400, 2600], [5200, 3000], [4200, 2400],
@@ -835,9 +835,9 @@
         ]),
         rewardRecords: [],
         recentCalls: [
-          { id: "call_cl_1001", time: "2026-12-17 12:18:35", model: "deepseek-chat", clientApp: "VS Code", promptTokens: 1800, completionTokens: 1000, totalTokens: 2800, latencyMs: 710, status: 200 },
-          { id: "call_cl_1002", time: "2026-12-16 15:40:22", model: "deepseek-chat", clientApp: "VS Code", promptTokens: 2000, completionTokens: 1200, totalTokens: 3200, latencyMs: 750, status: 200 },
-          { id: "call_cl_1003", time: "2026-12-14 20:05:19", model: "deepseek-chat", clientApp: "VS Code", promptTokens: 1700, completionTokens: 1000, totalTokens: 2700, latencyMs: 690, status: 200 }
+          { id: "call_cl_1001", time: "2026-12-17 12:18:35", model: "deepseek-flash", clientApp: "VS Code", promptTokens: 1800, completionTokens: 1000, totalTokens: 2800, latencyMs: 710, status: 200 },
+          { id: "call_cl_1002", time: "2026-12-16 15:40:22", model: "deepseek-flash", clientApp: "VS Code", promptTokens: 2000, completionTokens: 1200, totalTokens: 3200, latencyMs: 750, status: 200 },
+          { id: "call_cl_1003", time: "2026-12-14 20:05:19", model: "deepseek-flash", clientApp: "VS Code", promptTokens: 1700, completionTokens: 1000, totalTokens: 2700, latencyMs: 690, status: 200 }
         ]
       }
     ],
@@ -862,7 +862,7 @@
         lastCallAt: "2026-12-17 15:05",
         apiKeyPlain: "sk-demo-tr2601-a1b2c3d4e5f60718293a",
         apiKeyMasked: "sk-demo-****...293a",
-        modelUsage: { "deepseek-chat": 134000, "deepseek-reasoner": 150000 },
+        modelUsage: { "deepseek-flash": 134000, "deepseek-v4-pro": 150000 },
         dailyTrend14d: buildTrend([
           [6000, 3600], [7200, 4200], [5400, 3200], [6400, 3800],
           [8200, 4800], [7000, 4100], [9000, 5400], [7400, 4400],
@@ -873,10 +873,10 @@
           { id: "rw_tr_01", time: "2026-11-19 21:00", amount: 150000, reason: "动态规划与图论专题竞赛优胜奖励", operator: "周明哲" }
         ],
         recentCalls: [
-          { id: "call_tr_101", time: "2026-12-17 15:05:14", model: "deepseek-reasoner", clientApp: "Cursor IDE", promptTokens: 3400, completionTokens: 2200, totalTokens: 5600, latencyMs: 1760, status: 200 },
-          { id: "call_tr_102", time: "2026-12-17 11:30:40", model: "deepseek-chat", clientApp: "Python SDK", promptTokens: 2800, completionTokens: 1600, totalTokens: 4400, latencyMs: 980, status: 200 },
-          { id: "call_tr_103", time: "2026-12-16 20:14:22", model: "deepseek-reasoner", clientApp: "Claude Code", promptTokens: 3900, completionTokens: 2500, totalTokens: 6400, latencyMs: 1940, status: 200 },
-          { id: "call_tr_104", time: "2026-12-15 18:48:09", model: "deepseek-reasoner", clientApp: "Cursor IDE", promptTokens: 3100, completionTokens: 1900, totalTokens: 5000, latencyMs: 1650, status: 200 }
+          { id: "call_tr_101", time: "2026-12-17 15:05:14", model: "deepseek-v4-pro", clientApp: "Cursor IDE", promptTokens: 3400, completionTokens: 2200, totalTokens: 5600, latencyMs: 1760, status: 200 },
+          { id: "call_tr_102", time: "2026-12-17 11:30:40", model: "deepseek-flash", clientApp: "Python SDK", promptTokens: 2800, completionTokens: 1600, totalTokens: 4400, latencyMs: 980, status: 200 },
+          { id: "call_tr_103", time: "2026-12-16 20:14:22", model: "deepseek-v4-pro", clientApp: "Claude Code", promptTokens: 3900, completionTokens: 2500, totalTokens: 6400, latencyMs: 1940, status: 200 },
+          { id: "call_tr_104", time: "2026-12-15 18:48:09", model: "deepseek-v4-pro", clientApp: "Cursor IDE", promptTokens: 3100, completionTokens: 1900, totalTokens: 5000, latencyMs: 1650, status: 200 }
         ]
       },
       {
@@ -898,7 +898,7 @@
         lastCallAt: "2026-12-17 16:12",
         apiKeyPlain: "sk-demo-tr2601-b2c3d4e5f60718293a4b",
         apiKeyMasked: "sk-demo-****...3a4b",
-        modelUsage: { "deepseek-chat": 185000, "deepseek-reasoner": 180000 },
+        modelUsage: { "deepseek-flash": 185000, "deepseek-v4-pro": 180000 },
         dailyTrend14d: buildTrend([
           [8200, 4800], [9400, 5600], [7000, 4200], [8600, 5000],
           [10400, 6200], [9000, 5400], [11200, 6600], [9600, 5700],
@@ -909,9 +909,9 @@
           { id: "rw_tr_02", time: "2026-11-19 21:00", amount: 100000, reason: "启发式搜索实验报告优秀奖励", operator: "周明哲" }
         ],
         recentCalls: [
-          { id: "call_tr_201", time: "2026-12-17 16:12:30", model: "deepseek-reasoner", clientApp: "Claude Code", promptTokens: 4200, completionTokens: 2800, totalTokens: 7000, latencyMs: 1890, status: 200 },
-          { id: "call_tr_202", time: "2026-12-17 13:25:11", model: "deepseek-chat", clientApp: "Cursor IDE", promptTokens: 3100, completionTokens: 1800, totalTokens: 4900, latencyMs: 1010, status: 200 },
-          { id: "call_tr_203", time: "2026-12-16 19:40:05", model: "deepseek-reasoner", clientApp: "Python SDK", promptTokens: 3600, completionTokens: 2300, totalTokens: 5900, latencyMs: 1740, status: 200 }
+          { id: "call_tr_201", time: "2026-12-17 16:12:30", model: "deepseek-v4-pro", clientApp: "Claude Code", promptTokens: 4200, completionTokens: 2800, totalTokens: 7000, latencyMs: 1890, status: 200 },
+          { id: "call_tr_202", time: "2026-12-17 13:25:11", model: "deepseek-flash", clientApp: "Cursor IDE", promptTokens: 3100, completionTokens: 1800, totalTokens: 4900, latencyMs: 1010, status: 200 },
+          { id: "call_tr_203", time: "2026-12-16 19:40:05", model: "deepseek-v4-pro", clientApp: "Python SDK", promptTokens: 3600, completionTokens: 2300, totalTokens: 5900, latencyMs: 1740, status: 200 }
         ]
       },
       {
@@ -933,7 +933,7 @@
         lastCallAt: "2026-12-17 16:38",
         apiKeyPlain: "sk-demo-tr2601-c3d4e5f60718293a4b5c",
         apiKeyMasked: "sk-demo-****...4b5c",
-        modelUsage: { "deepseek-chat": 218000, "deepseek-reasoner": 220000 },
+        modelUsage: { "deepseek-flash": 218000, "deepseek-v4-pro": 220000 },
         dailyTrend14d: buildTrend([
           [9800, 5800], [11000, 6500], [8400, 5000], [10200, 6000],
           [12200, 7200], [10800, 6400], [13000, 7800], [11200, 6600],
@@ -942,9 +942,9 @@
         ]),
         rewardRecords: [],
         recentCalls: [
-          { id: "call_tr_301", time: "2026-12-17 16:38:04", model: "deepseek-reasoner", clientApp: "Cursor IDE", promptTokens: 4500, completionTokens: 2900, totalTokens: 7400, latencyMs: 1920, status: 200 },
-          { id: "call_tr_302", time: "2026-12-17 14:15:52", model: "deepseek-chat", clientApp: "VS Code", promptTokens: 3200, completionTokens: 1900, totalTokens: 5100, latencyMs: 1050, status: 200 },
-          { id: "call_tr_303", time: "2026-12-16 21:02:18", model: "deepseek-reasoner", clientApp: "Claude Code", promptTokens: 4100, completionTokens: 2600, totalTokens: 6700, latencyMs: 1850, status: 200 }
+          { id: "call_tr_301", time: "2026-12-17 16:38:04", model: "deepseek-v4-pro", clientApp: "Cursor IDE", promptTokens: 4500, completionTokens: 2900, totalTokens: 7400, latencyMs: 1920, status: 200 },
+          { id: "call_tr_302", time: "2026-12-17 14:15:52", model: "deepseek-flash", clientApp: "VS Code", promptTokens: 3200, completionTokens: 1900, totalTokens: 5100, latencyMs: 1050, status: 200 },
+          { id: "call_tr_303", time: "2026-12-16 21:02:18", model: "deepseek-v4-pro", clientApp: "Claude Code", promptTokens: 4100, completionTokens: 2600, totalTokens: 6700, latencyMs: 1850, status: 200 }
         ]
       },
       {
@@ -966,7 +966,7 @@
         lastCallAt: "2026-12-17 14:05",
         apiKeyPlain: "sk-demo-tr2601-d4e5f60718293a4b5c6d",
         apiKeyMasked: "sk-demo-****...5c6d",
-        modelUsage: { "deepseek-chat": 122000, "deepseek-reasoner": 70000 },
+        modelUsage: { "deepseek-flash": 122000, "deepseek-v4-pro": 70000 },
         dailyTrend14d: buildTrend([
           [4200, 2500], [4800, 2800], [3600, 2100], [4400, 2600],
           [5400, 3200], [4600, 2700], [5800, 3400], [4800, 2800],
@@ -975,9 +975,9 @@
         ]),
         rewardRecords: [],
         recentCalls: [
-          { id: "call_tr_401", time: "2026-12-17 14:05:19", model: "deepseek-chat", clientApp: "VS Code", promptTokens: 2400, completionTokens: 1400, totalTokens: 3800, latencyMs: 880, status: 200 },
-          { id: "call_tr_402", time: "2026-12-16 16:40:33", model: "deepseek-reasoner", clientApp: "Cursor IDE", promptTokens: 2900, completionTokens: 1900, totalTokens: 4800, latencyMs: 1620, status: 200 },
-          { id: "call_tr_403", time: "2026-12-15 19:22:47", model: "deepseek-chat", clientApp: "Python SDK", promptTokens: 2100, completionTokens: 1200, totalTokens: 3300, latencyMs: 820, status: 200 }
+          { id: "call_tr_401", time: "2026-12-17 14:05:19", model: "deepseek-flash", clientApp: "VS Code", promptTokens: 2400, completionTokens: 1400, totalTokens: 3800, latencyMs: 880, status: 200 },
+          { id: "call_tr_402", time: "2026-12-16 16:40:33", model: "deepseek-v4-pro", clientApp: "Cursor IDE", promptTokens: 2900, completionTokens: 1900, totalTokens: 4800, latencyMs: 1620, status: 200 },
+          { id: "call_tr_403", time: "2026-12-15 19:22:47", model: "deepseek-flash", clientApp: "Python SDK", promptTokens: 2100, completionTokens: 1200, totalTokens: 3300, latencyMs: 820, status: 200 }
         ]
       },
       {
@@ -999,7 +999,7 @@
         lastCallAt: null,
         apiKeyPlain: "sk-demo-tr2601-e5f60718293a4b5c6d7e",
         apiKeyMasked: "sk-demo-****...6d7e",
-        modelUsage: { "deepseek-chat": 0, "deepseek-reasoner": 0 },
+        modelUsage: { "deepseek-flash": 0, "deepseek-v4-pro": 0 },
         dailyTrend14d: buildZeroTrend(),
         rewardRecords: [],
         recentCalls: []
@@ -1023,7 +1023,7 @@
         lastCallAt: null,
         apiKeyPlain: null,
         apiKeyMasked: null,
-        modelUsage: { "deepseek-chat": 0, "deepseek-reasoner": 0 },
+        modelUsage: { "deepseek-flash": 0, "deepseek-v4-pro": 0 },
         dailyTrend14d: buildZeroTrend(),
         rewardRecords: [],
         recentCalls: []
@@ -1047,7 +1047,7 @@
         lastCallAt: "2026-12-17 15:28",
         apiKeyPlain: "sk-demo-tr2601-f60718293a4b5c6d7e8f",
         apiKeyMasked: "sk-demo-****...7e8f",
-        modelUsage: { "deepseek-chat": 151000, "deepseek-reasoner": 90000 },
+        modelUsage: { "deepseek-flash": 151000, "deepseek-v4-pro": 90000 },
         dailyTrend14d: buildTrend([
           [5200, 3100], [6000, 3500], [4600, 2700], [5600, 3300],
           [6800, 4000], [6000, 3500], [7400, 4400], [6200, 3600],
@@ -1056,9 +1056,9 @@
         ]),
         rewardRecords: [],
         recentCalls: [
-          { id: "call_tr_701", time: "2026-12-17 15:28:12", model: "deepseek-chat", clientApp: "Cursor IDE", promptTokens: 2800, completionTokens: 1600, totalTokens: 4400, latencyMs: 920, status: 200 },
-          { id: "call_tr_702", time: "2026-12-16 20:11:45", model: "deepseek-reasoner", clientApp: "Cursor IDE", promptTokens: 3200, completionTokens: 2000, totalTokens: 5200, latencyMs: 1710, status: 200 },
-          { id: "call_tr_703", time: "2026-12-15 17:39:08", model: "deepseek-chat", clientApp: "VS Code", promptTokens: 2300, completionTokens: 1300, totalTokens: 3600, latencyMs: 840, status: 200 }
+          { id: "call_tr_701", time: "2026-12-17 15:28:12", model: "deepseek-flash", clientApp: "Cursor IDE", promptTokens: 2800, completionTokens: 1600, totalTokens: 4400, latencyMs: 920, status: 200 },
+          { id: "call_tr_702", time: "2026-12-16 20:11:45", model: "deepseek-v4-pro", clientApp: "Cursor IDE", promptTokens: 3200, completionTokens: 2000, totalTokens: 5200, latencyMs: 1710, status: 200 },
+          { id: "call_tr_703", time: "2026-12-15 17:39:08", model: "deepseek-flash", clientApp: "VS Code", promptTokens: 2300, completionTokens: 1300, totalTokens: 3600, latencyMs: 840, status: 200 }
         ]
       }
     ],
@@ -1085,15 +1085,15 @@
         lastCallAt: "2026-07-04 21:18",
         apiKeyPlain: "sk-demo-ds26sp-archived-1001",
         apiKeyMasked: "sk-demo-****...1001",
-        modelUsage: { "deepseek-chat": 2150000, "deepseek-reasoner": 1500000 },
+        modelUsage: { "deepseek-flash": 2150000, "deepseek-v4-pro": 1500000 },
         dailyTrend14d: buildZeroTrend(),
         rewardRecords: [
           { id: "rw_ds_01", time: "2026-06-20 19:30", amount: 300000, reason: "红黑树与 B+ 树索引课设答辩优秀奖励", operator: "周明哲" }
         ],
         recentCalls: [
-          { id: "call_ds_101", time: "2026-07-04 21:18:10", model: "deepseek-reasoner", clientApp: "Cursor IDE", promptTokens: 5400, completionTokens: 3200, totalTokens: 8600, latencyMs: 1820, status: 200 },
-          { id: "call_ds_102", time: "2026-07-03 19:45:02", model: "deepseek-chat", clientApp: "VS Code", promptTokens: 4800, completionTokens: 2600, totalTokens: 7400, latencyMs: 1090, status: 200 },
-          { id: "call_ds_103", time: "2026-07-02 15:12:40", model: "deepseek-chat", clientApp: "Python SDK", promptTokens: 4200, completionTokens: 2400, totalTokens: 6600, latencyMs: 960, status: 200 }
+          { id: "call_ds_101", time: "2026-07-04 21:18:10", model: "deepseek-v4-pro", clientApp: "Cursor IDE", promptTokens: 5400, completionTokens: 3200, totalTokens: 8600, latencyMs: 1820, status: 200 },
+          { id: "call_ds_102", time: "2026-07-03 19:45:02", model: "deepseek-flash", clientApp: "VS Code", promptTokens: 4800, completionTokens: 2600, totalTokens: 7400, latencyMs: 1090, status: 200 },
+          { id: "call_ds_103", time: "2026-07-02 15:12:40", model: "deepseek-flash", clientApp: "Python SDK", promptTokens: 4200, completionTokens: 2400, totalTokens: 6600, latencyMs: 960, status: 200 }
         ]
       },
       {
@@ -1117,14 +1117,14 @@
         lastCallAt: "2026-07-05 14:30",
         apiKeyPlain: "sk-demo-ds26sp-archived-2001",
         apiKeyMasked: "sk-demo-****...2001",
-        modelUsage: { "deepseek-chat": 2220000, "deepseek-reasoner": 1200000 },
+        modelUsage: { "deepseek-flash": 2220000, "deepseek-v4-pro": 1200000 },
         dailyTrend14d: buildZeroTrend(),
         rewardRecords: [
           { id: "rw_ds_02", time: "2026-06-28 17:15", amount: 200000, reason: "图算法最短路径性能调优满分奖励", operator: "周明哲" }
         ],
         recentCalls: [
-          { id: "call_ds_201", time: "2026-07-05 14:30:22", model: "deepseek-chat", clientApp: "Cursor IDE", promptTokens: 4600, completionTokens: 2700, totalTokens: 7300, latencyMs: 1120, status: 200 },
-          { id: "call_ds_202", time: "2026-07-04 20:10:15", model: "deepseek-reasoner", clientApp: "Python SDK", promptTokens: 5100, completionTokens: 3100, totalTokens: 8200, latencyMs: 1940, status: 200 }
+          { id: "call_ds_201", time: "2026-07-05 14:30:22", model: "deepseek-flash", clientApp: "Cursor IDE", promptTokens: 4600, completionTokens: 2700, totalTokens: 7300, latencyMs: 1120, status: 200 },
+          { id: "call_ds_202", time: "2026-07-04 20:10:15", model: "deepseek-v4-pro", clientApp: "Python SDK", promptTokens: 5100, completionTokens: 3100, totalTokens: 8200, latencyMs: 1940, status: 200 }
         ]
       },
       {
@@ -1148,11 +1148,11 @@
         lastCallAt: "2026-07-04 18:50",
         apiKeyPlain: "sk-demo-ds26sp-archived-2002",
         apiKeyMasked: "sk-demo-****...2002",
-        modelUsage: { "deepseek-chat": 2080000, "deepseek-reasoner": 1100000 },
+        modelUsage: { "deepseek-flash": 2080000, "deepseek-v4-pro": 1100000 },
         dailyTrend14d: buildZeroTrend(),
         rewardRecords: [],
         recentCalls: [
-          { id: "call_ds_301", time: "2026-07-04 18:50:11", model: "deepseek-chat", clientApp: "VS Code", promptTokens: 3900, completionTokens: 2300, totalTokens: 6200, latencyMs: 980, status: 200 }
+          { id: "call_ds_301", time: "2026-07-04 18:50:11", model: "deepseek-flash", clientApp: "VS Code", promptTokens: 3900, completionTokens: 2300, totalTokens: 6200, latencyMs: 980, status: 200 }
         ]
       },
       {
@@ -1176,14 +1176,14 @@
         lastCallAt: "2026-07-05 16:05",
         apiKeyPlain: "sk-demo-ds26sp-archived-2003",
         apiKeyMasked: "sk-demo-****...2003",
-        modelUsage: { "deepseek-chat": 2390000, "deepseek-reasoner": 1500000 },
+        modelUsage: { "deepseek-flash": 2390000, "deepseek-v4-pro": 1500000 },
         dailyTrend14d: buildZeroTrend(),
         rewardRecords: [
           { id: "rw_ds_03", time: "2026-06-20 19:30", amount: 300000, reason: "红黑树与 B+ 树索引课设答辩优秀奖励", operator: "周明哲" },
           { id: "rw_ds_04", time: "2026-07-02 16:00", amount: 200000, reason: "开源存储引擎源码剖析加分奖励", operator: "周明哲" }
         ],
         recentCalls: [
-          { id: "call_ds_401", time: "2026-07-05 16:05:33", model: "deepseek-reasoner", clientApp: "Claude Code", promptTokens: 6100, completionTokens: 3700, totalTokens: 9800, latencyMs: 2040, status: 200 }
+          { id: "call_ds_401", time: "2026-07-05 16:05:33", model: "deepseek-v4-pro", clientApp: "Claude Code", promptTokens: 6100, completionTokens: 3700, totalTokens: 9800, latencyMs: 2040, status: 200 }
         ]
       },
       {
@@ -1207,11 +1207,11 @@
         lastCallAt: "2026-07-03 22:10",
         apiKeyPlain: "sk-demo-ds26sp-archived-2004",
         apiKeyMasked: "sk-demo-****...2004",
-        modelUsage: { "deepseek-chat": 1940000, "deepseek-reasoner": 800000 },
+        modelUsage: { "deepseek-flash": 1940000, "deepseek-v4-pro": 800000 },
         dailyTrend14d: buildZeroTrend(),
         rewardRecords: [],
         recentCalls: [
-          { id: "call_ds_501", time: "2026-07-03 22:10:48", model: "deepseek-chat", clientApp: "Cursor IDE", promptTokens: 4200, completionTokens: 2500, totalTokens: 6700, latencyMs: 1050, status: 200 }
+          { id: "call_ds_501", time: "2026-07-03 22:10:48", model: "deepseek-flash", clientApp: "Cursor IDE", promptTokens: 4200, completionTokens: 2500, totalTokens: 6700, latencyMs: 1050, status: 200 }
         ]
       },
       {
@@ -1235,11 +1235,11 @@
         lastCallAt: "2026-07-02 19:25",
         apiKeyPlain: "sk-demo-ds26sp-archived-2005",
         apiKeyMasked: "sk-demo-****...2005",
-        modelUsage: { "deepseek-chat": 1220000, "deepseek-reasoner": 400000 },
+        modelUsage: { "deepseek-flash": 1220000, "deepseek-v4-pro": 400000 },
         dailyTrend14d: buildZeroTrend(),
         rewardRecords: [],
         recentCalls: [
-          { id: "call_ds_601", time: "2026-07-02 19:25:19", model: "deepseek-chat", clientApp: "VS Code", promptTokens: 3200, completionTokens: 1900, totalTokens: 5100, latencyMs: 890, status: 200 }
+          { id: "call_ds_601", time: "2026-07-02 19:25:19", model: "deepseek-flash", clientApp: "VS Code", promptTokens: 3200, completionTokens: 1900, totalTokens: 5100, latencyMs: 890, status: 200 }
         ]
       }
     ]
@@ -1255,8 +1255,8 @@
       apiBaseUrl: "http://14.103.80.52/v1",
       quotaRefHint: "经验参考：基础编程实验课约 70 万 Token/人/学期，软件工程或综合课设约 1,000 万 Token/人/学期。",
       supportedModels: [
-        { id: "deepseek-chat", label: "DeepSeek-V3（日常编码 / 实验主力）", badge: "主力对话" },
-        { id: "deepseek-reasoner", label: "DeepSeek-R1（复杂算法 / 深度推理）", badge: "深度推理" }
+        { id: "deepseek-flash", label: "DeepSeek-V4.1-Flash（日常编码 / 实验主力）", badge: "主力对话" },
+        { id: "deepseek-v4-pro", label: "DeepSeek-V4-Pro（复杂算法 / 深度推理）", badge: "深度推理" }
       ]
     },
 
@@ -1370,7 +1370,7 @@
         suggestedPerStudent: 10500000,
         dailyLimitPerStudent: 500000,
         lowBalanceWarnPct: 15,
-        allowedModels: ["deepseek-chat", "deepseek-reasoner"],
+        allowedModels: ["deepseek-flash", "deepseek-v4-pro"],
         expectedHeadcount: 30,
         createdAt: "2026-09-10",
         archivedAt: null,
@@ -1388,7 +1388,7 @@
         suggestedPerStudent: 700000,
         dailyLimitPerStudent: 100000,
         lowBalanceWarnPct: 15,
-        allowedModels: ["deepseek-chat"],
+        allowedModels: ["deepseek-flash"],
         expectedHeadcount: 40,
         createdAt: "2026-09-12",
         archivedAt: null,
@@ -1406,7 +1406,7 @@
         suggestedPerStudent: 500000,
         dailyLimitPerStudent: 150000,
         lowBalanceWarnPct: 20,
-        allowedModels: ["deepseek-chat", "deepseek-reasoner"],
+        allowedModels: ["deepseek-flash", "deepseek-v4-pro"],
         expectedHeadcount: 10,
         createdAt: "2026-09-02",
         archivedAt: null,
@@ -1424,7 +1424,7 @@
         suggestedPerStudent: 4000000,
         dailyLimitPerStudent: 300000,
         lowBalanceWarnPct: 15,
-        allowedModels: ["deepseek-chat", "deepseek-reasoner"],
+        allowedModels: ["deepseek-flash", "deepseek-v4-pro"],
         expectedHeadcount: 6,
         createdAt: "2026-03-02",
         archivedAt: "2026-07-05 18:00",

@@ -23,7 +23,7 @@ def hard_quota_env(fake, **extra):
         "NEW_API_USER_ID": "1",
         "NEW_API_TIMEOUT": "2",
         "NEW_API_HARD_QUOTA": "1",
-        "NEW_API_ALLOWED_MODELS": "deepseek-chat,deepseek-reasoner",
+        "NEW_API_ALLOWED_MODELS": "deepseek-flash,deepseek-v4-pro",
     }
     values.update(extra)
     with mock.patch.dict(os.environ, values, clear=False):
@@ -38,12 +38,12 @@ class V1DeepSeekRelayTests(unittest.TestCase):
             self.assertFalse(fake.last_create_payload["unlimited_quota"])
             self.assertEqual(fake.last_create_payload["remain_quota"], 1_000_000)
             self.assertTrue(fake.last_create_payload["model_limits_enabled"])
-            self.assertEqual(fake.last_create_payload["model_limits"], "deepseek-chat,deepseek-reasoner")
+            self.assertEqual(fake.last_create_payload["model_limits"], "deepseek-flash,deepseek-v4-pro")
 
             tok = client.get_token(created["id"])
             self.assertEqual(tok["id"], created["id"])
             self.assertFalse(tok["unlimited_quota"])
-            self.assertEqual(tok["model_limits"], "deepseek-chat,deepseek-reasoner")
+            self.assertEqual(tok["model_limits"], "deepseek-flash,deepseek-v4-pro")
 
             # 405 回退到 list_tokens
             fake.disable_get_token = True
@@ -56,29 +56,29 @@ class V1DeepSeekRelayTests(unittest.TestCase):
             self.assertEqual(updated["status"], 2)
             self.assertEqual(fake.token_by_name("campus:u1:r1")["status"], 2)
 
-            self.assertEqual(client.list_models(), ["deepseek-chat", "deepseek-reasoner"])
+            self.assertEqual(client.list_models(), ["deepseek-flash", "deepseek-v4-pro"])
             fake.fail_mode = "models_500"
-            self.assertEqual(client.list_models(), ["deepseek-chat", "deepseek-reasoner"])
+            self.assertEqual(client.list_models(), ["deepseek-flash", "deepseek-v4-pro"])
             fake.fail_mode = None
 
-            fake.add_log("campus:u1:r1", model_name="deepseek-chat", prompt_tokens=10, completion_tokens=20)
+            fake.add_log("campus:u1:r1", model_name="deepseek-flash", prompt_tokens=10, completion_tokens=20)
             logs = client.list_logs(start_timestamp=0, page=0, size=10)
             self.assertEqual(len(logs), 1)
-            self.assertEqual(logs[0]["model_name"], "deepseek-chat")
+            self.assertEqual(logs[0]["model_name"], "deepseek-flash")
 
     def test_model_limits_only_mode_preserves_unlimited_quota(self):
         with FakeNewApi() as fake, hard_quota_env(
             fake,
             NEW_API_HARD_QUOTA="0",
             NEW_API_MODEL_LIMITS_ENABLED="1",
-            NEW_API_ALLOWED_MODELS="deepseek-chat",
+            NEW_API_ALLOWED_MODELS="deepseek-flash",
         ):
             client = relay.client_from_env()
             client.create_and_get("campus:u1:ml", 500_000)
             self.assertTrue(fake.last_create_payload["unlimited_quota"])
             self.assertEqual(fake.last_create_payload["remain_quota"], 0)
             self.assertTrue(fake.last_create_payload["model_limits_enabled"])
-            self.assertEqual(fake.last_create_payload["model_limits"], "deepseek-chat")
+            self.assertEqual(fake.last_create_payload["model_limits"], "deepseek-flash")
 
     def test_rotate_archives_used_quota_and_prevents_free_riding(self):
         with FakeNewApi() as fake, tempfile.TemporaryDirectory() as tmp, hard_quota_env(fake):
@@ -179,21 +179,21 @@ class V1DeepSeekRelayTests(unittest.TestCase):
             today_02 = int(time.mktime((lt.tm_year, lt.tm_mon, lt.tm_mday, 2, 30, 0, lt.tm_wday, lt.tm_yday, lt.tm_isdst)))
             yesterday = today_10 - 86400
 
-            fake.add_log(tname, model_name="deepseek-chat", prompt_tokens=100, completion_tokens=50,
+            fake.add_log(tname, model_name="deepseek-flash", prompt_tokens=100, completion_tokens=50,
                          quota=150, ip="1.1.1.1", use_time=0.4, created_at=today_10)
-            fake.add_log(tname, model_name="deepseek-reasoner", prompt_tokens=200, completion_tokens=100,
+            fake.add_log(tname, model_name="deepseek-v4-pro", prompt_tokens=200, completion_tokens=100,
                          quota=300, ip="2.2.2.2", use_time=0.8, created_at=today_10 + 5)
             # 凌晨时段（若 today_02 在 now_ts 之前则计入 24h 夜间消耗，否则放昨天凌晨或调整 now）
             night_ts = today_02 if today_02 <= now_ts else (today_02 - 86400)
-            fake.add_log(tname, model_name="deepseek-chat", prompt_tokens=40, completion_tokens=10,
+            fake.add_log(tname, model_name="deepseek-flash", prompt_tokens=40, completion_tokens=10,
                          quota=50, ip="1.1.1.1", use_time=0.2, created_at=night_ts)
-            fake.add_log(tname, model_name="deepseek-chat", prompt_tokens=300, completion_tokens=100,
+            fake.add_log(tname, model_name="deepseek-flash", prompt_tokens=300, completion_tokens=100,
                          quota=400, ip="3.3.3.3", use_time=0.5, created_at=yesterday)
 
             with open(nginx_log, "w", encoding="utf-8") as handle:
                 handle.write(json.dumps({
                     "ts": today_10 + 10, "status": 429, "key_sha16": key_sha16,
-                    "latency_ms": 12, "model": "deepseek-chat",
+                    "latency_ms": 12, "model": "deepseek-flash",
                 }) + "\n")
                 handle.write(json.dumps({
                     "ts": today_10 + 11, "status": 200, "key_sha16": key_sha16, "latency_ms": 50,
@@ -219,7 +219,7 @@ class V1DeepSeekRelayTests(unittest.TestCase):
             self.assertEqual(len(tel["daily_7d"]), 7)
             self.assertEqual(tel["recent_health"][-1]["status"], 429)
             self.assertEqual(len(tel["model_breakdown"]), 2)
-            self.assertEqual(tel["model_breakdown"][0]["model"], "deepseek-chat")
+            self.assertEqual(tel["model_breakdown"][0]["model"], "deepseek-flash")
             self.assertGreaterEqual(tel["distinct_ips_24h"], 2)
             self.assertGreaterEqual(tel["night_tokens_24h"], 50)
 

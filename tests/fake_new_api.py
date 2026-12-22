@@ -13,7 +13,7 @@ class FakeNewApi:
         self.lock = threading.Lock()
         self.tokens = {}
         self.logs = []
-        self.models = ["deepseek-chat", "deepseek-reasoner"]
+        self.models = ["deepseek-flash", "deepseek-v4-pro"]
         self.next_id = 1
         self.next_log_id = 1
         self.fail_mode = None
@@ -394,7 +394,7 @@ class FakeNewApi:
             return dict(self._add(name, quota, unlimited, model_limits_enabled=model_limits_enabled,
                                   model_limits=model_limits, status=status))
 
-    def add_log(self, token_name, model_name="deepseek-chat", prompt_tokens=100, completion_tokens=50,
+    def add_log(self, token_name, model_name="deepseek-flash", prompt_tokens=100, completion_tokens=50,
                 quota=None, ip="10.0.0.1", use_time=1, created_at=None, log_type=2, ua=None, client_app=None):
         total = int(prompt_tokens) + int(completion_tokens)
         entry = {

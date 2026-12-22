@@ -28,7 +28,11 @@ except ImportError:
 
 
 CLAIM_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
-SUPPORTED_MODELS = ("deepseek-chat", "deepseek-reasoner")
+SUPPORTED_MODELS = ("deepseek-flash", "deepseek-v4-pro")
+LEGACY_MODEL_ALIASES = {
+    "deepseek-chat": "deepseek-flash",
+    "deepseek-reasoner": "deepseek-v4-pro",
+}
 MIN_TP_PASSWORD = 4
 MAX_TP_PASSWORD = 128
 MAX_APPLICATIONS_LIMIT = 500
@@ -447,12 +451,15 @@ def _empty_class_14d_trend(now=None):
 def _normalize_model_usage(raw_mu):
     out = {m: 0 for m in SUPPORTED_MODELS}
     if isinstance(raw_mu, dict):
-        for m in SUPPORTED_MODELS:
-            val = raw_mu.get(m, 0)
+        for raw_key, val in raw_mu.items():
+            key = str(raw_key or "").strip()
+            target = LEGACY_MODEL_ALIASES.get(key, key)
+            if target not in out:
+                continue
             if isinstance(val, dict):
-                out[m] = int(val.get("tokens") or 0)
+                out[target] += int(val.get("tokens") or 0)
             else:
-                out[m] = int(val or 0)
+                out[target] += int(val or 0)
     return out
 
 
@@ -486,9 +493,13 @@ def _telemetry_get_course_member(relay_db, owner_ref, now=None, recent_limit=30)
         used_tokens = 0
     model_usage = {}
     for item in base_tel.get("model_breakdown") or []:
-        mid = item.get("model")
+        raw_mid = str(item.get("model") or "").strip()
+        mid = LEGACY_MODEL_ALIASES.get(raw_mid, raw_mid)
         if mid in SUPPORTED_MODELS:
-            model_usage[mid] = {"tokens": int(item.get("tokens") or 0), "calls": int(item.get("requests") or 0), "sharePct": float(item.get("sharePct") or 0.0)}
+            entry = model_usage.setdefault(mid, {"tokens": 0, "calls": 0, "sharePct": 0.0})
+            entry["tokens"] += int(item.get("tokens") or 0)
+            entry["calls"] += int(item.get("requests") or 0)
+            entry["sharePct"] = round(entry["sharePct"] + float(item.get("sharePct") or 0.0), 1)
     return {
         "used_tokens": used_tokens,
         "prompt_tokens_total": 0,
@@ -511,7 +522,11 @@ def _telemetry_get_class(relay_db, owner_refs, now=None):
         }
     if relay_telemetry and callable(getattr(relay_telemetry, "get_class_telemetry", None)):
         try:
-            return relay_telemetry.get_class_telemetry(relay_db, list(owner_refs), now=now)
+            data = relay_telemetry.get_class_telemetry(relay_db, list(owner_refs), now=now)
+            if isinstance(data, dict):
+                data = dict(data)
+                data["class_model_usage"] = _normalize_model_usage(data.get("class_model_usage"))
+            return data
         except Exception:
             pass
     per_owner = {}
@@ -590,7 +605,16 @@ def _parse_allowed_models_json(raw_json):
     try:
         vals = json.loads(raw_json or "[]")
         if isinstance(vals, list) and vals:
-            return [str(v) for v in vals]
+            cleaned = []
+            for v in vals:
+                raw_id = str(v or "").strip()
+                if not raw_id:
+                    continue
+                mapped = LEGACY_MODEL_ALIASES.get(raw_id, raw_id)
+                if mapped not in cleaned:
+                    cleaned.append(mapped)
+            if cleaned:
+                return cleaned
     except ValueError:
         pass
     return list(SUPPORTED_MODELS)
@@ -1431,7 +1455,7 @@ def teacher_get_class(db_fn, relay_db, teacher_user, class_id):
         "stats": stats,
         "roster": roster,
         "classDailyTrend14d": ctel.get("class_daily_trend_14d") or _empty_class_14d_trend(),
-        "modelUsage": {m: int(model_usage.get(m) or 0) for m in SUPPORTED_MODELS},
+        "modelUsage": _normalize_model_usage(model_usage),
         "zeroUsageStudents": zero_usage,
         "topConsumers": top_consumers,
     }

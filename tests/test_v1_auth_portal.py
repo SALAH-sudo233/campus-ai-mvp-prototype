@@ -60,7 +60,7 @@ class V1AuthAndPortalTests(unittest.TestCase):
             code, cfg = server.get("/api/v1/config")
             self.assertEqual(code, 200, cfg)
             self.assertEqual(cfg["productName"], "浣溪AI Lab")
-            self.assertEqual([m["id"] for m in cfg["allowedModels"]], ["deepseek-chat", "deepseek-reasoner"])
+            self.assertEqual([m["id"] for m in cfg["allowedModels"]], ["deepseek-flash", "deepseek-v4-pro"])
             suffixes = {c["slug"]: c["emailSuffix"] for c in cfg["colleges"]}
             self.assertEqual(suffixes["hust-software"], "@hust.edu.cn")
             self.assertEqual(suffixes["whu-cs"], "@whu.edu.cn")
@@ -502,7 +502,7 @@ class V1AuthAndPortalTests(unittest.TestCase):
             "OTP_DEV_MODE": "1",
             "OTP_DEV_CODE": "246810",
             "NEW_API_HARD_QUOTA": "1",
-            "NEW_API_ALLOWED_MODELS": "deepseek-chat,deepseek-reasoner",
+            "NEW_API_ALLOWED_MODELS": "deepseek-flash,deepseek-v4-pro",
         }) as server:
             admin = server.admin_token()
             email = "zhao@hust.edu.cn"
@@ -544,7 +544,7 @@ class V1AuthAndPortalTests(unittest.TestCase):
             self.assertFalse(upstream1["unlimited_quota"])
             self.assertEqual(upstream1["remain_quota"], 1_000_000)
             self.assertTrue(upstream1["model_limits_enabled"])
-            self.assertEqual(upstream1["model_limits"], "deepseek-chat,deepseek-reasoner")
+            self.assertEqual(upstream1["model_limits"], "deepseek-flash,deepseek-v4-pro")
 
             # 2) FakeNewApi 写入真实消耗与调用日志，执行 relay_telemetry.sync_once
             now_ts = int(time.time())
@@ -552,12 +552,12 @@ class V1AuthAndPortalTests(unittest.TestCase):
                 server.new_api.tokens[pid1]["used_quota"] = 120_000
                 server.new_api.tokens[pid1]["remain_quota"] = 880_000
             server.new_api.add_log(
-                token_name=token_name, model_name="deepseek-chat",
+                token_name=token_name, model_name="deepseek-flash",
                 prompt_tokens=60_000, completion_tokens=20_000, quota=80_000,
                 ip="202.114.1.10", use_time=120, created_at=now_ts,
             )
             server.new_api.add_log(
-                token_name=token_name, model_name="deepseek-reasoner",
+                token_name=token_name, model_name="deepseek-v4-pro",
                 prompt_tokens=30_000, completion_tokens=10_000, quota=40_000,
                 ip="202.114.1.11", use_time=240, created_at=now_ts,
             )
@@ -593,8 +593,8 @@ class V1AuthAndPortalTests(unittest.TestCase):
             self.assertEqual(len(ov["telemetry"]["daily7d"]), 7)
             self.assertEqual(len(ov["telemetry"]["recentHealth"]), 2)
             models = {m["model"]: m for m in ov["telemetry"]["modelBreakdown"]}
-            self.assertEqual(models["deepseek-chat"]["tokens"], 80_000)
-            self.assertEqual(models["deepseek-reasoner"]["tokens"], 40_000)
+            self.assertEqual(models["deepseek-flash"]["tokens"], 80_000)
+            self.assertEqual(models["deepseek-v4-pro"]["tokens"], 40_000)
 
             # 4) /api/v1/key/reveal 返回当前明文 Key
             code, rev = server.post("/api/v1/key/reveal", {}, token)

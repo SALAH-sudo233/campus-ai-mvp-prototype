@@ -798,8 +798,8 @@ def get_course_member_telemetry(relay_db, owner_ref, now=None, recent_limit=30):
             bucket["calls"] += 1
 
     model_usage = {
-        "deepseek-chat": {"tokens": 0, "calls": 0, "sharePct": 0.0},
-        "deepseek-reasoner": {"tokens": 0, "calls": 0, "sharePct": 0.0},
+        "deepseek-flash": {"tokens": 0, "calls": 0, "sharePct": 0.0},
+        "deepseek-v4-pro": {"tokens": 0, "calls": 0, "sharePct": 0.0},
     }
     for mr in model_rows:
         mname = str(mr["model"] or "").strip()
@@ -902,8 +902,8 @@ def get_class_telemetry(relay_db, owner_refs, now=None):
         for label in day_labels
     ]
     class_model_usage = {
-        "deepseek-chat": 0,
-        "deepseek-reasoner": 0,
+        "deepseek-flash": 0,
+        "deepseek-v4-pro": 0,
     }
 
     if not refs:

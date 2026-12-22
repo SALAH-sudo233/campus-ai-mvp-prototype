@@ -33,7 +33,7 @@
     configError: "",
     config: {
       relayBaseUrl: "",
-      allowedModels: ["deepseek-chat", "deepseek-reasoner"],
+      allowedModels: ["deepseek-flash", "deepseek-v4-pro"],
       defaultTrialQuota: 5000000,
       requireTeacherInviteCode: false,
       allowDemoSelfApprove: false
@@ -467,17 +467,23 @@
      真实接口数据标准化映射
      ======================================================================== */
   function getModelMeta(modelId) {
+    if (modelId === "deepseek-flash") {
+      return { id: "deepseek-flash", label: "DeepSeek-V4.1-Flash（日常编码 / 实验主力）", short: "DeepSeek-V4.1-Flash" };
+    }
+    if (modelId === "deepseek-v4-pro") {
+      return { id: "deepseek-v4-pro", label: "DeepSeek-V4-Pro（复杂算法 / 深度推理）", short: "DeepSeek-V4-Pro" };
+    }
     if (modelId === "deepseek-chat") {
-      return { id: "deepseek-chat", label: "DeepSeek-V3（日常编码 / 实验主力）", short: "DeepSeek-V3" };
+      return { id: "deepseek-chat", label: "DeepSeek-V4.1-Flash (deepseek-chat)", short: "DeepSeek-V4.1-Flash (deepseek-chat)" };
     }
     if (modelId === "deepseek-reasoner") {
-      return { id: "deepseek-reasoner", label: "DeepSeek-R1（复杂算法 / 深度推理）", short: "DeepSeek-R1" };
+      return { id: "deepseek-reasoner", label: "DeepSeek-V4-Pro (deepseek-reasoner)", short: "DeepSeek-V4-Pro (deepseek-reasoner)" };
     }
     return { id: String(modelId || ""), label: String(modelId || ""), short: String(modelId || "") };
   }
 
   function normalizeAllowedModels(list) {
-    var raw = Array.isArray(list) && list.length ? list : ["deepseek-chat", "deepseek-reasoner"];
+    var raw = Array.isArray(list) && list.length ? list : ["deepseek-flash", "deepseek-v4-pro"];
     return raw.map(function (item) {
       if (item && typeof item === "object") {
         var mid = item.id || item.model || "";
@@ -673,7 +679,7 @@
     return tpRequest("/api/tp/v1/config", { auth: false }).then(function (res) {
       realState.config = {
         relayBaseUrl: res.relayBaseUrl || "",
-        allowedModels: Array.isArray(res.allowedModels) && res.allowedModels.length ? res.allowedModels : ["deepseek-chat", "deepseek-reasoner"],
+        allowedModels: Array.isArray(res.allowedModels) && res.allowedModels.length ? res.allowedModels : ["deepseek-flash", "deepseek-v4-pro"],
         defaultTrialQuota: res.defaultTrialQuota !== undefined ? Number(res.defaultTrialQuota) : 5000000,
         requireTeacherInviteCode: !!res.requireTeacherInviteCode,
         allowDemoSelfApprove: !!res.allowDemoSelfApprove
@@ -2069,7 +2075,7 @@
         modelOrder.push(id);
       }
     });
-    if (modelOrder.length === 0) modelOrder = ["deepseek-chat", "deepseek-reasoner"];
+    if (modelOrder.length === 0) modelOrder = ["deepseek-flash", "deepseek-v4-pro"];
 
     var totalUsed = 0;
     modelOrder.forEach(function (id) {
@@ -2079,7 +2085,7 @@
     var itemsHtml = modelOrder.map(function (id) {
       var val = Number(usage[id]) || 0;
       var pct = clampPct(val, totalUsed);
-      var fillCls = id === "deepseek-reasoner" ? " is-r1" : "";
+      var fillCls = id === "deepseek-v4-pro" ? " is-r1" : "";
       return (
         '<div class="model-dist-item">' +
           '<div class="model-dist-top"><span class="fw-600">' + escapeHtml(getModelShort(id)) + '</span><span class="mono">' + escapeHtml(fmtNum(val)) + ' (' + pct + '%)</span></div>' +
@@ -2935,8 +2941,8 @@
   }
 
   function buildCourseSnippets(cls, baseUrl, keyStr) {
-    var models = (cls.allowedModels && cls.allowedModels.length) ? cls.allowedModels : ["deepseek-chat"];
-    var primaryModel = models[0] || "deepseek-chat";
+    var models = (cls.allowedModels && cls.allowedModels.length) ? cls.allowedModels : ["deepseek-flash"];
+    var primaryModel = models[0] || "deepseek-flash";
     var claudeBaseUrl = String(baseUrl || "").replace(/\/v1\/?$/, "");
     return {
       cursor:
@@ -4102,7 +4108,7 @@
       return;
     }
 
-    var models = (cls.allowedModels && cls.allowedModels.length) ? cls.allowedModels : ["deepseek-chat"];
+    var models = (cls.allowedModels && cls.allowedModels.length) ? cls.allowedModels : ["deepseek-flash"];
     var model = models[stu.callCount % models.length];
     var apps = ["Cursor IDE", "Claude Code", "VS Code", "Python SDK"];
     var clientApp = apps[stu.callCount % apps.length];
@@ -5612,7 +5618,7 @@
           lastCallAt: null,
           apiKeyPlain: null,
           apiKeyMasked: null,
-          modelUsage: { "deepseek-chat": 0, "deepseek-reasoner": 0 },
+          modelUsage: { "deepseek-flash": 0, "deepseek-v4-pro": 0 },
           dailyTrend14d: buildZeroTrend14d(),
           rewardRecords: [],
           recentCalls: []
