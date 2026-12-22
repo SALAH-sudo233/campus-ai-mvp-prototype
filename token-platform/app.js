@@ -165,6 +165,10 @@
     return fmtNum(num);
   }
 
+  function formatHintHtml(text) {
+    return escapeHtml(text || "").replace(/(\d)\s+(万|亿)/g, "$1&nbsp;$2");
+  }
+
   function fmtPct(part, total) {
     var t = Number(total) || 0;
     var p = Number(part) || 0;
@@ -1162,7 +1166,7 @@
   function matchesRosterFilter(stu, cls, filterKey) {
     if (filterKey === "all") return true;
     if (filterKey === "active") return stu.status === "active";
-    if (filterKey === "pending_claim") return stu.status === "pending_claim";
+    if (filterKey === "pending_claim") return stu.status === "pending_claim" && (Number(stu.totalQuota) || 0) > 0;
     if (filterKey === "zero_quota") return (Number(stu.totalQuota) || 0) === 0;
     if (filterKey === "paused") return stu.status === "paused";
     if (filterKey === "zero_used") return stu.status === "active" && (Number(stu.usedTokens) || 0) === 0;
@@ -1297,6 +1301,16 @@
     var step = plotW / data.length;
     var barW = Math.min(24, Math.max(12, Math.floor(step * 0.56)));
 
+    var useWanAxis = niceMax >= 10000;
+    function fmtAxisTick(val) {
+      if (val <= 0) return "0";
+      if (useWanAxis) {
+        var wan = val / 10000;
+        return (wan % 1 === 0 ? wan.toFixed(0) : wan.toFixed(1).replace(/\.0$/, "")) + " 万";
+      }
+      return fmtNum(val);
+    }
+
     var gridHtml = "";
     for (var g = 0; g <= 4; g++) {
       var ratio = g / 4;
@@ -1304,7 +1318,7 @@
       var tickVal = Math.round(niceMax * ratio);
       gridHtml +=
         '<line x1="' + padL + '" y1="' + y.toFixed(1) + '" x2="' + (svgW - padR) + '" y2="' + y.toFixed(1) + '" stroke="#E2E8F0" stroke-dasharray="' + (g === 0 ? "0" : "3 3") + '" stroke-width="1" />' +
-        '<text x="' + (padL - 8) + '" y="' + (y + 3.5).toFixed(1) + '" text-anchor="end" fill="#94A3B8" font-size="10.5" font-family="ui-monospace, monospace">' + escapeHtml(fmtCompact(tickVal)) + '</text>';
+        '<text x="' + (padL - 8) + '" y="' + (y + 3.5).toFixed(1) + '" text-anchor="end" fill="#94A3B8" font-size="10.5" font-family="ui-monospace, monospace">' + escapeHtml(fmtAxisTick(tickVal)) + '</text>';
     }
 
     var barsHtml = "";
@@ -1477,11 +1491,11 @@
       formHtml =
         '<form data-action="submit-teacher-login">' +
           '<div class="form-field">' +
-            '<label class="form-label">教师邮箱</label>' +
+            '<label class="form-label">教学邮箱<span class="required-mark">*</span></label>' +
             '<input type="email" class="form-input" id="auth-login-email" value="' + escapeHtml(state.authForm.email) + '" placeholder="例如：mz.zhou@hust.edu.cn" required>' +
           '</div>' +
           '<div class="form-field">' +
-            '<label class="form-label">登录密码</label>' +
+            '<label class="form-label">登录密码<span class="required-mark">*</span></label>' +
             '<input type="password" class="form-input" id="auth-login-password" value="' + escapeHtml(state.authForm.password) + '" placeholder="请输入登录密码" required>' +
           '</div>' +
           errBanner +
@@ -1531,7 +1545,7 @@
           '</div>' +
           inviteFieldHtml +
           errBanner +
-          '<button type="submit" class="btn btn-primary btn-lg btn-block" id="auth-reg-submit-btn" style="margin-top:6px;">立即注册并领取 ' + escapeHtml(trialCompact) + ' 试用池</button>' +
+          '<button type="submit" class="btn btn-primary btn-lg btn-block" id="auth-reg-submit-btn" style="margin-top:6px;">立即注册并领取 ' + formatHintHtml(trialCompact) + ' 试用池</button>' +
         '</form>';
     }
 
@@ -1543,7 +1557,7 @@
               '<div class="auth-brand-icon">算</div>' +
               '<div>' +
                 '<div class="auth-title">' + escapeHtml(cfg.productName) + ' · 教师端</div>' +
-                '<div class="auth-subtitle">开户试用、纯总池扩容、分班拨款、结课回收全生命周期管理</div>' +
+                '<div class="auth-subtitle">开户试用、总池扩容、分班拨款、结课回收全生命周期管理</div>' +
               '</div>' +
             '</div>' +
             renderAuthRoleSwitch() +
@@ -1756,7 +1770,7 @@
         '<div class="pool-slim-left">' +
           '<span class="pool-slim-item"><span class="pool-slim-dot"></span>算力总池可用余额：<strong class="mono text-primary">' + escapeHtml(fmtNum(stats.poolAvailable)) + ' Token</strong></span>' +
           '<span class="pool-slim-item"><span class="pool-slim-dot is-muted"></span>在开班级占用：<strong class="mono">' + escapeHtml(fmtNum(stats.activeAllocated)) + ' Token</strong></span>' +
-          '<span class="pool-slim-item text-muted">已结课实际消耗：<span class="mono">' + escapeHtml(fmtNum(stats.archivedConsumed)) + '</span></span>' +
+          '<span class="pool-slim-item text-muted">已结课实际消耗：<span class="mono">' + escapeHtml(fmtNum(stats.archivedConsumed)) + ' Token</span></span>' +
         '</div>' +
         '<button type="button" class="pool-slim-link" data-action="nav-pool">去算力总池 / 申请扩容 →</button>' +
       '</div>' +
@@ -1788,7 +1802,7 @@
               ? '<span class="status-pill is-archived">已结课归档</span>'
               : '<span class="lifecycle-badge is-active">开课中</span>' +
                 '<span class="claim-code-pill mono">' + escapeHtml(cls.claimCode) + '</span>' +
-                '<button type="button" class="btn btn-ghost btn-xs" data-action="copy-text" data-text="' + escapeHtml(cls.claimCode) + '" data-msg="已复制班级认领码 ' + escapeHtml(cls.claimCode) + '">复制班级码</button>' +
+                '<button type="button" class="btn btn-secondary btn-xs" data-action="copy-text" data-text="' + escapeHtml(cls.claimCode) + '" data-msg="已复制班级认领码 ' + escapeHtml(cls.claimCode) + '">复制班级码</button>' +
                 '<button type="button" class="btn btn-secondary btn-xs" data-action="copy-text" data-text="' + escapeHtml(noticeMsg) + '" data-msg="已复制入班通知文案，可发至班级群">复制入班通知</button>') +
           '</div>' +
           '<h1 class="page-title">' + escapeHtml(cls.className) + ' · ' + escapeHtml(cls.courseName) + '</h1>' +
@@ -1799,6 +1813,7 @@
             '<span>总池可用</span>' +
             '<strong class="mono">' + escapeHtml(fmtNum(stats.poolAvailable)) + '</strong>' +
           '</div>' +
+          '<button type="button" class="btn btn-secondary" data-action="refresh-teacher-class" data-class-id="' + escapeHtml(cls.id) + '">↻ 刷新实时数据</button>' +
           (!isArchived
             ? '<button type="button" class="btn btn-secondary" data-action="open-settle-class" data-class-id="' + escapeHtml(cls.id) + '">结课并回收余量</button>'
             : '') +
@@ -1957,7 +1972,7 @@
             '</button>';
         } else if (stu.status === "active") {
           extraActionBtn =
-            '<button type="button" class="btn btn-danger-ghost btn-xs" data-action="toggle-pause-student" data-class-id="' + escapeHtml(cls.id) + '" data-student-id="' + escapeHtml(stu.id) + '">暂停</button>';
+            '<button type="button" class="btn btn-danger-outline btn-xs" data-action="open-pause-student" data-class-id="' + escapeHtml(cls.id) + '" data-student-id="' + escapeHtml(stu.id) + '">暂停</button>';
         } else if (stu.status === "paused") {
           extraActionBtn =
             '<button type="button" class="btn btn-soft-primary btn-xs" data-action="toggle-pause-student" data-class-id="' + escapeHtml(cls.id) + '" data-student-id="' + escapeHtml(stu.id) + '">恢复</button>';
@@ -1988,7 +2003,7 @@
             '</td>' +
             '<td class="col-actions">' +
               '<div class="row-actions">' +
-                '<button type="button" class="btn btn-ghost btn-xs" data-action="open-student-detail" data-class-id="' + escapeHtml(cls.id) + '" data-student-id="' + escapeHtml(stu.id) + '">用量详情</button>' +
+                '<button type="button" class="btn btn-secondary btn-xs" data-action="open-student-detail" data-class-id="' + escapeHtml(cls.id) + '" data-student-id="' + escapeHtml(stu.id) + '">用量详情</button>' +
                 '<button type="button" class="btn btn-secondary btn-xs" data-action="open-adjust-quota" data-class-id="' + escapeHtml(cls.id) + '" data-student-id="' + escapeHtml(stu.id) + '">调整额度</button>' +
                 '<button type="button" class="btn btn-soft-success btn-xs" data-action="open-reward-modal" data-class-id="' + escapeHtml(cls.id) + '" data-student-id="' + escapeHtml(stu.id) + '">奖励</button>' +
                 extraActionBtn +
@@ -2081,6 +2096,7 @@
 
   function renderClassAnalyticsTab(cls) {
     var roster = getRoster(cls.id);
+    var cstAnalytics = getClassStats(cls);
     var isArchived = cls.lifecycle === "archived";
     var detail = !IS_PROTO_DEBUG ? realState.classDetailsById[cls.id] : null;
     var trendData = detail
@@ -2128,7 +2144,7 @@
               '</div>' +
               '<div class="flex-row">' +
                 '<span class="mono fw-600">' + escapeHtml(fmtNum(stu.usedTokens)) + '</span>' +
-                '<button type="button" class="btn btn-ghost btn-xs" data-action="open-student-detail" data-class-id="' + escapeHtml(cls.id) + '" data-student-id="' + escapeHtml(stu.id) + '">详情</button>' +
+                '<button type="button" class="btn btn-secondary btn-xs" data-action="open-student-detail" data-class-id="' + escapeHtml(cls.id) + '" data-student-id="' + escapeHtml(stu.id) + '">详情</button>' +
               '</div>' +
             '</div>'
           );
@@ -2137,7 +2153,7 @@
     var zeroHtml = isArchived
       ? '<div class="table-empty">已结课班级已归档停用全部 Key。</div>'
       : (zeroUsedList.length === 0
-          ? '<div class="table-empty">本班所有已认领学生均已启用调用。</div>'
+          ? '<div class="table-empty">' + (cstAnalytics.claimedCount === 0 ? "当前暂无已认领激活的学生。" : "本班所有已认领学生均已启用调用。") + '</div>'
           : zeroUsedList.map(function (stu) {
               return (
                 '<div class="rank-item">' +
@@ -2385,11 +2401,12 @@
             else if (l.type === "wallet_approved" || l.type === "trial_grant" || l.type === "quota_refund" || l.type === "class_settle_reclaim") badgeCls = "is-approved";
             else if (l.type === "single_adjust" || l.type === "batch_alloc") badgeCls = "is-warn";
 
-            var deltaStr = l.deltaTokens > 0
-              ? '<span class="mono delta-plus">+' + escapeHtml(fmtNum(l.deltaTokens)) + '</span>'
-              : (l.deltaTokens < 0
-                ? '<span class="mono delta-minus">' + escapeHtml(fmtNum(l.deltaTokens)) + '</span>'
-                : '<span class="mono text-muted">0</span>');
+            var lDelta = Number(l.deltaTokens) || 0;
+            var deltaStr = (l.type === "guardrail_pause" || lDelta === 0)
+              ? '<span class="mono text-muted">—</span>'
+              : (lDelta > 0
+                ? '<span class="mono delta-plus">+' + escapeHtml(fmtNum(lDelta)) + '</span>'
+                : '<span class="mono delta-minus">' + escapeHtml(fmtNum(lDelta)) + '</span>');
 
             return (
               '<tr>' +
@@ -2436,6 +2453,7 @@
           '<p class="page-subtitle">经费总账本 · 统一管理总池入账、在开班级占用、已结课实际消耗与结课余量回收</p>' +
         '</div>' +
         '<div class="page-actions">' +
+          '<button type="button" class="btn btn-secondary" data-action="refresh-teacher-pool">↻ 刷新实时数据</button>' +
           '<button type="button" class="btn btn-primary" data-action="open-apply-quota">＋ 申请总池扩容</button>' +
         '</div>' +
       '</div>' +
@@ -2503,7 +2521,7 @@
         '<form data-action="submit-student-login">' +
           '<div class="form-field">' +
             '<label class="form-label">学号或校园邮箱<span class="required-mark">*</span></label>' +
-            '<input type="text" class="form-input mono" id="stu-login-identity" value="' + escapeHtml(sAuth.authForm.identity) + '" placeholder="如：202401001 或 ziang.zhou@hust.edu.cn" required>' +
+            '<input type="text" class="form-input mono" id="stu-login-identity" value="' + escapeHtml(sAuth.authForm.identity) + '" placeholder="例如：202401001 或 ziang.zhou@hust.edu.cn" required>' +
           '</div>' +
           '<div class="form-field">' +
             '<label class="form-label">登录密码<span class="required-mark">*</span></label>' +
@@ -2523,11 +2541,11 @@
           '<div class="form-row-2">' +
             '<div class="form-field">' +
               '<label class="form-label">本人学号<span class="required-mark">*</span></label>' +
-              '<input type="text" class="form-input mono" id="stu-reg-no" value="' + escapeHtml(sAuth.authForm.regNo) + '" placeholder="如：202401088" required>' +
+              '<input type="text" class="form-input mono" id="stu-reg-no" value="' + escapeHtml(sAuth.authForm.regNo) + '" placeholder="例如：202401088" required>' +
             '</div>' +
             '<div class="form-field">' +
               '<label class="form-label">真实姓名<span class="required-mark">*</span></label>' +
-              '<input type="text" class="form-input" id="stu-reg-name" value="' + escapeHtml(sAuth.authForm.regName) + '" placeholder="如：张三" required>' +
+              '<input type="text" class="form-input" id="stu-reg-name" value="' + escapeHtml(sAuth.authForm.regName) + '" placeholder="例如：张三" required>' +
             '</div>' +
           '</div>' +
           '<div class="form-field">' +
@@ -2577,29 +2595,38 @@
       var typeBadgeMap = {
         batch_alloc: "is-info",
         initial_alloc: "is-info",
+        initial_base: "is-info",
         single_adjust: "is-approved",
+        adjust: "is-approved",
         lab_reward: "is-active",
         quota_refund: "is-warn",
+        reclaim: "is-warn",
         class_settle_reclaim: "is-archived",
+        settle_reclaim: "is-archived",
         guardrail_pause: "is-paused"
       };
       var typeLabelMap = {
         batch_alloc: "班级初始配额",
         initial_alloc: "班级初始配额",
+        initial_base: "班级初始配额",
         single_adjust: "教师额度调整",
+        adjust: "教师额度调整",
         lab_reward: "实验完成奖励",
         quota_refund: "配额调减/撤回",
+        reclaim: "撤回配额",
         class_settle_reclaim: "结课余量回收",
+        settle_reclaim: "结课余量回收",
         guardrail_pause: "护栏风控"
       };
       return stu.quotaLogs.map(function (log, idx) {
         var delta = Number(log.deltaTokens) || 0;
         var entryType = log.type || log.entryType || "";
         var bCls = log.badgeCls || typeBadgeMap[entryType] || (delta >= 0 ? "is-approved" : "is-warn");
-        if (!log.badgeCls && entryType === "single_adjust" && delta < 0) bCls = "is-warn";
+        if (!log.badgeCls && (entryType === "single_adjust" || entryType === "adjust") && delta < 0) bCls = "is-warn";
         return {
           item: {
             time: log.time || log.createdAt || "-",
+            entryType: entryType,
             typeLabel: log.typeLabel || typeLabelMap[entryType] || "额度变动",
             badgeCls: bCls,
             deltaTokens: delta,
@@ -2622,18 +2649,22 @@
     var initialBase = (Number(stu.baseQuota) || 0) - adjSum;
     var items = [];
 
-    items.push({
-      time: stu.claimedAt || cls.createdAt || "-",
-      typeLabel: "班级初始配额",
-      badgeCls: "is-info",
-      deltaTokens: initialBase,
-      reason: "实名认领「" + cls.className + "」激活初始基础额度",
-      operator: teacherLabel
-    });
+    if (initialBase > 0 || stu.status !== "pending_claim") {
+      items.push({
+        time: stu.claimedAt || cls.createdAt || "-",
+        entryType: "initial_base",
+        typeLabel: "班级初始配额",
+        badgeCls: "is-info",
+        deltaTokens: initialBase,
+        reason: "实名认领「" + cls.className + "」激活初始基础额度",
+        operator: teacherLabel
+      });
+    }
 
     adjustments.forEach(function (adj) {
       items.push({
         time: adj.time,
+        entryType: "adjust",
         typeLabel: adj.typeLabel || "教师额度调整",
         badgeCls: adj.deltaTokens >= 0 ? "is-approved" : "is-warn",
         deltaTokens: adj.deltaTokens,
@@ -2645,6 +2676,7 @@
     (stu.rewardRecords || []).forEach(function (rw) {
       items.push({
         time: rw.time,
+        entryType: "lab_reward",
         typeLabel: "实验完成奖励",
         badgeCls: "is-active",
         deltaTokens: Number(rw.amount) || 0,
@@ -2656,6 +2688,7 @@
     if (cls.lifecycle === "archived" && (Number(stu.reclaimedQuota) || 0) > 0) {
       items.push({
         time: cls.archivedAt || "-",
+        entryType: "settle_reclaim",
         typeLabel: "结课余量回收",
         badgeCls: "is-archived",
         deltaTokens: -(Number(stu.reclaimedQuota) || 0),
@@ -2866,7 +2899,7 @@
         '<div class="pending-claim-banner">' +
           '<div class="pending-claim-head">' +
             '<div class="pending-claim-title">🔔 发现 ' + pending.length + ' 门课程白名单待认领（已匹配您的实名学号 ' + escapeHtml(user.studentNo) + '）</div>' +
-            '<span class="text-xs text-muted">核对任课教师下发的 6 位班级认领码即可立即签发该课专属 API Key</span>' +
+            '<span class="text-xs text-muted">已按实名信息匹配到本课名单，核对班级码与配额无误后即可一键认领专属 API Key</span>' +
           '</div>' +
           '<div class="pending-claim-list">' + pendingItems + '</div>' +
         '</div>';
@@ -3009,7 +3042,7 @@
           '<div>' +
             '<div class="detail-stat-label">本课总可用额度</div>' +
             '<div class="detail-stat-val mono">' + escapeHtml(fmtNum(stu.totalQuota)) + '</div>' +
-            '<div class="text-xs text-muted">基础配发 <span class="mono">' + escapeHtml(fmtCompact(stu.baseQuota)) + '</span> + 实验奖励 <strong class="mono text-emerald">+' + escapeHtml(fmtCompact(stu.rewardQuotaTotal)) + '</strong></div>' +
+            '<div class="text-xs text-muted">基础配发 <span class="mono">' + escapeHtml(fmtCompact(stu.baseQuota)) + '</span>' + ((Number(stu.rewardQuotaTotal) || 0) > 0 ? ' + 实验奖励 <strong class="mono text-emerald">' + escapeHtml(fmtCompact(stu.rewardQuotaTotal)) + '</strong>' : '') + '</div>' +
           '</div>' +
           '<div>' +
             '<div class="detail-stat-label">累计已消耗 / 剩余可用</div>' +
@@ -3043,7 +3076,7 @@
       var keyDisplay = isRevealed ? plainKey : (stu.apiKeyMasked || "未签发");
       var isExpanded = !!state.studentState.expandedSnippetClassIds[cls.id];
       var snippetTab = state.studentState.snippetTabByClassId[cls.id] || "cursor";
-      var snippetKey = isRevealed ? plainKey : "<点击上方「显示明文」或右侧「复制代码」自动获取本课专属Key>";
+      var snippetKey = isRevealed ? plainKey : "<点击上方「显示明文」或右侧「复制代码」自动获取本课专属 Key>";
       var snippets = buildCourseSnippets(cls, baseUrl, snippetKey);
 
       var drawerHtml = "";
@@ -3052,7 +3085,6 @@
           '<div class="inline-snippet-drawer" style="margin-top:12px;">' +
             '<div class="inline-snippet-top">' +
               '<div class="text-xs text-muted">接口地址（Base URL）：<code class="mono fw-600 text-ink">' + escapeHtml(baseUrl) + '</code></div>' +
-              '<button type="button" class="btn btn-ghost btn-xs" data-action="copy-text" data-text="' + escapeHtml(baseUrl) + '" data-msg="已复制接口地址">复制 Base URL</button>' +
             '</div>' +
             '<div class="snippet-tabs" style="margin-bottom:4px;">' +
               '<button type="button" class="snippet-tab ' + (snippetTab === "cursor" ? "active" : "") + '" data-action="switch-inline-snippet" data-class-id="' + escapeHtml(cls.id) + '" data-tab="cursor">Cursor / VS Code</button>' +
@@ -3235,9 +3267,12 @@
     var rowsHtml = ledgerItems.length === 0
       ? '<tr><td colspan="5"><div class="table-empty">暂无配额或奖励记录</div></td></tr>'
       : ledgerItems.map(function (it) {
-          var deltaHtml = it.deltaTokens >= 0
-            ? '<span class="mono delta-plus">+' + escapeHtml(fmtNum(it.deltaTokens)) + '</span>'
-            : '<span class="mono delta-minus">' + escapeHtml(fmtNum(it.deltaTokens)) + '</span>';
+          var itDelta = Number(it.deltaTokens) || 0;
+          var deltaHtml = (it.entryType === "guardrail_pause" || itDelta === 0)
+            ? '<span class="mono text-muted">—</span>'
+            : (itDelta > 0
+              ? '<span class="mono delta-plus">+' + escapeHtml(fmtNum(itDelta)) + '</span>'
+              : '<span class="mono delta-minus">' + escapeHtml(fmtNum(itDelta)) + '</span>');
           return (
             '<tr>' +
               '<td class="col-nowrap mono text-xs">' + escapeHtml(it.time) + '</td>' +
@@ -3288,6 +3323,17 @@
     var footerHtml = "";
 
     if (m.type === "create-class") {
+      var ccModels = getSupportedModels();
+      var ccSelectedModels = Array.isArray(m.allowedModels) ? m.allowedModels : getSupportedModelIds();
+      var ccModelsHtml = ccModels.map(function (mod) {
+        var checked = ccSelectedModels.indexOf(mod.id) >= 0 ? " checked" : "";
+        return (
+          '<label class="checkbox-label">' +
+            '<input type="checkbox" class="cc-model-cb" value="' + escapeHtml(mod.id) + '"' + checked + '>' +
+            '<span>' + escapeHtml(mod.short + " (" + mod.id + ")") + '</span>' +
+          '</label>'
+        );
+      }).join("");
       title = "新建教学班级";
       sizeCls = "modal-md";
       bodyHtml =
@@ -3298,11 +3344,11 @@
           '<div class="form-row-2">' +
             '<div class="form-field">' +
               '<label class="form-label">班级名称<span class="required-mark">*</span></label>' +
-              '<input type="text" class="form-input" id="cc-class-name" value="' + escapeHtml(m.className || "") + '" placeholder="如：软工 2403 班" required>' +
+              '<input type="text" class="form-input" id="cc-class-name" value="' + escapeHtml(m.className || "") + '" placeholder="例如：软工 2403 班" required>' +
             '</div>' +
             '<div class="form-field">' +
               '<label class="form-label">所属课程名称<span class="required-mark">*</span></label>' +
-              '<input type="text" class="form-input" id="cc-course-name" value="' + escapeHtml(m.courseName || "") + '" placeholder="如：软件工程" required>' +
+              '<input type="text" class="form-input" id="cc-course-name" value="' + escapeHtml(m.courseName || "") + '" placeholder="例如：软件工程" required>' +
             '</div>' +
           '</div>' +
           '<div class="form-row-3">' +
@@ -3311,15 +3357,19 @@
               '<input type="text" class="form-input" id="cc-term-tag" value="' + escapeHtml(m.termTag || "2026 秋季") + '">' +
             '</div>' +
             '<div class="form-field">' +
-              '<label class="form-label">默认人均配额参考</label>' +
-              '<input type="number" class="form-input mono" id="cc-suggested-per" min="10000" step="1" value="' + escapeHtml(m.suggestedPerStudent || 10500000) + '" required>' +
+              '<label class="form-label">建议人均配额</label>' +
+              '<input type="number" class="form-input mono" id="cc-suggested-per" min="10000" step="1" value="' + escapeHtml(m.suggestedPerStudent || 200000) + '" required>' +
             '</div>' +
             '<div class="form-field">' +
               '<label class="form-label">单日防刷上限</label>' +
-              '<input type="number" class="form-input mono" id="cc-daily-limit" min="10000" step="1" value="' + escapeHtml(m.dailyLimit || 300000) + '" required>' +
+              '<input type="number" class="form-input mono" id="cc-daily-limit" min="10000" step="1" value="' + escapeHtml(m.dailyLimit || 100000) + '" required>' +
             '</div>' +
           '</div>' +
-          '<div class="quota-ref-hint">' + escapeHtml(cfg.quotaRefHint || "") + '</div>' +
+          '<div class="form-field" style="margin-top:4px;">' +
+            '<label class="form-label">允许调用模型<span class="required-mark">*</span></label>' +
+            '<div class="flex-row flex-wrap" style="gap:14px;">' + ccModelsHtml + '</div>' +
+          '</div>' +
+          '<div class="quota-ref-hint">' + formatHintHtml(cfg.quotaRefHint || "") + '</div>' +
           '<div class="form-error hidden" id="cc-error" style="margin-top:10px;"></div>' +
         '</form>';
       footerHtml =
@@ -3340,11 +3390,11 @@
               '<button type="button" class="preset-chip" data-action="aq-pick-amount" data-val="300000000">3 亿</button>' +
               '<button type="button" class="preset-chip" data-action="aq-pick-amount" data-val="500000000">5 亿</button>' +
             '</div>' +
-            '<div class="quota-ref-hint">' + escapeHtml(cfg.quotaRefHint || "") + '</div>' +
+            '<div class="quota-ref-hint">' + formatHintHtml(cfg.quotaRefHint || "") + '</div>' +
           '</div>' +
           '<div class="form-field">' +
             '<label class="form-label">申请用途说明<span class="required-mark">*</span></label>' +
-            '<textarea class="form-textarea" id="aq-reason" rows="3" placeholder="例如：本学期承担软件工程与程序设计基础两门实验课教学算力需求" required>' + escapeHtml(m.reason || "本学期承担软件工程与程序设计基础两门实验课教学算力需求") + '</textarea>' +
+            '<textarea class="form-textarea" id="aq-reason" rows="3" placeholder="例如：本学期承担软件工程与程序设计基础两门实验课教学算力需求" required>' + escapeHtml(m.reason || "") + '</textarea>' +
           '</div>' +
           '<div class="form-error hidden" id="aq-error"></div>' +
         '</form>';
@@ -3424,6 +3474,7 @@
       var aWStats = getTeacherPoolStats(aCls.teacherId);
       var minBase = Math.max(0, aStu.usedTokens - aStu.rewardQuotaTotal);
       var maxBase = aStu.baseQuota + aWStats.poolAvailable;
+      var canSub500k = (aStu.baseQuota - 500000) >= minBase;
       title = "调整学生基础配额 · " + escapeHtml(aStu.name);
       sizeCls = "modal-md";
       bodyHtml =
@@ -3435,11 +3486,11 @@
           '</div>' +
           '<div class="form-field">' +
             '<label class="form-label">设定新的基础配额 (Token)<span class="required-mark">*</span></label>' +
-            '<input type="number" class="form-input mono" id="adj-new-base" min="0" step="1" value="' + escapeHtml(aStu.baseQuota) + '" required>' +
+            '<input type="number" class="form-input mono" id="adj-new-base" min="' + escapeHtml(minBase) + '" step="1" value="' + escapeHtml(aStu.baseQuota) + '" data-min-base="' + escapeHtml(minBase) + '" data-action="adj-input-change" required>' +
             '<div class="preset-chips">' +
               '<button type="button" class="preset-chip" data-action="adj-add-delta" data-delta="500000">+50 万</button>' +
               '<button type="button" class="preset-chip" data-action="adj-add-delta" data-delta="1000000">+100 万</button>' +
-              '<button type="button" class="preset-chip" data-action="adj-add-delta" data-delta="-500000">-50 万退回总池</button>' +
+              '<button type="button" class="preset-chip" id="adj-sub-500k" data-action="adj-add-delta" data-delta="-500000"' + (canSub500k ? "" : " disabled") + '>-50 万退回总池</button>' +
               '<button type="button" class="preset-chip" data-action="adj-set-val" data-val="' + escapeHtml(aCls.suggestedPerStudent) + '">设为建议基准 (' + escapeHtml(fmtCompact(aCls.suggestedPerStudent)) + ')</button>' +
             '</div>' +
             '<div class="form-hint">允许区间：<span class="mono">' + escapeHtml(fmtNum(minBase)) + ' ~ ' + escapeHtml(fmtNum(maxBase)) + '</span>（调增扣总池，调减退回总池）</div>' +
@@ -3457,7 +3508,11 @@
       var bCls = getClassById(m.classId);
       var bWStats = getTeacherPoolStats(bCls.teacherId);
       var bRoster = getRoster(bCls.id);
-      var bSelected = m.studentIds && m.studentIds.length ? m.studentIds : bRoster.map(function (s) { return s.id; });
+      var selectedCount = (m.studentIds && m.studentIds.length) ? m.studentIds.length : 0;
+      var bSelected = selectedCount > 0 ? m.studentIds : bRoster.map(function (s) { return s.id; });
+      var baHintText = selectedCount > 0
+        ? ("将已勾选的 " + selectedCount + " 名学生的基础配额统一对齐至该基准，差额从算力总池实发拨付（调减部分退回总池）。")
+        : ("将本班全部 " + bRoster.length + " 名学生（含 0 额度新生）的基础配额统一对齐至该基准，差额从算力总池实发拨付（调减部分退回总池）。");
       title = "按基准批量配发基础额度 · " + escapeHtml(bCls.className);
       sizeCls = "modal-md";
       bodyHtml =
@@ -3468,7 +3523,7 @@
           '<div class="form-field">' +
             '<label class="form-label">统一对齐的基础配额基准 (Token)</label>' +
             '<input type="number" class="form-input mono" id="ba-target-base" min="1" step="1" value="' + escapeHtml(bCls.suggestedPerStudent) + '" required>' +
-            '<div class="form-hint">将所选学生（含 0 额度新生）的基础配额对齐至该基准，差额从算力总池实发拨付（调减部分退回总池）。</div>' +
+            '<div class="form-hint">' + escapeHtml(baHintText) + '</div>' +
           '</div>' +
           '<div class="form-error hidden" id="ba-error"></div>' +
         '</form>';
@@ -3509,7 +3564,7 @@
               '<button type="button" class="btn btn-ghost btn-xs" data-action="reward-select-active">勾选全部已认领</button>' +
             '</label>' +
             '<div class="flex-row" style="margin-bottom:8px;">' +
-              '<input type="text" class="form-input mono" id="rw-paste-nos" placeholder="按学号批量勾选（逗号或空格分隔，如 202401001 202401002）">' +
+              '<input type="text" class="form-input mono" id="rw-paste-nos" placeholder="按学号批量勾选（逗号或空格分隔，例如：202401001 202401002）">' +
               '<button type="button" class="btn btn-secondary btn-sm" data-action="reward-apply-nos">按学号勾选</button>' +
             '</div>' +
             '<div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;max-height:150px;overflow-y:auto;padding:8px;background:var(--bg-subtle);border:1px solid var(--border);border-radius:9px;">' +
@@ -3528,7 +3583,7 @@
             '</div>' +
             '<div class="form-field">' +
               '<label class="form-label">3. 奖励事由（将展示给学生）<span class="required-mark">*</span></label>' +
-              '<input type="text" class="form-input" id="rw-reason" value="' + escapeHtml(m.reason || "实验 4 按时完成激励") + '" placeholder="如：实验 4 满分激励" required>' +
+              '<input type="text" class="form-input" id="rw-reason" value="' + escapeHtml(m.reason || "") + '" placeholder="例如：实验 4 按时完成激励" required>' +
             '</div>' +
           '</div>' +
           '<div class="calc-result-box" style="margin-bottom:0;">' +
@@ -3546,16 +3601,36 @@
       title = vStu.totalQuota > 0 ? "撤回待认领配额并退回总池" : "移出班级白名单";
       sizeCls = "modal-sm";
       bodyHtml =
-        '<p class="text-sm text-ink-2">学生 <strong>' + escapeHtml(vStu.name) + '（<span class="mono">' + escapeHtml(vStu.studentNo) + '</span>）</strong> 当前尚未认领激活本课额度。</p>' +
+        '<p class="text-sm text-ink-2">学生 <strong>' + escapeHtml(vStu.name) + '（<span class="mono">' + escapeHtml(vStu.studentNo) + '</span>）</strong>当前尚未认领激活本课额度。</p>' +
         (vStu.totalQuota > 0
-          ? '<div class="notice-banner is-success" style="margin-top:12px;margin-bottom:0;"><div>撤回后，其名下未认领的 <strong class="mono">' + escapeHtml(fmtNum(vStu.totalQuota)) + ' Token</strong> 将 <strong>100% 退回算力总池</strong>！</div></div>'
+          ? '<div class="notice-banner is-success" style="margin-top:12px;margin-bottom:0;"><div>撤回后，其名下未认领的 <strong class="mono">' + escapeHtml(fmtNum(vStu.totalQuota)) + ' Token</strong> 将 <strong>100% 退回算力总池</strong>。</div></div>'
           : '<p class="text-xs text-muted" style="margin-top:8px;">该生当前配额为 0，确认将其从本班名单中移出？</p>');
       footerHtml =
         '<button type="button" class="btn btn-secondary" data-action="close-modal">取消</button>' +
         (vStu.totalQuota > 0
           ? '<button type="button" class="btn btn-secondary" data-action="confirm-revoke-student" data-mode="zero" data-class-id="' + escapeHtml(vCls.id) + '" data-student-id="' + escapeHtml(vStu.id) + '">仅撤回配额清零</button>' +
-            '<button type="button" class="btn btn-primary" data-action="confirm-revoke-student" data-mode="remove" data-class-id="' + escapeHtml(vCls.id) + '" data-student-id="' + escapeHtml(vStu.id) + '">撤回并移出名单</button>'
-          : '<button type="button" class="btn btn-primary" data-action="confirm-revoke-student" data-mode="remove" data-class-id="' + escapeHtml(vCls.id) + '" data-student-id="' + escapeHtml(vStu.id) + '">确认移出名单</button>');
+            '<button type="button" class="btn btn-danger" data-action="confirm-revoke-student" data-mode="remove" data-class-id="' + escapeHtml(vCls.id) + '" data-student-id="' + escapeHtml(vStu.id) + '">撤回并移出名单</button>'
+          : '<button type="button" class="btn btn-danger" data-action="confirm-revoke-student" data-mode="remove" data-class-id="' + escapeHtml(vCls.id) + '" data-student-id="' + escapeHtml(vStu.id) + '">确认移出名单</button>');
+    } else if (m.type === "pause-student") {
+      var pCls = getClassById(m.classId);
+      var pStu = findStudentById(m.classId, m.studentId);
+      if (!pCls || !pStu) {
+        title = "确认暂停本课专属 Key";
+        sizeCls = "modal-sm";
+        bodyHtml = '<div class="loading-state-card">未找到学生记录</div>';
+        footerHtml = '<button type="button" class="btn btn-secondary" data-action="close-modal">关闭</button>';
+      } else {
+        title = "确认暂停本课专属 Key · " + escapeHtml(pStu.name);
+        sizeCls = "modal-sm";
+        bodyHtml =
+          '<p class="text-sm text-ink-2">确认暂停学生 <strong>' + escapeHtml(pStu.name) + '（<span class="mono">' + escapeHtml(pStu.studentNo) + '</span>）</strong>在「' + escapeHtml(pCls.className) + '」的专属 API Key？</p>' +
+          '<div class="notice-banner is-warn" style="margin-top:12px;margin-bottom:0;">' +
+            '<div>暂停后，该学生的 API Key 调用将立即返回 <code class="mono">401</code>，但已配发额度与历史用量完整保留，随时可点击「恢复」重新启用。</div>' +
+          '</div>';
+        footerHtml =
+          '<button type="button" class="btn btn-secondary" data-action="close-modal">取消</button>' +
+          '<button type="button" class="btn btn-danger" data-action="confirm-pause-student" data-class-id="' + escapeHtml(pCls.id) + '" data-student-id="' + escapeHtml(pStu.id) + '">确认暂停 Key</button>';
+      }
     } else if (m.type === "student-detail") {
       var dCls = getClassById(m.classId);
       var baseStu = findStudentById(m.classId, m.studentId);
@@ -3580,10 +3655,27 @@
           '</tr>'
         );
       }).join("");
-      var dRewards = (dStu.rewardRecords || []).slice().sort(function (a, b) {
-        return String(b.time || "").localeCompare(String(a.time || ""));
-      }).map(function (rw) {
-        return '<div class="rank-item"><div><div class="fw-500">' + escapeHtml(rw.reason) + '</div><div class="text-xs text-muted">' + escapeHtml(rw.time) + '</div></div><span class="mono fw-600 text-emerald">+' + escapeHtml(fmtNum(rw.amount)) + '</span></div>';
+      var dTeacher = getTeacherById(dCls.teacherId);
+      var dLedgerItems = getStudentCourseLedgerItems(dCls, dStu, dTeacher);
+      var dQuotaLogsHtml = dLedgerItems.map(function (it) {
+        var itDelta = Number(it.deltaTokens) || 0;
+        var deltaHtml = (it.entryType === "guardrail_pause" || itDelta === 0)
+          ? '<span class="mono text-muted">—</span>'
+          : (itDelta > 0
+            ? '<span class="mono fw-600 delta-plus">+' + escapeHtml(fmtNum(itDelta)) + '</span>'
+            : '<span class="mono fw-600 delta-minus">' + escapeHtml(fmtNum(itDelta)) + '</span>');
+        return (
+          '<div class="rank-item">' +
+            '<div>' +
+              '<div class="flex-row" style="gap:6px;margin-bottom:2px;">' +
+                '<span class="status-pill ' + escapeHtml(it.badgeCls || "is-info") + '">' + escapeHtml(it.typeLabel || "额度变动") + '</span>' +
+                '<span class="fw-500">' + escapeHtml(it.reason || it.typeLabel || "-") + '</span>' +
+              '</div>' +
+              '<div class="text-xs text-muted">' + escapeHtml(it.time || "-") + (it.operator ? ' · 操作人：' + escapeHtml(it.operator) : '') + '</div>' +
+            '</div>' +
+            deltaHtml +
+          '</div>'
+        );
       }).join("");
 
       title = escapeHtml(dStu.name) + "（" + escapeHtml(dStu.studentNo) + "）· 个人算力与用量详情";
@@ -3603,7 +3695,10 @@
           '<div class="card-header"><div class="card-title">近 14 天消耗趋势</div></div>' +
           '<div class="chart-body">' + renderTrendSvgChart(dStu.dailyTrend14d, "modal-stu-chart") + '</div>' +
         '</div>' +
-        (dRewards ? '<div class="card" style="margin-bottom:14px;"><div class="card-header"><div class="card-title">历次实验奖励记录</div></div><div class="rank-list">' + dRewards + '</div></div>' : "") +
+        '<div class="card" style="margin-bottom:14px;">' +
+          '<div class="card-header"><div class="card-title">配额与奖励变动记录 <span class="mono text-xs text-muted">(' + dLedgerItems.length + ')</span></div></div>' +
+          (dQuotaLogsHtml ? '<div class="rank-list">' + dQuotaLogsHtml + '</div>' : '<div class="table-empty">暂无配额或奖励变动记录</div>') +
+        '</div>' +
         '<div class="table-card">' +
           '<div class="card-header"><div class="card-title">最近 API 调用日志</div></div>' +
           '<div class="table-scroll">' +
@@ -3621,6 +3716,9 @@
       sizeCls = "modal-sm";
       bodyHtml =
         '<p class="text-sm text-ink-2">轮换后，系统将立即为该课程生成全新的 <code class="mono">sk-...</code> 专属密钥并作废旧密钥。</p>' +
+        '<div class="notice-banner is-warn" style="margin-top:12px;">' +
+          '<div>旧密钥在 IDE / CLI / 脚本中将立即失效（返回 <code class="mono">401</code>），轮换后需手动替换为新 Key。</div>' +
+        '</div>' +
         '<p class="text-xs text-muted" style="margin-top:8px;">注意：轮换仅更新鉴权凭证，您的历史已消耗额度与剩余可用额度保持不变。</p>';
       footerHtml =
         '<button type="button" class="btn btn-secondary" data-action="close-modal">取消</button>' +
@@ -4079,6 +4177,9 @@
   function switchRealRole(targetRole) {
     state.roleMode = targetRole;
     state.modal = null;
+    if (targetRole === "student") {
+      state.studentState.revealedKeyClassIds = {};
+    }
     saveActiveRole(targetRole);
     var tok = getStoredToken(targetRole);
     if (!tok) {
@@ -4089,7 +4190,13 @@
     }
     realState.booting = true;
     renderApp();
-    var p = targetRole === "teacher" ? loadTeacherBootstrap() : loadStudentBootstrap();
+    var p = targetRole === "teacher"
+      ? loadTeacherBootstrap().then(function () {
+          if (state.openedClassId) {
+            return loadTeacherClassDetail(state.openedClassId).catch(function () {});
+          }
+        })
+      : loadStudentBootstrap();
     p.catch(function () {
       clearStoredToken(targetRole);
       if (targetRole === "teacher") state.authView = true;
@@ -4189,6 +4296,9 @@
       state.openedClassId = null;
       state.selectedStudentIds = {};
       renderApp();
+      if (!IS_PROTO_DEBUG) {
+        loadTeacherBootstrap().then(function () { renderApp(); }).catch(function () {});
+      }
       return;
     }
 
@@ -4231,11 +4341,45 @@
       }
       renderApp();
       if (!IS_PROTO_DEBUG && targetCid) {
-        loadTeacherClassDetail(targetCid).then(function () {
+        Promise.all([loadTeacherBootstrap(), loadTeacherClassDetail(targetCid)]).then(function () {
           renderApp();
         }).catch(function (err) {
           showToast(err.message || "加载班级详情失败", "error");
         });
+      }
+      return;
+    }
+
+    if (action === "refresh-teacher-class") {
+      var refClassId = actionEl.getAttribute("data-class-id") || state.openedClassId;
+      if (!IS_PROTO_DEBUG) {
+        Promise.all([
+          loadTeacherBootstrap(),
+          refClassId ? loadTeacherClassDetail(refClassId) : Promise.resolve(null)
+        ]).then(function () {
+          showToast("已刷新实时数据", "success");
+          renderApp();
+        }).catch(function (err) {
+          showToast(err.message || "刷新失败", "error");
+        });
+      } else {
+        showToast("已刷新当前数据", "success");
+        renderApp();
+      }
+      return;
+    }
+
+    if (action === "refresh-teacher-pool") {
+      if (!IS_PROTO_DEBUG) {
+        loadTeacherBootstrap().then(function () {
+          showToast("已刷新总池实时数据", "success");
+          renderApp();
+        }).catch(function (err) {
+          showToast(err.message || "刷新失败", "error");
+        });
+      } else {
+        showToast("已刷新总池数据", "success");
+        renderApp();
       }
       return;
     }
@@ -4318,14 +4462,24 @@
     if (action === "adj-add-delta") {
       var adjInput = document.getElementById("adj-new-base");
       if (adjInput) {
-        adjInput.value = Math.max(0, toInt(adjInput.value, 0) + toInt(actionEl.getAttribute("data-delta"), 0));
+        var minB = toInt(adjInput.getAttribute("data-min-base"), 0);
+        var nextVal = Math.max(minB, toInt(adjInput.value, 0) + toInt(actionEl.getAttribute("data-delta"), 0));
+        adjInput.value = nextVal;
+        var subChip = document.getElementById("adj-sub-500k");
+        if (subChip) subChip.disabled = (nextVal - 500000) < minB;
       }
       return;
     }
 
     if (action === "adj-set-val") {
       var adjSet = document.getElementById("adj-new-base");
-      if (adjSet) adjSet.value = toInt(actionEl.getAttribute("data-val"), 0);
+      if (adjSet) {
+        var minB2 = toInt(adjSet.getAttribute("data-min-base"), 0);
+        var setVal = toInt(actionEl.getAttribute("data-val"), 0);
+        adjSet.value = setVal;
+        var subChip2 = document.getElementById("adj-sub-500k");
+        if (subChip2) subChip2.disabled = (setVal - 500000) < minB2;
+      }
       return;
     }
 
@@ -4503,7 +4657,18 @@
       return;
     }
 
-    if (action === "toggle-pause-student") {
+    if (action === "open-pause-student") {
+      state.modal = {
+        type: "pause-student",
+        classId: actionEl.getAttribute("data-class-id"),
+        studentId: actionEl.getAttribute("data-student-id")
+      };
+      renderModal();
+      return;
+    }
+
+    if (action === "confirm-pause-student" || action === "toggle-pause-student") {
+      var isConfirmPause = action === "confirm-pause-student";
       var pCid = actionEl.getAttribute("data-class-id");
       var pSid = actionEl.getAttribute("data-student-id");
       var pCls = getClassById(pCid);
@@ -4517,6 +4682,7 @@
           role: "teacher",
           body: {}
         }).then(function () {
+          if (isConfirmPause) state.modal = null;
           return Promise.all([loadTeacherBootstrap(), loadTeacherClassDetail(pCid)]);
         }).then(function () {
           showToast(
@@ -4557,6 +4723,7 @@
         });
         showToast("已恢复 " + pStu.name + " 的本课 Key 正常使用", "success");
       }
+      if (isConfirmPause) state.modal = null;
       renderApp();
       return;
     }
@@ -4573,8 +4740,18 @@
       if (!expCls) return;
       var csvRows = [["班级", "学号", "姓名", "状态", "基础配额", "实验奖励", "总可用额度", "累计已消耗", "今日消耗", "调用次数"]];
       getRoster(expCls.id).forEach(function (s) {
+        var statusZh = s.status;
+        if (expCls.lifecycle === "archived" || s.status === "archived") {
+          statusZh = "已结课停用";
+        } else if (s.status === "pending_claim") {
+          statusZh = (Number(s.totalQuota) || 0) <= 0 ? "待配发 0 额度" : "待认领";
+        } else if (s.status === "active") {
+          statusZh = "已认领活跃";
+        } else if (s.status === "paused") {
+          statusZh = s.pauseReason === "daily_cap" ? "已暂停（单日防刷）" : "已暂停";
+        }
         csvRows.push([
-          expCls.className, s.studentNo, s.name, s.status,
+          expCls.className, s.studentNo, s.name, statusZh,
           s.baseQuota, s.rewardQuotaTotal, s.totalQuota,
           s.usedTokens, s.todayUsedTokens, s.callCount
         ]);
@@ -4628,6 +4805,7 @@
       state.studentState.authView = false;
       state.studentState.viewMode = "course";
       state.studentState.courseTab = "logs";
+      state.studentState.revealedKeyClassIds = {};
       var qUser = getCurrentStudentUser();
       showToast("已登录为学生 " + qUser.name + "（" + qUser.studentNo + "）", "success");
       renderApp();
@@ -4677,6 +4855,7 @@
       var sCid = actionEl.getAttribute("data-class-id");
       state.studentState.selectedCourseId = sCid;
       state.studentState.viewMode = "course";
+      if (sCid) state.studentState.revealedKeyClassIds[sCid] = false;
       renderApp();
       if (!IS_PROTO_DEBUG && sCid) {
         loadStudentCourseDetail(sCid).then(function () {
@@ -4952,6 +5131,14 @@
       updateRewardModalTotal();
       return;
     }
+
+    if (action === "adj-input-change") {
+      var minB3 = toInt(el.getAttribute("data-min-base"), 0);
+      var curVal = toInt(el.value, 0);
+      var subChip3 = document.getElementById("adj-sub-500k");
+      if (subChip3) subChip3.disabled = (curVal - 500000) < minB3;
+      return;
+    }
   }
 
   function handleActionInput(el) {
@@ -4966,6 +5153,14 @@
 
     if (action === "reward-recalc") {
       updateRewardModalTotal();
+      return;
+    }
+
+    if (action === "adj-input-change") {
+      var minB3 = toInt(el.getAttribute("data-min-base"), 0);
+      var curVal = toInt(el.value, 0);
+      var subChip3 = document.getElementById("adj-sub-500k");
+      if (subChip3) subChip3.disabled = (curVal - 500000) < minB3;
       return;
     }
   }
@@ -5159,6 +5354,10 @@
       var termTag = (document.getElementById("cc-term-tag").value || "2026 秋季").trim();
       var suggestedPer = toInt(document.getElementById("cc-suggested-per").value, 0);
       var dailyLimit = toInt(document.getElementById("cc-daily-limit").value, 0);
+      var ccAllowedModels = [];
+      document.querySelectorAll(".cc-model-cb:checked").forEach(function (cb) {
+        ccAllowedModels.push(cb.value);
+      });
       var ccErr = document.getElementById("cc-error");
 
       if (!cName || !courseName) {
@@ -5167,7 +5366,12 @@
         return;
       }
       if (suggestedPer <= 0 || dailyLimit <= 0) {
-        ccErr.textContent = "人均配额参考与单日防刷上限须大于 0";
+        ccErr.textContent = "建议人均配额与单日防刷上限须大于 0";
+        ccErr.classList.remove("hidden");
+        return;
+      }
+      if (ccAllowedModels.length === 0) {
+        ccErr.textContent = "请至少选择 1 个允许调用模型";
         ccErr.classList.remove("hidden");
         return;
       }
@@ -5185,7 +5389,7 @@
             termLabel: termTag || "2026 秋季",
             suggestedPerStudent: suggestedPer,
             dailyLimitPerStudent: dailyLimit,
-            allowedModels: getSupportedModelIds()
+            allowedModels: ccAllowedModels
           }
         }).then(function (res) {
           var createdCls = normalizeClassObj(res.cls || res.class || res);
@@ -5222,7 +5426,7 @@
         suggestedPerStudent: suggestedPer,
         dailyLimitPerStudent: dailyLimit,
         lowBalanceWarnPct: 15,
-        allowedModels: ["deepseek-chat", "deepseek-reasoner"],
+        allowedModels: ccAllowedModels,
         expectedHeadcount: 30,
         createdAt: nowMinuteStr().slice(0, 10),
         archivedAt: null,
@@ -5844,6 +6048,7 @@
       state.studentState.authView = false;
       state.studentState.viewMode = "course";
       state.studentState.courseTab = "logs";
+      state.studentState.revealedKeyClassIds = {};
       showToast("欢迎回来，" + foundUser.name + "（" + foundUser.studentNo + "）", "success");
       renderApp();
       return;
@@ -5927,6 +6132,7 @@
       state.studentState.authView = false;
       state.studentState.viewMode = "course";
       state.studentState.courseTab = "logs";
+      state.studentState.revealedKeyClassIds = {};
       showToast("实名注册成功！已绑定学号 " + sNo + "（" + sName + "）", "success");
       renderApp();
       return;

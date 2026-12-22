@@ -121,38 +121,68 @@ def _resolve_owner_from_token_name(token_name, token_map):
     return None, None
 
 
+def _parse_other_json(item):
+    if not isinstance(item, dict):
+        return None
+    raw = item.get("other")
+    if isinstance(raw, dict):
+        return raw
+    if isinstance(raw, str):
+        text = raw.strip()
+        if not text:
+            return None
+        try:
+            parsed = json.loads(text)
+            return parsed if isinstance(parsed, dict) else None
+        except ValueError:
+            return None
+    return None
+
+
 def _detect_client_app(item, default=DEFAULT_CLIENT_APP):
     if not isinstance(item, dict):
         return default
     explicit = str(item.get("client_app") or item.get("clientApp") or "").strip()
     if explicit:
         return explicit
+    other_obj = _parse_other_json(item)
+    if other_obj is not None:
+        explicit_other = str(other_obj.get("client_app") or other_obj.get("clientApp") or "").strip()
+        if explicit_other:
+            return explicit_other
     ua = str(item.get("ua") or item.get("user_agent") or "").strip()
-    if not ua and isinstance(item.get("other"), str):
-        try:
-            other_obj = json.loads(item["other"])
-            if isinstance(other_obj, dict):
-                explicit_other = str(other_obj.get("client_app") or other_obj.get("clientApp") or "").strip()
-                if explicit_other:
-                    return explicit_other
-                ua = str(other_obj.get("ua") or other_obj.get("user_agent") or "").strip()
-        except ValueError:
-            pass
+    if not ua and other_obj is not None:
+        ua = str(other_obj.get("ua") or other_obj.get("user_agent") or "").strip()
     ua_low = ua.lower()
-    if not ua_low:
-        return default
-    if "cursor" in ua_low:
-        return "Cursor"
-    if "claude" in ua_low or "anthropic" in ua_low:
-        return "Claude Code"
-    if "vscode" in ua_low or "vs code" in ua_low or "cline" in ua_low or "continue" in ua_low:
-        return "VS Code"
-    if "python" in ua_low or "openai-python" in ua_low or "httpx" in ua_low or "requests" in ua_low or "aiohttp" in ua_low:
-        return "Python"
+    if ua_low:
+        if "cursor" in ua_low:
+            return "Cursor"
+        if "claude" in ua_low or "anthropic" in ua_low:
+            return "Claude Code"
+        if "vscode" in ua_low or "vs code" in ua_low or "cline" in ua_low or "continue" in ua_low:
+            return "VS Code"
+        if "python" in ua_low or "openai-python" in ua_low or "httpx" in ua_low or "requests" in ua_low or "aiohttp" in ua_low:
+            return "Python"
+    if other_obj is not None:
+        req_path = str(other_obj.get("request_path") or "").strip().lower()
+        if req_path == "/v1/messages" or req_path.startswith("/v1/messages/") or req_path.startswith("/v1/messages?"):
+            return "Claude Code"
+        req_conv = other_obj.get("request_conversion")
+        if isinstance(req_conv, (list, tuple)):
+            for conv in req_conv:
+                conv_low = str(conv or "").lower()
+                if "claude" in conv_low or "anthropic" in conv_low:
+                    return "Claude Code"
+        elif isinstance(req_conv, str):
+            conv_low = req_conv.lower()
+            if "claude" in conv_low or "anthropic" in conv_low:
+                return "Claude Code"
     return default
 
 
 def _extract_latency_ms(item):
+    if not isinstance(item, dict):
+        return 0
     for field in ("latency_ms", "latencyMs", "elapsed_time"):
         val = item.get(field)
         if val is not None:
@@ -160,6 +190,37 @@ def _extract_latency_ms(item):
                 return max(0, int(float(val)))
             except (TypeError, ValueError):
                 pass
+    other_obj = _parse_other_json(item)
+    if other_obj is not None:
+        admin_info = other_obj.get("admin_info")
+        if isinstance(admin_info, dict):
+            policy = admin_info.get("request_policy")
+            if isinstance(policy, list):
+                last_positive = None
+                preferred_positive = None
+                for entry in policy:
+                    if not isinstance(entry, dict):
+                        continue
+                    raw_ms = entry.get("elapsed_ms")
+                    if raw_ms is None:
+                        continue
+                    try:
+                        ms_val = float(raw_ms)
+                    except (TypeError, ValueError):
+                        continue
+                    if ms_val <= 0:
+                        continue
+                    ms_int = int(ms_val)
+                    last_positive = ms_int
+                    decision = entry.get("decision")
+                    if isinstance(decision, dict):
+                        action = str(decision.get("action") or "").strip().lower()
+                        if action in ("success", "request_completed"):
+                            preferred_positive = ms_int
+                if preferred_positive is not None:
+                    return preferred_positive
+                if last_positive is not None:
+                    return last_positive
     if item.get("request_time") is not None:
         try:
             return max(0, int(float(item["request_time"]) * 1000))

@@ -417,6 +417,143 @@ class TpRelayTests(unittest.TestCase):
             self.assertEqual(synced_paused["upstream_status"], 2)
             self.assertEqual(fake.token_by_name(t4_name)["status"], 2)
 
+    def test_detect_client_app_and_latency_from_other_json(self):
+        live_other = json.dumps({
+            "admin_info": {
+                "request_policy": [
+                    {"attempt": 1, "elapsed_ms": 5, "decision": {"action": "attempt"}},
+                    {
+                        "attempt": 1,
+                        "elapsed_ms": 1137,
+                        "decision": {"action": "success", "reason": "request_completed", "source": "upstream"},
+                    },
+                ]
+            },
+            "request_path": "/v1/messages",
+            "request_conversion": ["Claude Messages", "OpenAI Compatible"],
+        })
+        item = {"id": 501, "use_time": 1, "other": live_other}
+        self.assertEqual(relay_telemetry._detect_client_app(item), "Claude Code")
+        self.assertEqual(relay_telemetry._extract_latency_ms(item), 1137)
+
+        # request_conversion 含 anthropic 也可识别；显式 UA 优先级不变
+        self.assertEqual(
+            relay_telemetry._detect_client_app({"other": {"request_conversion": ["Anthropic Messages"]}}),
+            "Claude Code",
+        )
+        self.assertEqual(
+            relay_telemetry._detect_client_app({"ua": "Cursor/0.45.0", "other": live_other}),
+            "Cursor",
+        )
+        # 顶层 latency_ms 优先；无 success 时回退到最后正数 elapsed_ms
+        self.assertEqual(relay_telemetry._extract_latency_ms({"latency_ms": 42, "other": live_other}), 42)
+        fallback_other = {"admin_info": {"request_policy": [{"elapsed_ms": 12}, {"elapsed_ms": 234}, {"elapsed_ms": 0}]}}
+        self.assertEqual(relay_telemetry._extract_latency_ms({"use_time": 2, "other": fallback_other}), 234)
+
+    def test_tp_service_csv_pause_audit_and_deterministic_roster(self):
+        with FakeNewApi() as fake, tempfile.TemporaryDirectory() as tmp, hard_quota_env(fake):
+            relay_db = os.path.join(tmp, "relay.sqlite")
+            main_db = os.path.join(tmp, "main.sqlite")
+            relay.init(relay_db)
+
+            def db_fn():
+                conn = sqlite3.connect(main_db, timeout=15)
+                conn.row_factory = sqlite3.Row
+                conn.isolation_level = None
+                return conn
+
+            conn = db_fn()
+            try:
+                conn.execute(
+                    "CREATE TABLE IF NOT EXISTS audit_events ("
+                    "id INTEGER PRIMARY KEY AUTOINCREMENT, actor_user_id TEXT, actor_role TEXT, org_id TEXT, "
+                    "action TEXT, resource_type TEXT, resource_id TEXT, request_id TEXT, metadata_json TEXT, created_at REAL)"
+                )
+                tp_service.ensure_tables(conn)
+            finally:
+                conn.close()
+
+            lock = threading.RLock()
+            hash_pw = lambda pw, salt: relay.digest(salt.hex() + ":" + pw)
+            _, t_reg = tp_service.teacher_register(db_fn, lock, hash_pw, relay.digest, {
+                "name": "王老师", "title": "讲师", "school": "华中科技大学",
+                "email": "wang.csv@hust.edu.cn", "password": "pass1234",
+            })
+            t_user = tp_service.require_tp_user(db_fn, relay.digest, t_reg["token"], expected_role="teacher")
+            _, cls_res = tp_service.teacher_create_class(db_fn, lock, t_user, {
+                "courseName": "编译原理", "className": "CP-1", "suggestedPerStudent": 200000, "dailyLimitPerStudent": 100000,
+            })
+            cid = cls_res["cls"]["id"]
+            ccode = cls_res["cls"]["claimCode"]
+
+            _, imp = tp_service.teacher_import_roster(db_fn, lock, t_user, cid, {
+                "rawText": "202407001,一\n202407002,二\n202407003,三", "mode": "allocate", "perStudentQuota": 200000,
+            })
+            m1_id, m2_id, m3_id = [m["id"] for m in imp["members"]]
+            _, imp_z = tp_service.teacher_import_roster(db_fn, lock, t_user, cid, {
+                "rawText": "202407004,四", "mode": "zero",
+            })
+            m4_id = imp_z["members"][0]["id"]
+
+            def reg_claim(no, name, email):
+                _, r = tp_service.student_register(db_fn, lock, hash_pw, relay.digest, {
+                    "studentNo": no, "name": name, "school": "华中科技大学", "email": email, "password": "pass1234",
+                })
+                su = tp_service.require_tp_user(db_fn, relay.digest, r["token"], expected_role="student")
+                tp_service.student_claim(db_fn, lock, relay_db, su, {"claimCode": ccode})
+
+            reg_claim("202407001", "一", "u1@hust.edu.cn")
+            reg_claim("202407002", "二", "u2@hust.edu.cn")
+
+            _, before_cls = tp_service.teacher_get_class(db_fn, relay_db, t_user, cid)
+            before_order = [r["id"] for r in before_cls["roster"]]
+
+            tp_service.teacher_lab_reward(db_fn, lock, relay_db, t_user, cid, {
+                "memberIds": [m1_id], "rewardTokens": 50000, "reason": "实验满分",
+            })
+            tp_service.teacher_adjust_member(db_fn, lock, relay_db, t_user, cid, m1_id, {
+                "newBaseQuota": 250000, "reason": "增配",
+            })
+            tp_service.teacher_toggle_pause(db_fn, lock, relay_db, t_user, cid, m2_id)
+            tp_service.teacher_toggle_pause(db_fn, lock, relay_db, t_user, cid, m2_id)
+            tp_service.teacher_toggle_pause(db_fn, lock, relay_db, t_user, cid, m2_id)
+
+            _, after_cls = tp_service.teacher_get_class(db_fn, relay_db, t_user, cid)
+            self.assertEqual([r["id"] for r in after_cls["roster"]], before_order)
+
+            csv_bytes, _ = tp_service.teacher_export_class_csv(db_fn, t_user, cid)
+            csv_text = csv_bytes.decode("utf-8")
+            self.assertIn("202407001,一,已认领活跃,", csv_text)
+            self.assertIn("202407002,二,已暂停,", csv_text)
+            self.assertIn("202407003,三,待认领,", csv_text)
+            self.assertIn("202407004,四,待配发 0 额度,", csv_text)
+            for raw_enum in ("pending_claim", "active", "paused", "archived"):
+                self.assertNotIn(raw_enum, csv_text)
+
+            _, md1 = tp_service.teacher_get_member_detail(db_fn, relay_db, t_user, cid, m1_id)
+            self.assertTrue({"initial_base", "adjust", "lab_reward"}.issubset({x["entryType"] for x in md1["quotaLogs"]}))
+            self.assertEqual(len(md1["rewardRecords"]), 1)
+            self.assertIsInstance(md1["recentCalls"], list)
+
+            conn = db_fn()
+            try:
+                gp_ledger = conn.execute("SELECT COUNT(*) FROM tp_pool_ledger WHERE entry_type = 'guardrail_pause'").fetchone()[0]
+                gp_qlogs = conn.execute("SELECT COUNT(*) FROM tp_member_quota_logs WHERE entry_type = 'guardrail_pause'").fetchone()[0]
+                audits = [r[0] for r in conn.execute("SELECT action FROM audit_events ORDER BY id ASC").fetchall()]
+            finally:
+                conn.close()
+            self.assertEqual(gp_ledger, 0)
+            self.assertEqual(gp_qlogs, 0)
+            self.assertEqual(audits, ["tp.member.pause", "tp.member.resume", "tp.member.pause"])
+
+            tp_service.teacher_archive_settle(db_fn, lock, relay_db, t_user, cid)
+            csv_arch_bytes, _ = tp_service.teacher_export_class_csv(db_fn, t_user, cid)
+            csv_arch_text = csv_arch_bytes.decode("utf-8")
+            self.assertIn("已结课停用", csv_arch_text)
+            self.assertNotIn("archived", csv_arch_text)
+            _, md3 = tp_service.teacher_get_member_detail(db_fn, relay_db, t_user, cid, m3_id)
+            self.assertTrue({"initial_base", "settle_reclaim"}.issubset({x["entryType"] for x in md3["quotaLogs"]}))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -136,6 +136,12 @@ class TpPlatformTests(unittest.TestCase):
             self.assertEqual(len(server.new_api.tokens), 0)
             _assert_pool_invariants(self, server, tok_a)
 
+            code, csv_pending = server.get(f"/api/tp/v1/teacher/classes/{cid}/export.csv", token=tok_a)
+            self.assertEqual(code, 200)
+            csv_pending_text = csv_pending.decode("utf-8")
+            self.assertIn("待认领", csv_pending_text)
+            self.assertNotIn("pending_claim", csv_pending_text)
+
             # 未认领撤回：1 名清零保留，验证恒等式
             m3_id = imp["members"][2]["id"]
             code, rec = server.post(f"/api/tp/v1/teacher/classes/{cid}/members/{m3_id}/reclaim-unclaimed", {
@@ -205,6 +211,20 @@ class TpPlatformTests(unittest.TestCase):
             m1_row = [r for r in tc1["roster"] if r["id"] == m1_id][0]
             self.assertEqual(m1_row["usedTokens"], 123456)
 
+            code, md1 = server.get(f"/api/tp/v1/teacher/classes/{cid}/members/{m1_id}", token=tok_a)
+            self.assertEqual(code, 200, md1)
+            m1_log_types = {item["entryType"] for item in md1["quotaLogs"]}
+            self.assertTrue({"initial_base", "adjust", "lab_reward"}.issubset(m1_log_types))
+            self.assertEqual(len(md1["rewardRecords"]), 1)
+            self.assertIsInstance(md1["recentCalls"], list)
+
+            code, csv_mid = server.get(f"/api/tp/v1/teacher/classes/{cid}/export.csv", token=tok_a)
+            self.assertEqual(code, 200)
+            csv_mid_text = csv_mid.decode("utf-8")
+            self.assertIn("已认领活跃", csv_mid_text)
+            self.assertIn("待配发 0 额度", csv_mid_text)
+            self.assertNotIn("pending_claim", csv_mid_text)
+
             # 模拟中转站消费：张三 500,000，李四极端流式超耗 950,000（高于 800,000）
             with server.new_api.lock:
                 server.new_api.tokens[by_ref[ref_s1]]["used_quota"] = 500000
@@ -222,10 +242,14 @@ class TpPlatformTests(unittest.TestCase):
             self.assertEqual(boot["poolStats"]["archivedConsumed"], 500000 + 800000)
             self.assertEqual(boot["poolStats"]["poolAvailable"], 15000000 - 1300000)
 
-            # CSV 导出可用
+            # CSV 导出使用中文状态标签，不含原始枚举
             code, csv_cls = server.get(f"/api/tp/v1/teacher/classes/{cid}/export.csv", token=tok_a)
             self.assertEqual(code, 200)
-            self.assertIn("202401001", csv_cls.decode("utf-8"))
+            csv_cls_text = csv_cls.decode("utf-8")
+            self.assertIn("202401001", csv_cls_text)
+            self.assertIn("已结课停用", csv_cls_text)
+            self.assertNotIn("archived", csv_cls_text)
+            self.assertNotIn("pending_claim", csv_cls_text)
             code, csv_led = server.get("/api/tp/v1/teacher/pool/ledger.csv", token=tok_a)
             self.assertEqual(code, 200)
             self.assertIn("class_settle_reclaim", csv_led.decode("utf-8"))
@@ -412,14 +436,37 @@ class TpPlatformTests(unittest.TestCase):
                 self.assertEqual((m1["status"], m1["pause_reason"]), ("paused", "daily_cap"))
                 self.assertEqual((m2["status"], m2["pause_reason"]), ("paused", "manual"))
 
+                code, csv_paused = server.get(f"/api/tp/v1/teacher/classes/{cid}/export.csv", token=t_tok)
+                self.assertEqual(code, 200)
+                csv_paused_text = csv_paused.decode("utf-8")
+                self.assertIn("202402001,甲同学,已暂停（单日防刷）,", csv_paused_text)
+                self.assertIn("202402002,乙同学,已暂停,", csv_paused_text)
+                self.assertNotIn("paused", csv_paused_text)
+
                 # 跨自然日：甲同学（daily_cap）自动恢复，乙同学（manual）绝不误恢复
                 res2 = tp_service.evaluate_daily_caps(server.db_path, server.relay_path, now=now + 86400)
                 self.assertEqual(res2["recovered"], 1)
             with server.connect("main") as conn:
                 m1 = conn.execute("SELECT status, pause_reason FROM tp_class_members WHERE id = ?", (m1_id,)).fetchone()
                 m2 = conn.execute("SELECT status, pause_reason FROM tp_class_members WHERE id = ?", (m2_id,)).fetchone()
+                gp_ledger = conn.execute(
+                    "SELECT COUNT(*) FROM tp_pool_ledger WHERE entry_type = 'guardrail_pause'"
+                ).fetchone()[0]
+                gp_qlogs = conn.execute(
+                    "SELECT COUNT(*) FROM tp_member_quota_logs WHERE entry_type = 'guardrail_pause'"
+                ).fetchone()[0]
+                audit_actions = [
+                    r["action"]
+                    for r in conn.execute(
+                        "SELECT action FROM audit_events WHERE action IN ('tp.member.pause', 'tp.member.resume')"
+                    ).fetchall()
+                ]
             self.assertEqual((m1["status"], m1["pause_reason"]), ("active", None))
             self.assertEqual((m2["status"], m2["pause_reason"]), ("paused", "manual"))
+            self.assertEqual(gp_ledger, 0)
+            self.assertEqual(gp_qlogs, 0)
+            self.assertIn("tp.member.pause", audit_actions)
+            self.assertIn("tp.member.resume", audit_actions)
 
             # 验证所有 tp_* 表均可通过 pg_transfer DDL 提取转换，零 PostgreSQL 16 兼容问题
             with sqlite3.connect(server.db_path) as sconn:

@@ -1176,7 +1176,7 @@ def teacher_bootstrap(db_fn, relay_db, teacher_user, headers=None):
         classes = []
         for cls_row in class_rows:
             members = conn.execute(
-                "SELECT * FROM tp_class_members WHERE class_id = ? ORDER BY created_at ASC",
+                "SELECT * FROM tp_class_members WHERE class_id = ? ORDER BY created_at ASC, id ASC",
                 (cls_row["id"],),
             ).fetchall()
             classes.append(_class_dict(cls_row, stats=_class_stats_from_members(cls_row, members)))
@@ -1359,7 +1359,7 @@ def teacher_get_class(db_fn, relay_db, teacher_user, class_id):
     try:
         cls_row = _require_owned_class(conn, tid, class_id)
         members = conn.execute(
-            "SELECT * FROM tp_class_members WHERE class_id = ? ORDER BY created_at ASC", (class_id,)
+            "SELECT * FROM tp_class_members WHERE class_id = ? ORDER BY created_at ASC, id ASC", (class_id,)
         ).fetchall()
     finally:
         conn.close()
@@ -1393,7 +1393,7 @@ def teacher_get_class(db_fn, relay_db, teacher_user, class_id):
                         ot.get("call_count"), ot.get("last_call_at"),
                     )
             members = conn.execute(
-                "SELECT * FROM tp_class_members WHERE class_id = ? ORDER BY created_at ASC", (class_id,)
+                "SELECT * FROM tp_class_members WHERE class_id = ? ORDER BY created_at ASC, id ASC", (class_id,)
             ).fetchall()
             conn.execute("COMMIT")
         except BaseException:
@@ -1439,7 +1439,7 @@ def teacher_get_class(db_fn, relay_db, teacher_user, class_id):
 
 def _member_quota_logs_formatted(conn, member_id):
     rows = conn.execute(
-        "SELECT * FROM tp_member_quota_logs WHERE member_id = ? ORDER BY created_at DESC", (member_id,)
+        "SELECT * FROM tp_member_quota_logs WHERE member_id = ? ORDER BY created_at DESC, id DESC", (member_id,)
     ).fetchall()
     badge_map = {
         "initial_base": "is-info",
@@ -2126,14 +2126,18 @@ def teacher_toggle_pause(db_fn, lock, relay_db, teacher_user, class_id, member_i
                 "UPDATE tp_class_members SET status = ?, pause_reason = ?, updated_at = ? WHERE id = ?",
                 (new_status, new_reason, now, member_id),
             )
-            _append_pool_ledger(
-                conn, tid, "guardrail_pause",
-                "%s（%s）" % (m["student_name"], m["student_no"]),
-                0, teacher_name, note=note, class_id=class_id, class_name=cls_row["class_name"], now=now,
-            )
-            _append_member_quota_log(
-                conn, class_id, member_id, "guardrail_pause", "护栏风控", 0,
-                note, teacher_name, now=now,
+            org_service.audit(
+                conn, tid, "tp_teacher", None,
+                "tp.member.pause" if new_status == "paused" else "tp.member.resume",
+                "tp_class_member", member_id,
+                metadata={
+                    "classId": class_id,
+                    "studentNo": m["student_no"],
+                    "studentName": m["student_name"],
+                    "status": new_status,
+                    "pauseReason": new_reason,
+                    "note": note,
+                },
             )
             updated_m = conn.execute("SELECT * FROM tp_class_members WHERE id = ?", (member_id,)).fetchone()
             owner_ref = m["course_owner_ref"]
@@ -2310,13 +2314,26 @@ def teacher_archive_settle(db_fn, lock, relay_db, teacher_user, class_id, data=N
             conn.close()
 
 
+def _member_status_label(member):
+    status = str(member["status"] or "")
+    if status == "pending_claim":
+        return "待配发 0 额度" if int(member["total_quota"] or 0) <= 0 else "待认领"
+    if status == "active":
+        return "已认领活跃"
+    if status == "paused":
+        return "已暂停（单日防刷）" if member["pause_reason"] == "daily_cap" else "已暂停"
+    if status == "archived":
+        return "已结课停用"
+    return status
+
+
 def teacher_export_class_csv(db_fn, teacher_user, class_id):
     tid = teacher_user["id"]
     conn = db_fn()
     try:
         cls_row = _require_owned_class(conn, tid, class_id)
         members = conn.execute(
-            "SELECT * FROM tp_class_members WHERE class_id = ? ORDER BY created_at ASC", (class_id,)
+            "SELECT * FROM tp_class_members WHERE class_id = ? ORDER BY created_at ASC, id ASC", (class_id,)
         ).fetchall()
     finally:
         conn.close()
@@ -2324,7 +2341,7 @@ def teacher_export_class_csv(db_fn, teacher_user, class_id):
     rows = [["班级", "学号", "姓名", "状态", "基础配额", "实验奖励", "总可用额度", "累计已消耗", "今日消耗", "调用次数", "结课回收余量"]]
     for m in members:
         rows.append([
-            cls_row["class_name"], m["student_no"], m["student_name"], m["status"],
+            cls_row["class_name"], m["student_no"], m["student_name"], _member_status_label(m),
             int(m["base_quota"] or 0), int(m["reward_quota_total"] or 0), int(m["total_quota"] or 0),
             int(m["used_tokens_cached"] or 0), int(m["today_used_cached"] or 0),
             int(m["call_count_cached"] or 0), int(m["reclaimed_quota"] or 0),
@@ -3035,15 +3052,14 @@ def evaluate_daily_caps(db_or_fn, relay_db, lock=None, now=None):
                         "UPDATE tp_class_members SET status = 'paused', pause_reason = 'daily_cap', updated_at = ? WHERE id = ?",
                         (now_ts, r["id"]),
                     )
-                    _append_pool_ledger(
-                        wconn, r["teacher_id"], "guardrail_pause",
-                        "%s（%s）" % (r["student_name"], r["student_no"]),
-                        0, "系统护栏", note=note,
-                        class_id=r["class_id"], class_name=r["class_name"], now=now_ts,
-                    )
-                    _append_member_quota_log(
-                        wconn, r["class_id"], r["id"], "guardrail_pause", "护栏风控", 0,
-                        note, "系统护栏", now=now_ts,
+                    org_service.audit(
+                        wconn, "system", "tp_guardrail", None, "tp.member.pause", "tp_class_member", r["id"],
+                        metadata={
+                            "classId": r["class_id"],
+                            "teacherId": r["teacher_id"],
+                            "pauseReason": "daily_cap",
+                            "note": note,
+                        },
                     )
                     toggles.append((r["course_owner_ref"], False))
                     paused_count += 1
@@ -3053,15 +3069,14 @@ def evaluate_daily_caps(db_or_fn, relay_db, lock=None, now=None):
                         "UPDATE tp_class_members SET status = 'active', pause_reason = NULL, updated_at = ? WHERE id = ?",
                         (now_ts, r["id"]),
                     )
-                    _append_pool_ledger(
-                        wconn, r["teacher_id"], "guardrail_pause",
-                        "%s（%s）" % (r["student_name"], r["student_no"]),
-                        0, "系统护栏", note=note,
-                        class_id=r["class_id"], class_name=r["class_name"], now=now_ts,
-                    )
-                    _append_member_quota_log(
-                        wconn, r["class_id"], r["id"], "guardrail_pause", "护栏风控", 0,
-                        note, "系统护栏", now=now_ts,
+                    org_service.audit(
+                        wconn, "system", "tp_guardrail", None, "tp.member.resume", "tp_class_member", r["id"],
+                        metadata={
+                            "classId": r["class_id"],
+                            "teacherId": r["teacher_id"],
+                            "pauseReason": None,
+                            "note": note,
+                        },
                     )
                     toggles.append((r["course_owner_ref"], True))
                     recovered_count += 1
