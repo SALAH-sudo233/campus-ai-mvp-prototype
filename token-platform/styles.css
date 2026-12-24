@@ -1769,20 +1769,6 @@ body.is-immersive .teacher-sidebar {
   white-space: nowrap;
 }
 
-.reward-chip {
-  display: inline-flex;
-  align-items: center;
-  height: 18px;
-  padding: 0 6px;
-  border-radius: var(--radius-pill);
-  background-color: var(--emerald-soft);
-  border: 1px solid var(--emerald-border);
-  color: var(--emerald);
-  font-size: 11px;
-  font-weight: 600;
-  white-space: nowrap;
-}
-
 /* 状态徽标 */
 .status-pill {
   display: inline-flex;
@@ -4246,7 +4232,7 @@ body.is-immersive .student-sidebar {
   flex-shrink: 0;
 }
 
-/* 单课「配额与实验奖励记录」顶部账目小结条 */
+/* 单课「配额变动记录」顶部账目小结条 */
 .course-ledger-summary-bar {
   background-color: var(--bg-surface);
   border: 1px solid var(--border);

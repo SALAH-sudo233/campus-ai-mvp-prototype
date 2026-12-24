@@ -963,6 +963,115 @@ class TpPlatformTests(unittest.TestCase):
                 code, del_wl = server.delete(f"/api/tp/v1/admin/whitelist/{wl_id}", token=admin_tok)
                 self.assertEqual(code, 200, del_wl)
 
+    def test_unified_single_bucket_adjust_optional_reward_and_csv(self):
+        with DemoServer(env_overrides={"NEW_API_HARD_QUOTA": "1"}) as server:
+            code, reg_t = server.post("/api/tp/v1/teacher/register", {
+                "name": "刘老师", "title": "副教授", "school": "华中科技大学",
+                "email": "liu.single@hust.edu.cn", "password": "pass1234",
+            })
+            self.assertEqual(code, 201, reg_t)
+            t_tok = reg_t["token"]
+
+            code, cls_res = server.post("/api/tp/v1/teacher/classes", {
+                "courseName": "编译技术", "className": "编译01班",
+                "suggestedPerStudent": 500000, "dailyLimitPerStudent": 300000,
+            }, token=t_tok)
+            self.assertEqual(code, 201, cls_res)
+            cid, ccode = cls_res["cls"]["id"], cls_res["cls"]["claimCode"]
+
+            code, imp = server.post(f"/api/tp/v1/teacher/classes/{cid}/roster/import", {
+                "rawText": "202409001,王一", "mode": "allocate", "perStudentQuota": 500000,
+            }, token=t_tok)
+            self.assertEqual(code, 200, imp)
+            mid = imp["members"][0]["id"]
+
+            code, s_reg = server.post("/api/tp/v1/student/register", {
+                "studentNo": "202409001", "name": "王一", "school": "华中科技大学",
+                "email": "wy@hust.edu.cn", "password": "pass1234",
+            })
+            self.assertEqual(code, 201, s_reg)
+            code, cl = server.post("/api/tp/v1/student/claim", {"claimCode": ccode}, token=s_reg["token"])
+            self.assertEqual(code, 200, cl)
+            _assert_pool_invariants(self, server, t_tok)
+
+            # 1) /quota/lab-reward 支持不传 reason（可选备注）且过长(>300字)返回 400
+            code, rw_long = server.post(f"/api/tp/v1/teacher/classes/{cid}/quota/lab-reward", {
+                "memberIds": [mid], "rewardTokens": 100000, "reason": "长" * 301,
+            }, token=t_tok)
+            self.assertEqual(code, 400, rw_long)
+
+            code, rw_opt = server.post(f"/api/tp/v1/teacher/classes/{cid}/quota/lab-reward", {
+                "memberIds": [mid], "rewardTokens": 200000,
+            }, token=t_tok)
+            self.assertEqual(code, 200, rw_opt)
+            _assert_pool_invariants(self, server, t_tok)
+
+            code, md_rw = server.get(f"/api/tp/v1/teacher/classes/{cid}/members/{mid}", token=t_tok)
+            self.assertEqual(code, 200, md_rw)
+            self.assertEqual(md_rw["member"]["baseQuota"], 500000)
+            self.assertEqual(md_rw["member"]["rewardQuotaTotal"], 200000)
+            self.assertEqual(md_rw["member"]["totalQuota"], 700000)
+            rw_logs = [x for x in md_rw["quotaLogs"] if x["entryType"] == "lab_reward"]
+            self.assertEqual(len(rw_logs), 1)
+            self.assertEqual(rw_logs[0]["typeLabel"], "批量追加配额")
+            self.assertEqual(rw_logs[0]["reason"], "教师批量追加配额")
+
+            # 模拟已消耗 150,000
+            ref = tp_service.course_owner_ref_of(cid, "202409001")
+            with server.connect("relay") as rconn:
+                tid_relay = int(rconn.execute(
+                    "SELECT provider_token_id FROM relay_keys WHERE owner_ref = ? AND state = 'active'", (ref,)
+                ).fetchone()[0])
+            with server.new_api.lock:
+                server.new_api.tokens[tid_relay]["used_quota"] = 150000
+                server.new_api.tokens[tid_relay]["remain_quota"] = 550000
+
+            # 2) newTotalQuota 低于已消耗 -> 400；超出总池 -> 409
+            code, adj_low = server.post(f"/api/tp/v1/teacher/classes/{cid}/members/{mid}/adjust", {
+                "newTotalQuota": 100000,
+            }, token=t_tok)
+            self.assertEqual(code, 400, adj_low)
+
+            code, adj_over = server.post(f"/api/tp/v1/teacher/classes/{cid}/members/{mid}/adjust", {
+                "newTotalQuota": 50000000,
+            }, token=t_tok)
+            self.assertEqual(code, 409, adj_over)
+
+            # 3) newTotalQuota 调减并合并双桶（700,000 -> 400,000）
+            code, adj_down = server.post(f"/api/tp/v1/teacher/classes/{cid}/members/{mid}/adjust", {
+                "newTotalQuota": 400000,
+            }, token=t_tok)
+            self.assertEqual(code, 200, adj_down)
+            self.assertEqual(adj_down["member"]["baseQuota"], 400000)
+            self.assertEqual(adj_down["member"]["rewardQuotaTotal"], 0)
+            self.assertEqual(adj_down["member"]["totalQuota"], 400000)
+            boot_down = _assert_pool_invariants(self, server, t_tok)
+            self.assertEqual(boot_down["poolStats"]["activeAllocated"], 400000)
+
+            # 4) newTotalQuota 调增（400,000 -> 650,000）
+            code, adj_up = server.post(f"/api/tp/v1/teacher/classes/{cid}/members/{mid}/adjust", {
+                "newTotalQuota": 650000,
+            }, token=t_tok)
+            self.assertEqual(code, 200, adj_up)
+            self.assertEqual(adj_up["member"]["baseQuota"], 650000)
+            self.assertEqual(adj_up["member"]["rewardQuotaTotal"], 0)
+            self.assertEqual(adj_up["member"]["totalQuota"], 650000)
+            boot_up = _assert_pool_invariants(self, server, t_tok)
+            self.assertEqual(boot_up["poolStats"]["activeAllocated"], 650000)
+
+            # 5) CSV 导出为干净单桶表头（无基础配额/实验奖励拆列）
+            code, csv_bytes = server.get(f"/api/tp/v1/teacher/classes/{cid}/export.csv", token=t_tok)
+            self.assertEqual(code, 200)
+            csv_text = csv_bytes.decode("utf-8-sig")
+            first_line = csv_text.splitlines()[0]
+            self.assertEqual(
+                first_line,
+                "班级,学号,姓名,状态,总配额,累计已消耗,今日消耗,剩余可用额度,调用次数,结课回收余量",
+            )
+            self.assertNotIn("基础配额", csv_text)
+            self.assertNotIn("实验奖励", csv_text)
+            self.assertIn("编译01班,202409001,王一,已认领活跃,650000,150000,0,500000,0,0", csv_text)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1682,8 +1682,8 @@
 
       formHtml =
         '<div class="auth-trial-callout">' +
-          '<span>🎁</span>' +
-          '<div>当前实行教师邮箱白名单准入：请使用已由浣溪管理员加入白名单的邮箱获取验证码完成注册。</div>' +
+          '<span>✦</span>' +
+          '<div>当前实行教师邮箱白名单准入：请使用已由浣溪管理员加入白名单的邮箱获取验证码完成注册，开户即支持建班导名单、按需调额与结课自动回收余量。</div>' +
         '</div>' +
         '<form data-action="submit-teacher-register">' +
           '<div class="form-row-2">' +
@@ -1935,7 +1935,7 @@
       '<div class="page-header">' +
         '<div class="page-header-left">' +
           '<h1 class="page-title">班级管理</h1>' +
-          '<p class="page-subtitle">建班导名单、拨发配额与实验奖励；课程结束后一键结课回收未消耗余量回总池</p>' +
+          '<p class="page-subtitle">建班导名单、批量配发与按需调额；课程结束后一键结课回收未消耗余量回总池</p>' +
         '</div>' +
         '<div class="page-actions">' +
           '<button type="button" class="btn btn-primary" data-action="open-create-class">＋ 新建班级</button>' +
@@ -2016,7 +2016,7 @@
             '<td class="col-student-no mono">' + escapeHtml(stu.studentNo) + '</td>' +
             '<td class="col-student-name">' + escapeHtml(stu.name) + '</td>' +
             '<td class="col-status"><span class="status-pill is-archived">已结课停用</span></td>' +
-            '<td class="col-nowrap mono">' + escapeHtml(fmtNum(origQ)) + (stu.rewardQuotaTotal > 0 ? ' <span class="reward-chip mono">含奖 +' + escapeHtml(fmtCompact(stu.rewardQuotaTotal)) + '</span>' : '') + '</td>' +
+            '<td class="col-nowrap mono">' + escapeHtml(fmtNum(origQ)) + '</td>' +
             '<td class="col-nowrap mono fw-600">' + escapeHtml(fmtNum(stu.usedTokens)) + '</td>' +
             '<td class="col-nowrap mono delta-plus">+' + escapeHtml(fmtNum(recQ)) + '</td>' +
             '<td class="col-actions">' +
@@ -2066,7 +2066,7 @@
         '<div class="empty-state-card">' +
           '<div class="empty-state-icon">👥</div>' +
           '<div class="empty-state-title">第 1 步：导入学生名单并从总池拨发额度</div>' +
-          '<div class="empty-state-desc">当前算力总池可用余额 <strong class="mono text-primary">' + escapeHtml(fmtNum(stats.poolAvailable)) + ' Token</strong>。支持批量粘贴名单并同步拨发基础额度，或先导入 0 额度名单后再批量补发。</div>' +
+          '<div class="empty-state-desc">当前算力总池可用余额 <strong class="mono text-primary">' + escapeHtml(fmtNum(stats.poolAvailable)) + ' Token</strong>。支持批量粘贴名单并同步拨发配额，或先导入 0 额度名单后再批量补发。</div>' +
           '<button type="button" class="btn btn-primary" data-action="open-import-students">＋ 导入学生名单</button>' +
         '</div>'
       );
@@ -2110,7 +2110,7 @@
         '<div class="batch-action-bar">' +
           '<div class="batch-action-info">已勾选 <span class="mono">' + selectedIds.length + '</span> 名学生（总池可用 <span class="mono">' + escapeHtml(fmtNum(stats.poolAvailable)) + '</span>）</div>' +
           '<div class="batch-action-btns">' +
-            '<button type="button" class="btn btn-success btn-sm" data-action="open-reward-modal" data-from-selection="1">🎁 批量发放实验奖励</button>' +
+            '<button type="button" class="btn btn-primary btn-sm" data-action="open-reward-modal" data-from-selection="1">批量追加配额</button>' +
             '<button type="button" class="btn btn-secondary btn-sm" data-action="open-batch-alloc" data-from-selection="1">按基准批量配发</button>' +
             '<button type="button" class="btn btn-ghost btn-sm" data-action="clear-selection">取消选择</button>' +
           '</div>' +
@@ -2134,10 +2134,6 @@
         var barCls = "";
         if (stu.status === "paused") barCls = "is-danger";
         else if (stu.totalQuota > 0 && remPct < (cls.lowBalanceWarnPct || 15) && stu.status !== "pending_claim") barCls = "is-warn";
-
-        var rewardChip = stu.rewardQuotaTotal > 0
-          ? '<span class="reward-chip mono">+' + escapeHtml(fmtCompact(stu.rewardQuotaTotal)) + ' 奖励</span>'
-          : "";
 
         var extraActionBtn = "";
         if (stu.status === "pending_claim") {
@@ -2167,8 +2163,8 @@
                 '</div>' +
                 '<div class="quota-progress"><div class="quota-progress-bar ' + barCls + '" style="width:' + usedPct + '%;"></div></div>' +
                 '<div class="quota-meter-sub">' +
-                  '<span>基础 <span class="mono">' + escapeHtml(fmtCompact(stu.baseQuota)) + '</span></span>' +
-                  rewardChip +
+                  '<span>总配额 <span class="mono">' + escapeHtml(fmtCompact(stu.totalQuota)) + '</span></span>' +
+                  '<span>剩余 <span class="mono">' + escapeHtml(fmtCompact(Math.max(0, stu.totalQuota - stu.usedTokens))) + '</span></span>' +
                 '</div>' +
               '</div>' +
             '</td>' +
@@ -2180,7 +2176,6 @@
               '<div class="row-actions">' +
                 '<button type="button" class="btn btn-secondary btn-xs" data-action="open-student-detail" data-class-id="' + escapeHtml(cls.id) + '" data-student-id="' + escapeHtml(stu.id) + '">用量详情</button>' +
                 '<button type="button" class="btn btn-secondary btn-xs" data-action="open-adjust-quota" data-class-id="' + escapeHtml(cls.id) + '" data-student-id="' + escapeHtml(stu.id) + '">调整额度</button>' +
-                '<button type="button" class="btn btn-soft-success btn-xs" data-action="open-reward-modal" data-class-id="' + escapeHtml(cls.id) + '" data-student-id="' + escapeHtml(stu.id) + '">奖励</button>' +
                 extraActionBtn +
               '</div>' +
             '</td>' +
@@ -2207,9 +2202,9 @@
           '</div>' +
         '</div>' +
         '<div class="toolbar-right">' +
+          '<button type="button" class="btn btn-secondary btn-sm" data-action="open-batch-alloc">批量按基准配发</button>' +
           '<button type="button" class="btn btn-secondary btn-sm" data-action="open-import-students">＋ 导入学生名单</button>' +
-          '<button type="button" class="btn btn-secondary btn-sm" data-action="open-batch-alloc">批量配发额度</button>' +
-          '<button type="button" class="btn btn-primary btn-sm" data-action="open-reward-modal">🎁 发放实验奖励</button>' +
+          '<button type="button" class="btn btn-secondary btn-sm" data-action="export-usage-csv" data-class-id="' + escapeHtml(cls.id) + '">导出 CSV</button>' +
         '</div>' +
       '</div>' +
       batchBarHtml +
@@ -2222,7 +2217,7 @@
                 '<th>学号</th>' +
                 '<th>姓名</th>' +
                 '<th>认领与 Key 状态</th>' +
-                '<th>配额与消耗（基础 + 实验奖励）</th>' +
+                '<th>配额与消耗</th>' +
                 '<th>今日 / 近次调用</th>' +
                 '<th class="col-actions">操作</th>' +
               '</tr>' +
@@ -2537,7 +2532,7 @@
         { key: "admin_grant", label: "平台专项拨款" },
         { key: "admin_deduct", label: "平台额度调减" },
         { key: "alloc", label: "班级拨款" },
-        { key: "lab_reward", label: "实验奖励" },
+        { key: "lab_reward", label: "批量追加" },
         { key: "quota_refund", label: "撤回/调减退回" },
         { key: "class_settle_reclaim", label: "结课余量回收" }
       ];
@@ -2549,7 +2544,7 @@
         admin_deduct: "平台额度调减",
         batch_alloc: "班级拨款",
         single_adjust: "单人增拨",
-        lab_reward: "实验奖励",
+        lab_reward: "批量追加",
         quota_refund: "撤回/调减退回",
         class_settle_reclaim: "结课余量回收",
         guardrail_pause: "护栏风控"
@@ -2824,7 +2819,7 @@
         initial_base: "班级初始配额",
         single_adjust: "教师额度调整",
         adjust: "教师额度调整",
-        lab_reward: "实验完成奖励",
+        lab_reward: "批量追加配额",
         quota_refund: "配额调减/撤回",
         reclaim: "撤回配额",
         class_settle_reclaim: "结课余量回收",
@@ -2869,7 +2864,7 @@
         typeLabel: "班级初始配额",
         badgeCls: "is-info",
         deltaTokens: initialBase,
-        reason: "实名认领「" + cls.className + "」激活初始基础额度",
+        reason: "实名认领「" + cls.className + "」激活初始配额",
         operator: teacherLabel
       });
     }
@@ -2890,7 +2885,7 @@
       items.push({
         time: rw.time,
         entryType: "lab_reward",
-        typeLabel: "实验完成奖励",
+        typeLabel: "批量追加配额",
         badgeCls: "is-active",
         deltaTokens: Number(rw.amount) || 0,
         reason: rw.reason,
@@ -3236,7 +3231,7 @@
           '<div>' +
             '<div class="detail-stat-label">历史原配发总额</div>' +
             '<div class="detail-stat-val mono">' + escapeHtml(fmtNum(origQ)) + '</div>' +
-            '<div class="text-xs text-muted">基础 ' + escapeHtml(fmtCompact(stu.baseQuota)) + (stu.rewardQuotaTotal > 0 ? ' + 实验奖励 ' + escapeHtml(fmtCompact(stu.rewardQuotaTotal)) : '') + '</div>' +
+            '<div class="text-xs text-muted">课程专属配额</div>' +
           '</div>' +
           '<div>' +
             '<div class="detail-stat-label">本人最终实际消耗</div>' +
@@ -3255,7 +3250,7 @@
           '<div>' +
             '<div class="detail-stat-label">本课总可用额度</div>' +
             '<div class="detail-stat-val mono">' + escapeHtml(fmtNum(stu.totalQuota)) + '</div>' +
-            '<div class="text-xs text-muted">基础配发 <span class="mono">' + escapeHtml(fmtCompact(stu.baseQuota)) + '</span>' + ((Number(stu.rewardQuotaTotal) || 0) > 0 ? ' + 实验奖励 <strong class="mono text-emerald">' + escapeHtml(fmtCompact(stu.rewardQuotaTotal)) + '</strong>' : '') + '</div>' +
+            '<div class="text-xs text-muted">' + (stu.status === "paused" ? "Key 已暂停 · 额度保留" : (stu.totalQuota > 0 ? "已认领激活 · 实时硬配额生效" : "待教师配发额度")) + '</div>' +
           '</div>' +
           '<div>' +
             '<div class="detail-stat-label">累计已消耗 / 剩余可用</div>' +
@@ -3371,7 +3366,7 @@
       keyCardHtml +
       '<div class="subtab-bar">' +
         '<button type="button" class="subtab-btn ' + (activeCourseTab === "logs" ? "active" : "") + '" data-action="switch-student-course-tab" data-tab="logs">本课调用统计与日志 <span class="mono">(' + callsList.length + ')</span></button>' +
-        '<button type="button" class="subtab-btn ' + (activeCourseTab === "rewards" ? "active" : "") + '" data-action="switch-student-course-tab" data-tab="rewards">配额与实验奖励记录 <span class="mono">(' + ledgerItems.length + ')</span></button>' +
+        '<button type="button" class="subtab-btn ' + (activeCourseTab === "rewards" ? "active" : "") + '" data-action="switch-student-course-tab" data-tab="rewards">配额变动记录 <span class="mono">(' + ledgerItems.length + ')</span></button>' +
       '</div>' +
       subTabContent
     );
@@ -3461,24 +3456,25 @@
 
   function renderStudentCourseRewardsTab(cls, stu, ledgerItems) {
     var isArchived = cls.lifecycle === "archived" || stu.status === "archived";
-    var baseNet = Number(stu.baseQuota) || 0;
-    var rewardSum = Number(stu.rewardQuotaTotal) || 0;
+    var origTotal = stu.originalTotalQuota !== undefined ? Number(stu.originalTotalQuota) : (Number(stu.totalQuota) || 0);
+    var totalQ = isArchived ? origTotal : (Number(stu.totalQuota) || 0);
+    var usedQ = Number(stu.usedTokens) || 0;
+    var remQ = isArchived ? 0 : Math.max(0, totalQ - usedQ);
     var reclaimed = Number(stu.reclaimedQuota) || 0;
-    var finalTotal = isArchived ? (Number(stu.usedTokens) || 0) : (Number(stu.totalQuota) || 0);
 
     var formulaHtml =
       '<div class="course-ledger-summary-bar">' +
         '<div class="course-ledger-formula">' +
-          '<span>本课额度构成：基础与调额净值 <strong class="mono text-ink">' + escapeHtml(fmtNum(baseNet)) + '</strong></span>' +
-          '<span>+</span>' +
-          '<span>累计实验完成奖励 <strong class="mono text-emerald">' + escapeHtml(fmtNum(rewardSum)) + '</strong></span>' +
-          (isArchived ? '<span>−</span><span>结课回收余量 <strong class="mono">' + escapeHtml(fmtNum(reclaimed)) + '</strong></span>' : '') +
+          '<span>' + (isArchived ? "原总配额" : "当前总配额") + ' <strong class="mono text-ink">' + escapeHtml(fmtNum(totalQ)) + '</strong></span>' +
+          '<span>·</span>' +
+          '<span>累计已消耗 <strong class="mono text-ink">' + escapeHtml(fmtNum(usedQ)) + '</strong></span>' +
+          (isArchived ? '<span>·</span><span>结课回收余量 <strong class="mono">' + escapeHtml(fmtNum(reclaimed)) + '</strong></span>' : '') +
         '</div>' +
-        '<div class="course-ledger-formula-total mono">= ' + (isArchived ? "最终有效额度 " : "当前可用总额 ") + escapeHtml(fmtNum(finalTotal)) + ' Token</div>' +
+        '<div class="course-ledger-formula-total mono">' + (isArchived ? "已结课停用" : ("当前剩余可用 " + escapeHtml(fmtNum(remQ)) + " Token")) + '</div>' +
       '</div>';
 
     var rowsHtml = ledgerItems.length === 0
-      ? '<tr><td colspan="5"><div class="table-empty">暂无配额或奖励记录</div></td></tr>'
+      ? '<tr><td colspan="5"><div class="table-empty">暂无配额变动记录</div></td></tr>'
       : ledgerItems.map(function (it) {
           var itDelta = Number(it.deltaTokens) || 0;
           var deltaHtml = (it.entryType === "guardrail_pause" || itDelta === 0)
@@ -3665,13 +3661,13 @@
           '<div class="form-field">' +
             '<label class="form-label">配额拨款方式</label>' +
             '<select class="form-select" id="imp-alloc-mode" data-action="modal-change-imp-mode">' +
-              '<option value="allocate"' + (allocMode === "allocate" ? " selected" : "") + '>导入并从算力总池拨付基础额度</option>' +
+              '<option value="allocate"' + (allocMode === "allocate" ? " selected" : "") + '>导入并从算力总池拨付配额</option>' +
               '<option value="zero"' + (allocMode === "zero" ? " selected" : "") + '>仅先导入名单（暂设 0 额度，后续再批量配发）</option>' +
             '</select>' +
           '</div>' +
           (allocMode === "allocate"
             ? '<div class="form-field">' +
-                '<label class="form-label">每位学生初始基础配额 (Token)</label>' +
+                '<label class="form-label">每位学生初始配额 (Token)</label>' +
                 '<input type="number" class="form-input mono" id="imp-base-quota" min="1" step="1" value="' + escapeHtml(m.baseQuota || iCls.suggestedPerStudent) + '" required>' +
                 '<div class="form-hint">默认按本班建议人均 ' + escapeHtml(fmtNum(iCls.suggestedPerStudent)) + ' 拨付，总额需 ≤ 总池可用余额</div>' +
               '</div>'
@@ -3685,28 +3681,29 @@
       var aCls = getClassById(m.classId);
       var aStu = findStudentById(m.classId, m.studentId);
       var aWStats = getTeacherPoolStats(aCls.teacherId);
-      var minBase = Math.max(0, aStu.usedTokens - aStu.rewardQuotaTotal);
-      var maxBase = aStu.baseQuota + aWStats.poolAvailable;
-      var canSub500k = (aStu.baseQuota - 500000) >= minBase;
-      title = "调整学生基础配额 · " + escapeHtml(aStu.name);
+      var minTotal = Math.max(0, Number(aStu.usedTokens) || 0);
+      var curTotal = Number(aStu.totalQuota) || 0;
+      var maxTotal = curTotal + aWStats.poolAvailable;
+      var canSub500k = (curTotal - 500000) >= minTotal;
+      title = "调整学生个人配额 · " + escapeHtml(aStu.name);
       sizeCls = "modal-md";
       bodyHtml =
         '<form id="modal-adjust-form" novalidate data-action="submit-adjust-quota" data-class-id="' + escapeHtml(aCls.id) + '" data-student-id="' + escapeHtml(aStu.id) + '">' +
           '<div class="student-detail-grid">' +
-            '<div class="detail-stat-box"><div class="detail-stat-label">当前基础配额</div><div class="detail-stat-val mono">' + escapeHtml(fmtNum(aStu.baseQuota)) + '</div></div>' +
+            '<div class="detail-stat-box"><div class="detail-stat-label">当前总配额</div><div class="detail-stat-val mono">' + escapeHtml(fmtNum(curTotal)) + '</div></div>' +
             '<div class="detail-stat-box"><div class="detail-stat-label">累计已消耗</div><div class="detail-stat-val mono">' + escapeHtml(fmtNum(aStu.usedTokens)) + '</div></div>' +
             '<div class="detail-stat-box"><div class="detail-stat-label">总池可用余额</div><div class="detail-stat-val mono text-primary">' + escapeHtml(fmtNum(aWStats.poolAvailable)) + '</div></div>' +
           '</div>' +
           '<div class="form-field">' +
-            '<label class="form-label">设定新的基础配额 (Token)<span class="required-mark">*</span></label>' +
-            '<input type="number" class="form-input mono" id="adj-new-base" min="' + escapeHtml(minBase) + '" step="1" value="' + escapeHtml(aStu.baseQuota) + '" data-min-base="' + escapeHtml(minBase) + '" data-action="adj-input-change" required>' +
+            '<label class="form-label">设定新的总配额 (Token)<span class="required-mark">*</span></label>' +
+            '<input type="number" class="form-input mono" id="adj-new-base" min="' + escapeHtml(minTotal) + '" max="' + escapeHtml(maxTotal) + '" step="1" value="' + escapeHtml(curTotal) + '" data-min-base="' + escapeHtml(minTotal) + '" data-action="adj-input-change" required>' +
             '<div class="preset-chips">' +
               '<button type="button" class="preset-chip" data-action="adj-add-delta" data-delta="500000">+50 万</button>' +
               '<button type="button" class="preset-chip" data-action="adj-add-delta" data-delta="1000000">+100 万</button>' +
               '<button type="button" class="preset-chip" id="adj-sub-500k" data-action="adj-add-delta" data-delta="-500000"' + (canSub500k ? "" : " disabled") + '>-50 万退回总池</button>' +
               '<button type="button" class="preset-chip" data-action="adj-set-val" data-val="' + escapeHtml(aCls.suggestedPerStudent) + '">设为建议基准 (' + escapeHtml(fmtCompact(aCls.suggestedPerStudent)) + ')</button>' +
             '</div>' +
-            '<div class="form-hint">允许区间：<span class="mono">' + escapeHtml(fmtNum(minBase)) + ' ~ ' + escapeHtml(fmtNum(maxBase)) + '</span>（调增扣总池，调减退回总池）</div>' +
+            '<div class="form-hint">允许区间：<span class="mono">' + escapeHtml(fmtNum(minTotal)) + ' ~ ' + escapeHtml(fmtNum(maxTotal)) + '</span>（调增扣总池，调减退回总池）</div>' +
           '</div>' +
           '<div class="form-field">' +
             '<label class="form-label">调整说明（选填）</label>' +
@@ -3724,9 +3721,9 @@
       var selectedCount = (m.studentIds && m.studentIds.length) ? m.studentIds.length : 0;
       var bSelected = selectedCount > 0 ? m.studentIds : bRoster.map(function (s) { return s.id; });
       var baHintText = selectedCount > 0
-        ? ("将已勾选的 " + selectedCount + " 名学生的基础配额统一对齐至该基准，差额从算力总池实发拨付（调减部分退回总池）。")
-        : ("将本班全部 " + bRoster.length + " 名学生（含 0 额度新生）的基础配额统一对齐至该基准，差额从算力总池实发拨付（调减部分退回总池）。");
-      title = "按基准批量配发基础额度 · " + escapeHtml(bCls.className);
+        ? ("将已勾选的 " + selectedCount + " 名学生的配额统一对齐至该基准，差额从算力总池实发拨付（调减部分退回总池）。")
+        : ("将本班全部 " + bRoster.length + " 名学生（含 0 额度新生）的配额统一对齐至该基准，差额从算力总池实发拨付（调减部分退回总池）。");
+      title = "按基准批量配发额度 · " + escapeHtml(bCls.className);
       sizeCls = "modal-md";
       bodyHtml =
         '<form id="modal-batch-alloc-form" novalidate data-action="submit-batch-alloc" data-class-id="' + escapeHtml(bCls.id) + '">' +
@@ -3734,7 +3731,7 @@
             '<div>目标人数：<strong class="mono">' + bSelected.length + '</strong> 人 · 算力总池可用余额：<strong class="mono">' + escapeHtml(fmtNum(bWStats.poolAvailable)) + '</strong></div>' +
           '</div>' +
           '<div class="form-field">' +
-            '<label class="form-label">统一对齐的基础配额基准 (Token)</label>' +
+            '<label class="form-label">统一对齐的配额基准 (Token)</label>' +
             '<input type="number" class="form-input mono" id="ba-target-base" min="1" step="1" value="' + escapeHtml(bCls.suggestedPerStudent) + '" required>' +
             '<div class="form-hint">' + escapeHtml(baHintText) + '</div>' +
           '</div>' +
@@ -3763,18 +3760,22 @@
         );
       }).join("");
 
-      title = "发放实验完成奖励 Token · " + escapeHtml(rCls.className);
+      title = "批量追加学生配额 · " + escapeHtml(rCls.className);
       sizeCls = "modal-lg";
       bodyHtml =
         '<form id="modal-reward-form" novalidate data-action="submit-reward" data-class-id="' + escapeHtml(rCls.id) + '">' +
-          '<div class="notice-banner is-success" style="margin-bottom:14px;">' +
-            '<div>奖励从算力总池实发扣减，直接叠加到学生该课可用总额度，学生端立即可见。</div>' +
+          '<div class="notice-banner is-info" style="margin-bottom:14px;">' +
+            '<div>追加额度从算力总池实发扣减，直接叠加到所选学生本课可用总配额，学生端立即可见。</div>' +
             '<span class="mono fw-600">总池可用 ' + escapeHtml(fmtNum(rWStats.poolAvailable)) + '</span>' +
           '</div>' +
           '<div class="form-field">' +
             '<label class="form-label">' +
-              '<span>1. 选择受奖学生（已选 <strong class="mono text-primary" id="rw-count">' + checkedCount + '</strong> 人）</span>' +
-              '<button type="button" class="btn btn-ghost btn-xs" data-action="reward-select-active">勾选全部已认领</button>' +
+              '<span>1. 选择追加对象（已选 <strong class="mono text-primary" id="rw-count">' + checkedCount + '</strong> 人）</span>' +
+              '<span class="form-label-extra flex-row" style="gap:6px;">' +
+                '<button type="button" class="btn btn-ghost btn-xs" data-action="reward-select-all">全选本班</button>' +
+                '<button type="button" class="btn btn-ghost btn-xs" data-action="reward-select-active">勾选全部已认领</button>' +
+                '<button type="button" class="btn btn-ghost btn-xs" data-action="reward-clear-all">清空</button>' +
+              '</span>' +
             '</label>' +
             '<div class="flex-row" style="margin-bottom:8px;">' +
               '<input type="text" class="form-input mono" id="rw-paste-nos" placeholder="按学号批量勾选（逗号或空格分隔，例如：202401001 202401002）">' +
@@ -3786,7 +3787,7 @@
           '</div>' +
           '<div class="form-row-2">' +
             '<div class="form-field">' +
-              '<label class="form-label">2. 每人奖励额度 (Token)<span class="required-mark">*</span></label>' +
+              '<label class="form-label">2. 每人追加额度 (Token)<span class="required-mark">*</span></label>' +
               '<input type="number" class="form-input mono" id="rw-amount" min="1" step="1" value="' + escapeHtml(rAmount) + '" data-action="reward-recalc" required>' +
               '<div class="preset-chips">' +
                 '<button type="button" class="preset-chip" data-action="reward-pick-amt" data-val="100000">+100,000</button>' +
@@ -3795,8 +3796,8 @@
               '</div>' +
             '</div>' +
             '<div class="form-field">' +
-              '<label class="form-label">3. 奖励事由（将展示给学生）<span class="required-mark">*</span></label>' +
-              '<input type="text" class="form-input" id="rw-reason" value="' + escapeHtml(m.reason || "") + '" placeholder="例如：实验 4 按时完成激励" required>' +
+              '<label class="form-label">3. 追加说明（选填）</label>' +
+              '<input type="text" class="form-input" id="rw-reason" value="' + escapeHtml(m.reason || "") + '" placeholder="例如：课程设计阶段统一增补算力（留空默认记为“教师批量追加配额”）">' +
             '</div>' +
           '</div>' +
           '<div class="calc-result-box" style="margin-bottom:0;">' +
@@ -3807,7 +3808,7 @@
         '</form>';
       footerHtml =
         '<button type="button" class="btn btn-secondary" data-action="close-modal">取消</button>' +
-        '<button type="submit" form="modal-reward-form" class="btn btn-success">确认发放实验奖励</button>';
+        '<button type="submit" form="modal-reward-form" class="btn btn-primary">确认批量追加</button>';
     } else if (m.type === "revoke-student") {
       var vCls = getClassById(m.classId);
       var vStu = findStudentById(m.classId, m.studentId);
@@ -3900,7 +3901,7 @@
           '<span class="status-pill ' + escapeHtml(dMeta.clsName) + '">' + escapeHtml(dMeta.label) + '</span>' +
         '</div>' +
         '<div class="student-detail-grid">' +
-          '<div class="detail-stat-box"><div class="detail-stat-label">' + (dCls.lifecycle === "archived" ? "原配发总额" : "总可用（基础 + 奖励）") + '</div><div class="detail-stat-val mono">' + escapeHtml(fmtNum(dCls.lifecycle === "archived" ? (dStu.originalTotalQuota || dStu.totalQuota) : dStu.totalQuota)) + '</div><div class="text-xs text-muted">含奖励 +' + escapeHtml(fmtNum(dStu.rewardQuotaTotal)) + '</div></div>' +
+          '<div class="detail-stat-box"><div class="detail-stat-label">' + (dCls.lifecycle === "archived" ? "原配发总额" : "当前总配额") + '</div><div class="detail-stat-val mono">' + escapeHtml(fmtNum(dCls.lifecycle === "archived" ? (dStu.originalTotalQuota || dStu.totalQuota) : dStu.totalQuota)) + '</div><div class="text-xs text-muted">' + (dCls.lifecycle === "archived" ? "结课已归档停用" : (dStu.status === "pending_claim" ? "待认领激活" : "课程专属配额 · 实时生效")) + '</div></div>' +
           '<div class="detail-stat-box"><div class="detail-stat-label">累计消耗 / ' + (dCls.lifecycle === "archived" ? "结课回收" : "剩余") + '</div><div class="detail-stat-val mono">' + escapeHtml(fmtNum(dStu.usedTokens)) + '</div><div class="text-xs text-muted">' + (dCls.lifecycle === "archived" ? "回收 +" + fmtNum(dStu.reclaimedQuota || 0) : "余 " + fmtNum(dRem)) + '</div></div>' +
           '<div class="detail-stat-box"><div class="detail-stat-label">今日消耗 / 单日限额</div><div class="detail-stat-val mono">' + escapeHtml(fmtNum(dStu.todayUsedTokens)) + '</div><div class="text-xs text-muted">上限 ' + escapeHtml(fmtNum(dCls.dailyLimitPerStudent)) + '</div></div>' +
         '</div>' +
@@ -3909,8 +3910,8 @@
           '<div class="chart-body">' + renderTrendSvgChart(dStu.dailyTrend14d, "modal-stu-chart") + '</div>' +
         '</div>' +
         '<div class="card" style="margin-bottom:14px;">' +
-          '<div class="card-header"><div class="card-title">配额与奖励变动记录 <span class="mono text-xs text-muted">(' + dLedgerItems.length + ')</span></div></div>' +
-          (dQuotaLogsHtml ? '<div class="rank-list">' + dQuotaLogsHtml + '</div>' : '<div class="table-empty">暂无配额或奖励变动记录</div>') +
+          '<div class="card-header"><div class="card-title">配额变动记录 <span class="mono text-xs text-muted">(' + dLedgerItems.length + ')</span></div></div>' +
+          (dQuotaLogsHtml ? '<div class="rank-list">' + dQuotaLogsHtml + '</div>' : '<div class="table-empty">暂无配额变动记录</div>') +
         '</div>' +
         '<div class="table-card">' +
           '<div class="card-header"><div class="card-title">最近 API 调用日志</div></div>' +
@@ -4796,7 +4797,7 @@
       var adjSet = document.getElementById("adj-new-base");
       if (adjSet) {
         var minB2 = toInt(adjSet.getAttribute("data-min-base"), 0);
-        var setVal = toInt(actionEl.getAttribute("data-val"), 0);
+        var setVal = Math.max(minB2, toInt(actionEl.getAttribute("data-val"), 0));
         adjSet.value = setVal;
         var subChip2 = document.getElementById("adj-sub-500k");
         if (subChip2) subChip2.disabled = (setVal - 500000) < minB2;
@@ -4827,11 +4828,27 @@
       return;
     }
 
+    if (action === "reward-select-all") {
+      document.querySelectorAll(".reward-stu-cb").forEach(function (cb) {
+        cb.checked = true;
+      });
+      updateRewardModalTotal();
+      return;
+    }
+
     if (action === "reward-select-active") {
       var rClsId = state.modal && state.modal.classId;
       document.querySelectorAll(".reward-stu-cb").forEach(function (cb) {
         var s = findStudentById(rClsId, cb.value);
         if (s && s.status === "active") cb.checked = true;
+      });
+      updateRewardModalTotal();
+      return;
+    }
+
+    if (action === "reward-clear-all") {
+      document.querySelectorAll(".reward-stu-cb").forEach(function (cb) {
+        cb.checked = false;
       });
       updateRewardModalTotal();
       return;
@@ -5059,7 +5076,7 @@
       var expCid = actionEl.getAttribute("data-class-id") || state.openedClassId;
       var expCls = getClassById(expCid);
       if (!expCls) return;
-      var csvRows = [["班级", "学号", "姓名", "状态", "基础配额", "实验奖励", "总可用额度", "累计已消耗", "今日消耗", "调用次数"]];
+      var csvRows = [["班级", "学号", "姓名", "状态", "总配额", "累计已消耗", "今日消耗", "调用次数"]];
       getRoster(expCls.id).forEach(function (s) {
         var statusZh = s.status;
         if (expCls.lifecycle === "archived" || s.status === "archived") {
@@ -5073,7 +5090,7 @@
         }
         csvRows.push([
           expCls.className, s.studentNo, s.name, statusZh,
-          s.baseQuota, s.rewardQuotaTotal, s.totalQuota,
+          s.totalQuota,
           s.usedTokens, s.todayUsedTokens, s.callCount
         ]);
       });
@@ -5905,7 +5922,7 @@
         return;
       }
       if (allocMode === "allocate" && baseQ <= 0) {
-        errEl.textContent = "划拨基础配额须大于 0，若暂不发额度请切换为「仅先导入名单（0 额度）」";
+        errEl.textContent = "划拨配额须大于 0，若暂不发额度请切换为「仅先导入名单（0 额度）」";
         errEl.classList.remove("hidden");
         return;
       }
@@ -5982,7 +5999,7 @@
           targetSummary: "导入并拨付 " + parsed.length + " 名学生（" + parsed.map(function (x) { return x.name; }).slice(0, 3).join("、") + (parsed.length > 3 ? "等" : "") + "）",
           deltaTokens: -needPool,
           operator: getCurrentTeacher().name,
-          note: "从算力总池按 " + fmtNum(baseQ) + "/人实发拨付基础额度，班级码 " + cls.claimCode
+          note: "从算力总池按 " + fmtNum(baseQ) + "/人实发拨付配额，班级码 " + cls.claimCode
         });
       }
 
@@ -6004,36 +6021,36 @@
       var aStu = findStudentById(aCid, aSid);
       if (!aCls || !aStu || aCls.lifecycle === "archived") return;
       var aWStats = getTeacherPoolStats(aCls.teacherId);
-      var newBase = toInt(document.getElementById("adj-new-base").value, -1);
+      var newTotal = toInt(document.getElementById("adj-new-base").value, -1);
       var reasonEl = document.getElementById("adj-reason");
       var adjReasonInput = reasonEl ? reasonEl.value.trim() : "";
       var aErr = document.getElementById("adj-error");
 
-      if (newBase < 0) {
-        aErr.textContent = "请输入有效的基础配额数字";
+      if (newTotal < 0) {
+        aErr.textContent = "请输入有效的总配额数字";
         aErr.classList.remove("hidden");
         return;
       }
-      var delta = newBase - aStu.baseQuota;
+      var delta = newTotal - aStu.totalQuota;
       if (delta > aWStats.poolAvailable) {
         aErr.textContent = "增加额度 " + fmtNum(delta) + " 超过算力总池可用余额（" + fmtNum(aWStats.poolAvailable) + " Token）！";
         aErr.classList.remove("hidden");
         return;
       }
-      if (newBase + aStu.rewardQuotaTotal < aStu.usedTokens) {
-        aErr.textContent = "调整后总额（" + fmtNum(newBase + aStu.rewardQuotaTotal) + "）不能低于该生累计已消耗量（" + fmtNum(aStu.usedTokens) + "）！";
+      if (newTotal < aStu.usedTokens) {
+        aErr.textContent = "调整后总配额（" + fmtNum(newTotal) + "）不能低于该生累计已消耗量（" + fmtNum(aStu.usedTokens) + "）！";
         aErr.classList.remove("hidden");
         return;
       }
 
-      var finalReason = adjReasonInput || ((delta >= 0 ? "任课教师增拨基础配额 +" : "任课教师调减未消耗配额 ") + fmtNum(Math.abs(delta)));
+      var finalReason = adjReasonInput || ((delta >= 0 ? "任课教师增拨配额 +" : "任课教师调减未消耗配额 ") + fmtNum(Math.abs(delta)));
 
       if (!IS_PROTO_DEBUG) {
         tpRequest("/api/tp/v1/teacher/classes/" + encodeURIComponent(aCid) + "/members/" + encodeURIComponent(aSid) + "/adjust", {
           method: "POST",
           role: "teacher",
           body: {
-            newBaseQuota: newBase,
+            newTotalQuota: newTotal,
             reason: finalReason,
             requestId: makeRequestId()
           }
@@ -6044,7 +6061,7 @@
           showToast(
             delta < 0
               ? "已调减 " + aStu.name + " 配额，差额 +" + fmtNum(Math.abs(delta)) + " 已退回算力总池"
-              : "已将 " + aStu.name + " 基础配额调整为 " + fmtNum(newBase) + " Token",
+              : "已将 " + aStu.name + " 总配额调整为 " + fmtNum(newTotal) + " Token",
             "success"
           );
           renderApp();
@@ -6055,8 +6072,9 @@
         return;
       }
 
-      aStu.baseQuota = newBase;
-      aStu.totalQuota = aStu.baseQuota + aStu.rewardQuotaTotal;
+      aStu.baseQuota = newTotal;
+      aStu.rewardQuotaTotal = 0;
+      aStu.totalQuota = newTotal;
 
       if (delta !== 0) {
         if (!aStu.quotaAdjustments) aStu.quotaAdjustments = [];
@@ -6079,7 +6097,7 @@
           targetSummary: aStu.name + "（" + aStu.studentNo + "）",
           deltaTokens: -delta,
           operator: getCurrentTeacher().name,
-          note: "从算力总池增拨基础配额 +" + fmtNum(delta) + "（调整后基础 " + fmtNum(newBase) + "）"
+          note: "从算力总池增拨配额 +" + fmtNum(delta) + "（调整后总配额 " + fmtNum(newTotal) + "）"
         });
       } else if (delta < 0) {
         appendLedgerLog({
@@ -6090,7 +6108,7 @@
           targetSummary: aStu.name + "（" + aStu.studentNo + " · 调减退回）",
           deltaTokens: Math.abs(delta),
           operator: getCurrentTeacher().name,
-          note: "调减未消耗基础配额，差额 +" + fmtNum(Math.abs(delta)) + " 退回算力总池"
+          note: "调减未消耗配额，差额 +" + fmtNum(Math.abs(delta)) + " 退回算力总池"
         });
       }
 
@@ -6098,7 +6116,7 @@
       showToast(
         delta < 0
           ? "已调减 " + aStu.name + " 配额，差额 +" + fmtNum(Math.abs(delta)) + " 已退回算力总池"
-          : "已将 " + aStu.name + " 基础配额调整为 " + fmtNum(newBase) + " Token",
+          : "已将 " + aStu.name + " 总配额调整为 " + fmtNum(newTotal) + " Token",
         "success"
       );
       renderApp();
@@ -6113,7 +6131,7 @@
       var targetBase = toInt(document.getElementById("ba-target-base").value, 0);
       var bErr = document.getElementById("ba-error");
       if (targetBase <= 0) {
-        bErr.textContent = "请输入大于 0 的基础配额基准";
+        bErr.textContent = "请输入大于 0 的配额基准";
         bErr.classList.remove("hidden");
         return;
       }
@@ -6176,7 +6194,7 @@
             time: batchTime,
             typeLabel: "教师额度调整",
             deltaTokens: sDelta,
-            reason: "教师按基准批量对齐基础配额至 " + fmtNum(targetBase) + " Token",
+            reason: "教师按基准批量对齐配额至 " + fmtNum(targetBase) + " Token",
             operator: batchOperator
           });
         }
@@ -6191,7 +6209,7 @@
           targetSummary: "按基准批量对齐 " + affected.length + " 名学生",
           deltaTokens: -totalDelta,
           operator: getCurrentTeacher().name,
-          note: "统一对齐基础配额至 " + fmtNum(targetBase) + " Token"
+          note: "统一对齐配额至 " + fmtNum(targetBase) + " Token"
         });
       }
 
@@ -6208,25 +6226,25 @@
       if (!rCls || rCls.lifecycle === "archived") return;
       var rWStats = getTeacherPoolStats(rCls.teacherId);
       var rAmt = toInt(document.getElementById("rw-amount").value, 0);
-      var rReason = (document.getElementById("rw-reason").value || "").trim();
+      var rReason = (document.getElementById("rw-reason").value || "").trim() || "教师批量追加配额";
       var rErr = document.getElementById("rw-error");
       var checkedEls = document.querySelectorAll(".reward-stu-cb:checked");
       var targetIds = [];
       checkedEls.forEach(function (cb) { targetIds.push(cb.value); });
 
       if (targetIds.length === 0) {
-        rErr.textContent = "请至少勾选 1 名受奖学生";
+        rErr.textContent = "请至少勾选 1 名学生";
         rErr.classList.remove("hidden");
         return;
       }
-      if (rAmt <= 0 || !rReason) {
-        rErr.textContent = "请填写正数奖励额度与奖励事由";
+      if (rAmt <= 0) {
+        rErr.textContent = "请填写正数追加额度";
         rErr.classList.remove("hidden");
         return;
       }
       var totalCost = targetIds.length * rAmt;
       if (totalCost > rWStats.poolAvailable) {
-        rErr.textContent = "奖励总额 " + fmtNum(totalCost) + " 超过算力总池可用余额（" + fmtNum(rWStats.poolAvailable) + " Token）！";
+        rErr.textContent = "追加总额 " + fmtNum(totalCost) + " 超过算力总池可用余额（" + fmtNum(rWStats.poolAvailable) + " Token）！";
         rErr.classList.remove("hidden");
         return;
       }
@@ -6246,10 +6264,10 @@
           state.selectedStudentIds = {};
           return Promise.all([loadTeacherBootstrap(), loadTeacherClassDetail(rCid)]);
         }).then(function () {
-          showToast("已从总池向 " + targetIds.length + " 名学生发放实验奖励 +" + fmtNum(rAmt) + " Token/人", "success");
+          showToast("已从总池向 " + targetIds.length + " 名学生批量追加 +" + fmtNum(rAmt) + " Token/人", "success");
           renderApp();
         }).catch(function (err) {
-          rErr.textContent = err.message || "发放奖励失败";
+          rErr.textContent = err.message || "批量追加配额失败";
           rErr.classList.remove("hidden");
         });
         return;
@@ -6287,7 +6305,7 @@
 
       state.modal = null;
       state.selectedStudentIds = {};
-      showToast("已从总池向 " + names.length + " 名学生发放实验奖励 +" + fmtNum(rAmt) + " Token/人", "success");
+      showToast("已从总池向 " + names.length + " 名学生批量追加 +" + fmtNum(rAmt) + " Token/人", "success");
       renderApp();
       return;
     }

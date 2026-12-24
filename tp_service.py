@@ -2369,7 +2369,7 @@ def teacher_batch_align(db_fn, lock, relay_db, teacher_user, class_id, data):
                 )
                 _append_member_quota_log(
                     conn, class_id, m["id"], "adjust", "教师额度调整", delta,
-                    "教师按基准批量对齐基础配额至 %s Token" % f"{target_base:,}",
+                    "教师按基准批量对齐配额至 %s Token" % f"{target_base:,}",
                     teacher_name, request_id=req_id, now=now,
                 )
                 if m["status"] in ("active", "paused"):
@@ -2382,7 +2382,7 @@ def teacher_batch_align(db_fn, lock, relay_db, teacher_user, class_id, data):
                     conn, tid, "batch_alloc" if net_delta > 0 else "quota_refund",
                     "按基准批量对齐 %d 名学生" % len(affected),
                     -net_delta, teacher_name,
-                    note="统一对齐基础配额至 %s Token" % f"{target_base:,}",
+                    note="统一对齐配额至 %s Token" % f"{target_base:,}",
                     class_id=class_id, class_name=cls_row["class_name"], request_id=req_id, now=now,
                 )
 
@@ -2412,14 +2412,14 @@ def teacher_lab_reward(db_fn, lock, relay_db, teacher_user, class_id, data):
     teacher_name = teacher_user["row"]["name"]
     raw_ids = (data or {}).get("memberIds")
     if not isinstance(raw_ids, list) or not raw_ids:
-        return 400, {"error": "请至少选择 1 名受奖学生"}
+        return 400, {"error": "请至少选择 1 名学生"}
     target_ids = list(dict.fromkeys(str(x).strip() for x in raw_ids if str(x).strip()))
     if not target_ids:
-        return 400, {"error": "请至少选择 1 名受奖学生"}
-    reward_tokens = _parse_int((data or {}).get("rewardTokens"), "实验奖励额度", minimum=1, maximum=1_000_000_000)
-    reason = str((data or {}).get("reason") or "").strip()
-    if not reason or len(reason) > 300:
-        return 400, {"error": "请填写 1~300 字的奖励事由"}
+        return 400, {"error": "请至少选择 1 名学生"}
+    reward_tokens = _parse_int((data or {}).get("rewardTokens"), "追加配额额度", minimum=1, maximum=1_000_000_000)
+    reason = str((data or {}).get("reason") or "").strip() or "教师批量追加配额"
+    if len(reason) > 300:
+        return 400, {"error": "追加备注不能超过 300 字"}
     req_id = str((data or {}).get("requestId") or "").strip()[:64] or None
     now = time.time()
 
@@ -2431,7 +2431,7 @@ def teacher_lab_reward(db_fn, lock, relay_db, teacher_user, class_id, data):
             cls_row = _require_owned_class(conn, tid, class_id)
             if cls_row["lifecycle"] == "archived":
                 conn.execute("ROLLBACK")
-                return 409, {"error": "已结课班级不可发放奖励"}
+                return 409, {"error": "已结课班级不可追加配额"}
             if req_id:
                 cached = _check_idempotency(conn, "lab_reward:%s:%s:%s" % (tid, class_id, req_id))
                 if cached is not None:
@@ -2452,7 +2452,7 @@ def teacher_lab_reward(db_fn, lock, relay_db, teacher_user, class_id, data):
             if total_cost > pool_stats["poolAvailable"]:
                 conn.execute("ROLLBACK")
                 return 409, {
-                    "error": "奖励总额 %s 超出算力总池可用余额（%s Token）" % (
+                    "error": "追加总额 %s 超出算力总池可用余额（%s Token）" % (
                         f"{total_cost:,}", f"{pool_stats['poolAvailable']:,}"
                     )
                 }
@@ -2466,7 +2466,7 @@ def teacher_lab_reward(db_fn, lock, relay_db, teacher_user, class_id, data):
                     (new_reward, new_total, now, m["id"]),
                 )
                 _append_member_quota_log(
-                    conn, class_id, m["id"], "lab_reward", "实验完成奖励", reward_tokens,
+                    conn, class_id, m["id"], "lab_reward", "批量追加配额", reward_tokens,
                     reason, teacher_name, request_id=req_id, now=now,
                 )
                 names.append(m["student_name"])
@@ -2508,7 +2508,12 @@ def teacher_lab_reward(db_fn, lock, relay_db, teacher_user, class_id, data):
 def teacher_adjust_member(db_fn, lock, relay_db, teacher_user, class_id, member_id, data):
     tid = teacher_user["id"]
     teacher_name = teacher_user["row"]["name"]
-    new_base = _parse_int((data or {}).get("newBaseQuota"), "新基础配额", minimum=0, maximum=1_000_000_000)
+    raw_new_total = (data or {}).get("newTotalQuota")
+    use_total_mode = raw_new_total is not None
+    if use_total_mode:
+        target_total = _parse_int(raw_new_total, "调整后总配额", minimum=0, maximum=5_000_000_000)
+    else:
+        new_base = _parse_int((data or {}).get("newBaseQuota"), "新基础配额", minimum=0, maximum=1_000_000_000)
     custom_reason = str((data or {}).get("reason") or "").strip()[:300]
     req_id = str((data or {}).get("requestId") or "").strip()[:64] or None
     now = time.time()
@@ -2550,16 +2555,23 @@ def teacher_adjust_member(db_fn, lock, relay_db, teacher_user, class_id, member_
                 conn.execute("ROLLBACK")
                 return 404, {"error": "未找到该班级学生记录"}
 
-            reward_total = int(m["reward_quota_total"] or 0)
-            if new_base + reward_total < real_used:
+            if use_total_mode:
+                cur_total = int(m["total_quota"] or 0)
+                new_total = target_total
+                delta = target_total - cur_total
+            else:
+                reward_total = int(m["reward_quota_total"] or 0)
+                new_total = new_base + reward_total
+                delta = new_base - int(m["base_quota"] or 0)
+
+            if new_total < real_used:
                 conn.execute("ROLLBACK")
                 return 400, {
                     "error": "调整后总额（%s）不能低于该生累计已消耗量（%s）" % (
-                        f"{(new_base + reward_total):,}", f"{real_used:,}"
+                        f"{new_total:,}", f"{real_used:,}"
                     )
                 }
 
-            delta = new_base - int(m["base_quota"] or 0)
             pool_stats = _compute_pool_stats(conn, tid)
             if delta > pool_stats["poolAvailable"]:
                 conn.execute("ROLLBACK")
@@ -2569,14 +2581,26 @@ def teacher_adjust_member(db_fn, lock, relay_db, teacher_user, class_id, member_
                     )
                 }
 
-            new_total = new_base + reward_total
-            conn.execute(
-                "UPDATE tp_class_members SET base_quota = ?, total_quota = ?, used_tokens_cached = ?, updated_at = ? WHERE id = ?",
-                (new_base, new_total, real_used, now, member_id),
-            )
+            if use_total_mode:
+                conn.execute(
+                    "UPDATE tp_class_members SET base_quota = ?, reward_quota_total = 0, total_quota = ?, used_tokens_cached = ?, updated_at = ? WHERE id = ?",
+                    (target_total, target_total, real_used, now, member_id),
+                )
+                inc_prefix = "任课教师增拨配额 +"
+                inc_note = "从算力总池增拨配额 +%s（调整后总配额 %s）" % (f"{delta:,}", f"{target_total:,}")
+                dec_note = "调减学生未消耗配额退回总池 +%s（调整后总配额 %s）" % (f"{abs(delta):,}", f"{target_total:,}")
+            else:
+                conn.execute(
+                    "UPDATE tp_class_members SET base_quota = ?, total_quota = ?, used_tokens_cached = ?, updated_at = ? WHERE id = ?",
+                    (new_base, new_total, real_used, now, member_id),
+                )
+                inc_prefix = "任课教师增拨基础配额 +"
+                inc_note = "从算力总池增拨基础配额 +%s（调整后基础 %s）" % (f"{delta:,}", f"{new_base:,}")
+                dec_note = "调减未消耗基础配额，差额 +%s 退回算力总池" % f"{abs(delta):,}"
+
             if delta != 0:
                 reason = custom_reason or (
-                    ("任课教师增拨基础配额 +" if delta > 0 else "任课教师调减未消耗配额 -") + f"{abs(delta):,}"
+                    (inc_prefix if delta > 0 else "任课教师调减未消耗配额 -") + f"{abs(delta):,}"
                 )
                 _append_member_quota_log(
                     conn, class_id, member_id, "adjust", "教师额度调整", delta,
@@ -2587,7 +2611,7 @@ def teacher_adjust_member(db_fn, lock, relay_db, teacher_user, class_id, member_
                         conn, tid, "single_adjust",
                         "%s（%s）" % (m["student_name"], m["student_no"]),
                         -delta, teacher_name,
-                        note="从算力总池增拨基础配额 +%s（调整后基础 %s）" % (f"{delta:,}", f"{new_base:,}"),
+                        note=inc_note,
                         class_id=class_id, class_name=cls_row["class_name"], request_id=req_id, now=now,
                     )
                 else:
@@ -2595,7 +2619,7 @@ def teacher_adjust_member(db_fn, lock, relay_db, teacher_user, class_id, member_
                         conn, tid, "quota_refund",
                         "%s（%s · 调减退回）" % (m["student_name"], m["student_no"]),
                         abs(delta), teacher_name,
-                        note="调减未消耗基础配额，差额 +%s 退回算力总池" % f"{abs(delta):,}",
+                        note=dec_note,
                         class_id=class_id, class_name=cls_row["class_name"], request_id=req_id, now=now,
                     )
 
@@ -2953,12 +2977,13 @@ def teacher_export_class_csv(db_fn, teacher_user, class_id):
     finally:
         conn.close()
 
-    rows = [["班级", "学号", "姓名", "状态", "基础配额", "实验奖励", "总可用额度", "累计已消耗", "今日消耗", "调用次数", "结课回收余量"]]
+    rows = [["班级", "学号", "姓名", "状态", "总配额", "累计已消耗", "今日消耗", "剩余可用额度", "调用次数", "结课回收余量"]]
     for m in members:
+        total_q = int(m["total_quota"] or 0)
+        used_q = int(m["used_tokens_cached"] or 0)
         rows.append([
             cls_row["class_name"], m["student_no"], m["student_name"], _member_status_label(m),
-            int(m["base_quota"] or 0), int(m["reward_quota_total"] or 0), int(m["total_quota"] or 0),
-            int(m["used_tokens_cached"] or 0), int(m["today_used_cached"] or 0),
+            total_q, used_q, int(m["today_used_cached"] or 0), max(0, total_q - used_q),
             int(m["call_count_cached"] or 0), int(m["reclaimed_quota"] or 0),
         ])
     filename = "%s-token-usage.csv" % cls_row["claim_code"]
