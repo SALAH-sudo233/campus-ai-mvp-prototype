@@ -129,12 +129,19 @@ class TpPlatformTests(unittest.TestCase):
             self.assertEqual(code, 403, cross)
 
             code, imp = server.post(f"/api/tp/v1/teacher/classes/{cid}/roster/import", {
-                "rawText": "202401001,张三\n202401002,李四\n202401003,王五",
+                "rawText": "zs@hust.edu.cn,张三\nls@hust.edu.cn,李四\nww@hust.edu.cn,王五",
                 "mode": "allocate", "perStudentQuota": 1000000, "requestId": "imp-1",
             }, token=tok_a)
             self.assertEqual(code, 200, imp)
             self.assertEqual(len(server.new_api.tokens), 0)
             _assert_pool_invariants(self, server, tok_a)
+
+            # 非邮箱行（如旧学号格式）应返回 400
+            code, bad_imp = server.post(f"/api/tp/v1/teacher/classes/{cid}/roster/import", {
+                "rawText": "202401001,王梓轩",
+                "mode": "allocate", "perStudentQuota": 1000000,
+            }, token=tok_a)
+            self.assertEqual(code, 400, bad_imp)
 
             code, csv_pending = server.get(f"/api/tp/v1/teacher/classes/{cid}/export.csv", token=tok_a)
             self.assertEqual(code, 200)
@@ -152,15 +159,15 @@ class TpPlatformTests(unittest.TestCase):
             boot = _assert_pool_invariants(self, server, tok_a)
             self.assertEqual(boot["poolStats"]["activeAllocated"], 2000000)
 
-            # 注册学生 1、学生 2 并认领
+            # 注册学生 1、学生 2（无学号，不发生 UNIQUE 冲突）并认领
             code, s1_reg = server.post("/api/tp/v1/student/register", {
-                "studentNo": "202401001", "name": "张三", "school": "华中科技大学",
+                "name": "张三", "school": "华中科技大学",
                 "email": "zs@hust.edu.cn", "password": "pass1234",
             })
             self.assertEqual(code, 201, s1_reg)
             s1_tok = s1_reg["token"]
             code, s2_reg = server.post("/api/tp/v1/student/register", {
-                "studentNo": "202401002", "name": "李四", "school": "华中科技大学",
+                "name": "李四", "school": "华中科技大学",
                 "email": "ls@hust.edu.cn", "password": "pass1234",
             })
             self.assertEqual(code, 201, s2_reg)
@@ -198,8 +205,8 @@ class TpPlatformTests(unittest.TestCase):
             with server.connect("relay") as rconn:
                 rkeys = rconn.execute("SELECT owner_ref, provider_token_id FROM relay_keys WHERE state='active'").fetchall()
                 by_ref = {r["owner_ref"]: int(r["provider_token_id"]) for r in rkeys}
-            ref_s1 = tp_service.course_owner_ref_of(cid, "202401001")
-            ref_s2 = tp_service.course_owner_ref_of(cid, "202401002")
+            ref_s1 = tp_service.course_owner_ref_of(cid, "zs@hust.edu.cn")
+            ref_s2 = tp_service.course_owner_ref_of(cid, "ls@hust.edu.cn")
             with server.new_api.lock:
                 server.new_api.tokens[by_ref[ref_s1]]["used_quota"] = 123456
                 server.new_api.tokens[by_ref[ref_s1]]["remain_quota"] = 1500000 - 123456
@@ -246,7 +253,7 @@ class TpPlatformTests(unittest.TestCase):
             code, csv_cls = server.get(f"/api/tp/v1/teacher/classes/{cid}/export.csv", token=tok_a)
             self.assertEqual(code, 200)
             csv_cls_text = csv_cls.decode("utf-8")
-            self.assertIn("202401001", csv_cls_text)
+            self.assertIn("zs@hust.edu.cn", csv_cls_text)
             self.assertIn("已结课停用", csv_cls_text)
             self.assertNotIn("archived", csv_cls_text)
             self.assertNotIn("pending_claim", csv_cls_text)
@@ -280,32 +287,38 @@ class TpPlatformTests(unittest.TestCase):
             c2_id, c2_code = c2["cls"]["id"], c2["cls"]["claimCode"]
 
             _, imp1 = server.post(f"/api/tp/v1/teacher/classes/{c1_id}/roster/import", {
-                "rows": [{"studentNo": "202401009", "name": "陈俊杰"}],
+                "rows": [{"email": "cjj@hust.edu.cn", "name": "陈俊杰"}],
                 "mode": "allocate", "perStudentQuota": 500000,
             }, token=t_tok)
             server.post(f"/api/tp/v1/teacher/classes/{c2_id}/roster/import", {
-                "rows": [{"studentNo": "202401009", "name": "陈俊杰"}],
+                "rows": [{"email": "cjj@hust.edu.cn", "name": "陈俊杰"}],
                 "mode": "allocate", "perStudentQuota": 600000,
             }, token=t_tok)
             m1_id = imp1["members"][0]["id"]
 
-            # 冒领学生（同班无此人或学号相同但姓名不符）-> 403
+            # 冒领学生（同班无此邮箱，即使姓名相同）-> 403
             _, spoof_reg = server.post("/api/tp/v1/student/register", {
-                "studentNo": "202401999", "name": "陈俊杰", "school": "华中科技大学",
+                "name": "陈俊杰", "school": "华中科技大学",
                 "email": "spoof@hust.edu.cn", "password": "pass1234",
             })
             code, spoof_claim = server.post("/api/tp/v1/student/claim", {"claimCode": c1_code}, token=spoof_reg["token"])
             self.assertEqual(code, 403, spoof_claim)
 
-            # 真学生登录 & 自动发现 2 门待认领课程
+            # 真学生登录 & 自动发现 2 门待认领课程（不泄露 6 位认领码）
             _, s_reg = server.post("/api/tp/v1/student/register", {
-                "studentNo": "202401009", "name": "陈俊杰", "school": "华中科技大学",
+                "name": "陈俊杰", "school": "华中科技大学",
                 "email": "cjj@hust.edu.cn", "password": "pass1234",
             })
             s_tok = s_reg["token"]
             code, s_boot = server.get("/api/tp/v1/student/bootstrap", token=s_tok)
             self.assertEqual(code, 200, s_boot)
             self.assertEqual(len(s_boot["pendingCourses"]), 2)
+            for pc in s_boot["pendingCourses"]:
+                self.assertEqual(pc["claimCode"], "")
+
+            # 错误认领码 -> 404
+            code, wrong_claim = server.post("/api/tp/v1/student/claim", {"claimCode": "BAD999"}, token=s_tok)
+            self.assertEqual(code, 404, wrong_claim)
 
             code, cl1 = server.post("/api/tp/v1/student/claim", {"claimCode": c1_code}, token=s_tok)
             self.assertEqual(code, 200, cl1)
@@ -390,17 +403,17 @@ class TpPlatformTests(unittest.TestCase):
             ccode = cls_res["cls"]["claimCode"]
 
             _, imp = server.post(f"/api/tp/v1/teacher/classes/{cid}/roster/import", {
-                "rawText": "202402001,甲同学\n202402002,乙同学",
+                "rawText": "s1@hust.edu.cn,甲同学\n乙同学 s2@hust.edu.cn",
                 "mode": "allocate", "perStudentQuota": 500000,
             }, token=t_tok)
             m1_id, m2_id = imp["members"][0]["id"], imp["members"][1]["id"]
 
             _, s1 = server.post("/api/tp/v1/student/register", {
-                "studentNo": "202402001", "name": "甲同学", "school": "华中科技大学",
+                "name": "甲同学", "school": "华中科技大学",
                 "email": "s1@hust.edu.cn", "password": "pass1234",
             })
             _, s2 = server.post("/api/tp/v1/student/register", {
-                "studentNo": "202402002", "name": "乙同学", "school": "华中科技大学",
+                "name": "乙同学", "school": "华中科技大学",
                 "email": "s2@hust.edu.cn", "password": "pass1234",
             })
             server.post("/api/tp/v1/student/claim", {"claimCode": ccode}, token=s1["token"])
@@ -412,7 +425,7 @@ class TpPlatformTests(unittest.TestCase):
             self.assertEqual(p_res["pauseReason"], "manual")
 
             # 为甲同学注入今日消费日志 >= 1000
-            ref_1 = tp_service.course_owner_ref_of(cid, "202402001")
+            ref_1 = tp_service.course_owner_ref_of(cid, "s1@hust.edu.cn")
             with server.connect("relay") as rconn:
                 rrow = rconn.execute("SELECT token_name FROM relay_keys WHERE owner_ref = ? AND state='active'", (ref_1,)).fetchone()
                 tname_1 = rrow["token_name"]
@@ -444,8 +457,8 @@ class TpPlatformTests(unittest.TestCase):
                 code, csv_paused = server.get(f"/api/tp/v1/teacher/classes/{cid}/export.csv", token=t_tok)
                 self.assertEqual(code, 200)
                 csv_paused_text = csv_paused.decode("utf-8")
-                self.assertIn("202402001,甲同学,已暂停（单日防刷）,", csv_paused_text)
-                self.assertIn("202402002,乙同学,已暂停,", csv_paused_text)
+                self.assertIn("甲同学,s1@hust.edu.cn,已暂停（单日防刷）,", csv_paused_text)
+                self.assertIn("乙同学,s2@hust.edu.cn,已暂停,", csv_paused_text)
                 self.assertNotIn("paused", csv_paused_text)
 
                 # 跨自然日：甲同学（daily_cap）自动恢复，乙同学（manual）绝不误恢复
@@ -509,18 +522,18 @@ class TpPlatformTests(unittest.TestCase):
             cid_b, code_b = c_b["cls"]["id"], c_b["cls"]["claimCode"]
 
             code, imp_a = server.post(f"/api/tp/v1/teacher/classes/{cid_a}/roster/import", {
-                "rawText": "202401001,周子昂", "mode": "allocate", "perStudentQuota": 200000,
+                "rawText": "zza@hust.edu.cn,周子昂", "mode": "allocate", "perStudentQuota": 200000,
             }, token=t_tok)
             self.assertEqual(code, 200, imp_a)
             code, imp_b = server.post(f"/api/tp/v1/teacher/classes/{cid_b}/roster/import", {
-                "rawText": "202401001,周子昂", "mode": "allocate", "perStudentQuota": 300000,
+                "rawText": "zza@hust.edu.cn,周子昂", "mode": "allocate", "perStudentQuota": 300000,
             }, token=t_tok)
             self.assertEqual(code, 200, imp_b)
             m_a_id = imp_a["members"][0]["id"]
             self.assertEqual(len(server.new_api.tokens), 0)
 
             code, s_reg = server.post("/api/tp/v1/student/register", {
-                "studentNo": "202401001", "name": "周子昂", "school": "华中科技大学",
+                "name": "周子昂", "school": "华中科技大学",
                 "email": "zza@hust.edu.cn", "password": "pass1234",
             })
             self.assertEqual(code, 201, s_reg)
@@ -532,8 +545,8 @@ class TpPlatformTests(unittest.TestCase):
             self.assertEqual(code, 200, cl_b)
             self.assertEqual(len(server.new_api.tokens), 2)
 
-            ref_a = tp_service.course_owner_ref_of(cid_a, "202401001")
-            ref_b = tp_service.course_owner_ref_of(cid_b, "202401001")
+            ref_a = tp_service.course_owner_ref_of(cid_a, "zza@hust.edu.cn")
+            ref_b = tp_service.course_owner_ref_of(cid_b, "zza@hust.edu.cn")
             with server.connect("relay") as rconn:
                 tid_a = int(rconn.execute(
                     "SELECT provider_token_id FROM relay_keys WHERE owner_ref = ? AND state = 'active'", (ref_a,)
@@ -624,16 +637,16 @@ class TpPlatformTests(unittest.TestCase):
             }, token=t_tok)
             cid, ccode = cls_res["cls"]["id"], cls_res["cls"]["claimCode"]
             _, imp = server.post(f"/api/tp/v1/teacher/classes/{cid}/roster/import", {
-                "rawText": "202408001,一同学\n202408002,二同学", "mode": "zero",
+                "rawText": "y1@hust.edu.cn,一同学\ny2@hust.edu.cn,二同学", "mode": "zero",
             }, token=t_tok)
             m1_id, m2_id = imp["members"][0]["id"], imp["members"][1]["id"]
 
             _, s1_reg = server.post("/api/tp/v1/student/register", {
-                "studentNo": "202408001", "name": "一同学", "school": "华中科技大学",
+                "name": "一同学", "school": "华中科技大学",
                 "email": "y1@hust.edu.cn", "password": "pass1234",
             })
             _, s2_reg = server.post("/api/tp/v1/student/register", {
-                "studentNo": "202408002", "name": "二同学", "school": "华中科技大学",
+                "name": "二同学", "school": "华中科技大学",
                 "email": "y2@hust.edu.cn", "password": "pass1234",
             })
             s1_tok, s2_tok = s1_reg["token"], s2_reg["token"]
@@ -656,8 +669,8 @@ class TpPlatformTests(unittest.TestCase):
             }, token=t_tok)
             self.assertEqual(code, 200, ba)
 
-            for sno in ("202408001", "202408002"):
-                ref = tp_service.course_owner_ref_of(cid, sno)
+            for semail in ("y1@hust.edu.cn", "y2@hust.edu.cn"):
+                ref = tp_service.course_owner_ref_of(cid, semail)
                 with server.connect("relay") as rconn:
                     rk = rconn.execute("SELECT state, token_name FROM relay_keys WHERE owner_ref = ?", (ref,)).fetchone()
                 self.assertEqual(rk["state"], "active")
@@ -799,7 +812,7 @@ class TpPlatformTests(unittest.TestCase):
                 boot2 = _assert_pool_invariants(self, server, reg_t2["token"])
                 self.assertEqual(boot2["poolStats"]["grantedTotal"], 8000000)
 
-                # 教师建班并导入学生名单（202401001, 李明）
+                # 教师建班并导入学生名单（roster.stu@163.com, 李明）
                 code, cls_res = server.post("/api/tp/v1/teacher/classes", {
                     "courseName": "数据结构", "className": "DS-01",
                     "suggestedPerStudent": 500000, "dailyLimitPerStudent": 200000,
@@ -807,35 +820,35 @@ class TpPlatformTests(unittest.TestCase):
                 self.assertEqual(code, 201, cls_res)
                 cid = cls_res["cls"]["id"]
                 code, imp = server.post(f"/api/tp/v1/teacher/classes/{cid}/roster/import", {
-                    "rawText": "202401001,李明", "mode": "allocate", "perStudentQuota": 500000,
+                    "rawText": "roster.stu@163.com,李明", "mode": "allocate", "perStudentQuota": 500000,
                 }, token=t1_tok)
                 self.assertEqual(code, 200, imp)
 
                 # 学生准入校验：不在名单 -> 403；姓名不符 -> 403；名单内学生可用非白名单个人邮箱注册 + OTP
                 code, s_deny1 = server.post("/api/tp/v1/auth/send-code", {
-                    "purpose": "student_register", "studentNo": "202499999",
+                    "purpose": "student_register",
                     "name": "路人", "email": "202499999@163.com",
                 })
                 self.assertEqual(code, 403, s_deny1)
                 code, s_deny1_reg = server.post("/api/tp/v1/student/register", {
-                    "studentNo": "202499999", "name": "路人", "school": "北京交通大学",
+                    "name": "路人", "school": "北京交通大学",
                     "email": "202499999@163.com", "password": "stud1234", "emailCode": "000000",
                 })
                 self.assertEqual(code, 403, s_deny1_reg)
                 code, s_deny2 = server.post("/api/tp/v1/auth/send-code", {
-                    "purpose": "student_register", "studentNo": "202401001",
+                    "purpose": "student_register",
                     "name": "李华", "email": "roster.stu@163.com",
                 })
                 self.assertEqual(code, 403, s_deny2)
 
                 code, s_sc = server.post("/api/tp/v1/auth/send-code", {
-                    "purpose": "student_register", "studentNo": "202401001",
+                    "purpose": "student_register",
                     "name": "李明", "email": "roster.stu@163.com",
                 })
                 self.assertEqual(code, 200, s_sc)
                 otp_s = read_codes()[-1]["code"]
                 code, s_reg = server.post("/api/tp/v1/student/register", {
-                    "studentNo": "202401001", "name": "李明", "school": "北京交通大学",
+                    "name": "李明", "school": "北京交通大学",
                     "email": "roster.stu@163.com", "password": "stud1234", "emailCode": otp_s,
                 })
                 self.assertEqual(code, 201, s_reg)
@@ -980,13 +993,13 @@ class TpPlatformTests(unittest.TestCase):
             cid, ccode = cls_res["cls"]["id"], cls_res["cls"]["claimCode"]
 
             code, imp = server.post(f"/api/tp/v1/teacher/classes/{cid}/roster/import", {
-                "rawText": "202409001,王一", "mode": "allocate", "perStudentQuota": 500000,
+                "rawText": "wy@hust.edu.cn,王一", "mode": "allocate", "perStudentQuota": 500000,
             }, token=t_tok)
             self.assertEqual(code, 200, imp)
             mid = imp["members"][0]["id"]
 
             code, s_reg = server.post("/api/tp/v1/student/register", {
-                "studentNo": "202409001", "name": "王一", "school": "华中科技大学",
+                "name": "王一", "school": "华中科技大学",
                 "email": "wy@hust.edu.cn", "password": "pass1234",
             })
             self.assertEqual(code, 201, s_reg)
@@ -1017,7 +1030,7 @@ class TpPlatformTests(unittest.TestCase):
             self.assertEqual(rw_logs[0]["reason"], "教师批量追加配额")
 
             # 模拟已消耗 150,000
-            ref = tp_service.course_owner_ref_of(cid, "202409001")
+            ref = tp_service.course_owner_ref_of(cid, "wy@hust.edu.cn")
             with server.connect("relay") as rconn:
                 tid_relay = int(rconn.execute(
                     "SELECT provider_token_id FROM relay_keys WHERE owner_ref = ? AND state = 'active'", (ref,)
@@ -1066,11 +1079,208 @@ class TpPlatformTests(unittest.TestCase):
             first_line = csv_text.splitlines()[0]
             self.assertEqual(
                 first_line,
-                "班级,学号,姓名,状态,总配额,累计已消耗,今日消耗,剩余可用额度,调用次数,结课回收余量",
+                "班级,姓名,邮箱,状态,总配额,累计已消耗,今日消耗,剩余可用额度,调用次数,结课回收余量",
             )
             self.assertNotIn("基础配额", csv_text)
             self.assertNotIn("实验奖励", csv_text)
-            self.assertIn("编译01班,202409001,王一,已认领活跃,650000,150000,0,500000,0,0", csv_text)
+            self.assertIn("编译01班,王一,wy@hust.edu.cn,已认领活跃,650000,150000,0,500000,0,0", csv_text)
+
+    def test_pure_email_import_claim_flow_and_legacy_db_backfill(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            sink_path = os.path.join(tmp, "smtp_sink.jsonl")
+            with DemoServer(env_overrides={
+                "TP_ENFORCE_ADMISSION": "1",
+                "TP_REQUIRE_EMAIL_OTP": "1",
+                "TP_SMTP_SINK_FILE": sink_path,
+                "NEW_API_HARD_QUOTA": "1",
+            }) as server:
+                def read_codes():
+                    with open(sink_path, "r", encoding="utf-8") as fh:
+                        return [json.loads(line) for line in fh if line.strip()]
+
+                admin_tok = server.admin_token()
+                code, _ = server.post("/api/tp/v1/admin/whitelist", {
+                    "email": "teacher.pure@bjtu.edu.cn",
+                    "presetName": "纯邮箱测试教师", "presetSchool": "北京交通大学",
+                }, token=admin_tok)
+                self.assertEqual(code, 201)
+                server.post("/api/tp/v1/auth/send-code", {
+                    "purpose": "teacher_register", "email": "teacher.pure@bjtu.edu.cn",
+                })
+                otp_t = read_codes()[-1]["code"]
+                code, reg_t = server.post("/api/tp/v1/teacher/register", {
+                    "name": "纯邮箱教师", "title": "教授", "school": "北京交通大学",
+                    "email": "teacher.pure@bjtu.edu.cn", "password": "pass1234", "emailCode": otp_t,
+                })
+                self.assertEqual(code, 201, reg_t)
+                t_tok = reg_t["token"]
+
+                code, cls_res = server.post("/api/tp/v1/teacher/classes", {
+                    "courseName": "人工智能导论", "className": "AI-1班",
+                    "suggestedPerStudent": 400000, "dailyLimitPerStudent": 100000,
+                }, token=t_tok)
+                self.assertEqual(code, 201, cls_res)
+                cid, ccode = cls_res["cls"]["id"], cls_res["cls"]["claimCode"]
+
+                # 教师仅粘贴纯邮箱列表（无姓名）+ 姓名,邮箱混合
+                code, imp = server.post(f"/api/tp/v1/teacher/classes/{cid}/roster/import", {
+                    "rawText": "pure1@163.com\n林思语 pure2@bjtu.edu.cn",
+                    "mode": "allocate", "perStudentQuota": 400000,
+                }, token=t_tok)
+                self.assertEqual(code, 200, imp)
+                self.assertEqual(imp["members"][0]["email"], "pure1@163.com")
+                self.assertEqual(imp["members"][0]["name"], "")
+                self.assertEqual(imp["members"][1]["email"], "pure2@bjtu.edu.cn")
+                self.assertEqual(imp["members"][1]["name"], "林思语")
+
+                # 非邮箱行被拒绝 400
+                code, bad_imp = server.post(f"/api/tp/v1/teacher/classes/{cid}/roster/import", {
+                    "rawText": "202401001,王梓轩", "mode": "allocate", "perStudentQuota": 400000,
+                }, token=t_tok)
+                self.assertEqual(code, 400, bad_imp)
+
+                # 未在名单中的学生邮箱发送验证码被 403 拦截
+                code, deny_sc = server.post("/api/tp/v1/auth/send-code", {
+                    "purpose": "student_register", "email": "outsider@163.com", "name": "外部人员",
+                })
+                self.assertEqual(code, 403, deny_sc)
+
+                # 纯邮箱导入的学生无需预设姓名即可发送 OTP 并注册，注册后自动回填班级名单姓名
+                code, sc1 = server.post("/api/tp/v1/auth/send-code", {
+                    "purpose": "student_register", "email": "pure1@163.com", "name": "王梓轩",
+                })
+                self.assertEqual(code, 200, sc1)
+                otp_s1 = read_codes()[-1]["code"]
+                code, reg_s1 = server.post("/api/tp/v1/student/register", {
+                    "name": "王梓轩", "school": "北京交通大学",
+                    "email": "pure1@163.com", "password": "stud1234", "emailCode": otp_s1,
+                })
+                self.assertEqual(code, 201, reg_s1)
+                s1_tok = reg_s1["token"]
+
+                # 第二个学生 pure2 注册，验证多学生无 studentNo 时不碰撞 UNIQUE 约束
+                code, sc2 = server.post("/api/tp/v1/auth/send-code", {
+                    "purpose": "student_register", "email": "pure2@bjtu.edu.cn", "name": "林思语",
+                })
+                self.assertEqual(code, 200, sc2)
+                otp_s2 = read_codes()[-1]["code"]
+                code, reg_s2 = server.post("/api/tp/v1/student/register", {
+                    "name": "林思语", "school": "北京交通大学",
+                    "email": "pure2@bjtu.edu.cn", "password": "stud1234", "emailCode": otp_s2,
+                })
+                self.assertEqual(code, 201, reg_s2)
+
+                # 教师端名单已自动回填 pure1 的真实姓名 "王梓轩"
+                code, cls_detail = server.get(f"/api/tp/v1/teacher/classes/{cid}", token=t_tok)
+                self.assertEqual(code, 200, cls_detail)
+                by_email = {m["email"]: m for m in cls_detail["roster"]}
+                self.assertEqual(by_email["pure1@163.com"]["name"], "王梓轩")
+
+                # student_bootstrap 发现待认领课程，但绝不泄露 6 位认领码
+                code, s1_boot = server.get("/api/tp/v1/student/bootstrap", token=s1_tok)
+                self.assertEqual(code, 200, s1_boot)
+                self.assertEqual(len(s1_boot["pendingCourses"]), 1)
+                self.assertEqual(s1_boot["pendingCourses"][0]["claimCode"], "")
+
+                # 错误认领码 -> 404；正确认领码 -> 200 签发 Key
+                code, bad_cl = server.post("/api/tp/v1/student/claim", {"claimCode": "WRONG6"}, token=s1_tok)
+                self.assertEqual(code, 404, bad_cl)
+                code, ok_cl = server.post("/api/tp/v1/student/claim", {"claimCode": ccode}, token=s1_tok)
+                self.assertEqual(code, 200, ok_cl)
+                self.assertTrue((ok_cl["initialPlainKey"] or "").startswith("sk-"))
+
+        # 独立验证旧库迁移与回填（tp_class_members 原无 student_email 列，保留既有 course_owner_ref）
+        with tempfile.TemporaryDirectory() as tmp:
+            legacy_db = os.path.join(tmp, "legacy.sqlite")
+            conn = sqlite3.connect(legacy_db)
+            conn.row_factory = sqlite3.Row
+            try:
+                conn.execute(
+                    """CREATE TABLE tp_teachers (
+                        id TEXT PRIMARY KEY, name TEXT NOT NULL, title TEXT NOT NULL DEFAULT '讲师',
+                        school TEXT NOT NULL, email TEXT NOT NULL, email_norm TEXT NOT NULL UNIQUE,
+                        pw_salt TEXT NOT NULL, pw_hash TEXT NOT NULL,
+                        wallet_granted_total INTEGER NOT NULL DEFAULT 0,
+                        created_at REAL NOT NULL, updated_at REAL NOT NULL
+                    )"""
+                )
+                conn.execute(
+                    """CREATE TABLE tp_students (
+                        id TEXT PRIMARY KEY, student_no TEXT NOT NULL UNIQUE,
+                        student_no_norm TEXT NOT NULL UNIQUE, name TEXT NOT NULL,
+                        school TEXT NOT NULL, email TEXT NOT NULL, email_norm TEXT NOT NULL UNIQUE,
+                        pw_salt TEXT NOT NULL, pw_hash TEXT NOT NULL,
+                        created_at REAL NOT NULL, updated_at REAL NOT NULL
+                    )"""
+                )
+                conn.execute(
+                    """CREATE TABLE tp_quota_applications (
+                        id TEXT PRIMARY KEY, teacher_id TEXT NOT NULL, requested_tokens INTEGER NOT NULL,
+                        reason TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending',
+                        review_note TEXT, reviewed_by TEXT, request_id TEXT,
+                        created_at REAL NOT NULL, reviewed_at REAL
+                    )"""
+                )
+                conn.execute(
+                    """CREATE TABLE tp_class_members (
+                        id TEXT PRIMARY KEY, class_id TEXT NOT NULL,
+                        student_no TEXT NOT NULL, student_no_norm TEXT NOT NULL,
+                        student_name TEXT NOT NULL, student_user_id TEXT,
+                        course_owner_ref TEXT NOT NULL UNIQUE,
+                        status TEXT NOT NULL DEFAULT 'pending_claim', pause_reason TEXT,
+                        base_quota INTEGER NOT NULL DEFAULT 0,
+                        reward_quota_total INTEGER NOT NULL DEFAULT 0,
+                        total_quota INTEGER NOT NULL DEFAULT 0,
+                        used_tokens_cached INTEGER NOT NULL DEFAULT 0,
+                        today_used_cached INTEGER NOT NULL DEFAULT 0,
+                        prompt_tokens_cached INTEGER NOT NULL DEFAULT 0,
+                        completion_tokens_cached INTEGER NOT NULL DEFAULT 0,
+                        call_count_cached INTEGER NOT NULL DEFAULT 0,
+                        last_call_at REAL, orig_total_snapshot INTEGER,
+                        reclaimed_quota INTEGER NOT NULL DEFAULT 0,
+                        api_key_masked TEXT, claimed_at REAL,
+                        created_at REAL NOT NULL, updated_at REAL NOT NULL
+                    )"""
+                )
+                now = time.time()
+                conn.execute(
+                    "INSERT INTO tp_students VALUES ('stu_1', '2024001', '2024001', '旧生A', 'HUST', 'oldA@hust.edu.cn', 'olda@hust.edu.cn', 's', 'h', ?, ?)",
+                    (now, now),
+                )
+                conn.execute(
+                    "INSERT INTO tp_students VALUES ('stu_2', '2024002', '2024002', '旧生B', 'HUST', 'oldB@hust.edu.cn', 'oldb@hust.edu.cn', 's', 'h', ?, ?)",
+                    (now, now),
+                )
+                # 行 1：通过 student_user_id 关联；行 2：未认领但通过 student_no_norm 关联；行 3：student_no 本身是邮箱
+                conn.execute(
+                    "INSERT INTO tp_class_members (id, class_id, student_no, student_no_norm, student_name, student_user_id, course_owner_ref, status, created_at, updated_at) "
+                    "VALUES ('m1', 'c1', '2024001', '2024001', '旧生A', 'stu_1', 'tpk_keep_38', 'active', ?, ?)",
+                    (now, now),
+                )
+                conn.execute(
+                    "INSERT INTO tp_class_members (id, class_id, student_no, student_no_norm, student_name, student_user_id, course_owner_ref, status, created_at, updated_at) "
+                    "VALUES ('m2', 'c1', '2024002', '2024002', '旧生B', NULL, 'tpk_keep_39', 'pending_claim', ?, ?)",
+                    (now, now),
+                )
+                conn.execute(
+                    "INSERT INTO tp_class_members (id, class_id, student_no, student_no_norm, student_name, student_user_id, course_owner_ref, status, created_at, updated_at) "
+                    "VALUES ('m3', 'c1', 'Direct@Example.COM', 'direct@example.com', '直填邮箱', NULL, 'tpk_keep_40', 'pending_claim', ?, ?)",
+                    (now, now),
+                )
+                conn.commit()
+                # 连续调用两次 ensure_tables 验证幂等性
+                tp_service.ensure_tables(conn)
+                tp_service.ensure_tables(conn)
+                conn.commit()
+
+                m1 = conn.execute("SELECT student_email, student_email_norm, course_owner_ref FROM tp_class_members WHERE id = 'm1'").fetchone()
+                m2 = conn.execute("SELECT student_email, student_email_norm, course_owner_ref FROM tp_class_members WHERE id = 'm2'").fetchone()
+                m3 = conn.execute("SELECT student_email, student_email_norm, course_owner_ref FROM tp_class_members WHERE id = 'm3'").fetchone()
+                self.assertEqual((m1["student_email"], m1["student_email_norm"], m1["course_owner_ref"]), ("oldA@hust.edu.cn", "olda@hust.edu.cn", "tpk_keep_38"))
+                self.assertEqual((m2["student_email"], m2["student_email_norm"], m2["course_owner_ref"]), ("oldB@hust.edu.cn", "oldb@hust.edu.cn", "tpk_keep_39"))
+                self.assertEqual((m3["student_email"], m3["student_email_norm"], m3["course_owner_ref"]), ("Direct@Example.COM", "direct@example.com", "tpk_keep_40"))
+            finally:
+                conn.close()
 
 
 if __name__ == "__main__":

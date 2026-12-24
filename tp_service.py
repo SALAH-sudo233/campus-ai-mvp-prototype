@@ -311,6 +311,8 @@ _DDL_STATEMENTS = (
         class_id TEXT NOT NULL,
         student_no TEXT NOT NULL,
         student_no_norm TEXT NOT NULL,
+        student_email TEXT NOT NULL DEFAULT '',
+        student_email_norm TEXT NOT NULL DEFAULT '',
         student_name TEXT NOT NULL,
         student_user_id TEXT,
         course_owner_ref TEXT NOT NULL UNIQUE,
@@ -416,10 +418,65 @@ def _ensure_column(conn, table, column, ddl_type):
 
 def ensure_tables(conn):
     """逐条执行建表与索引语句，严格兼容 SQLite 与 PostgreSQL 16。"""
+    was_in_tx = bool(getattr(conn, "in_transaction", False))
     for stmt in _DDL_STATEMENTS:
         conn.execute(stmt)
     _ensure_column(conn, "tp_teachers", "status", "TEXT NOT NULL DEFAULT 'active'")
     _ensure_column(conn, "tp_quota_applications", "approved_tokens", "INTEGER")
+    _ensure_column(conn, "tp_class_members", "student_email", "TEXT NOT NULL DEFAULT ''")
+    _ensure_column(conn, "tp_class_members", "student_email_norm", "TEXT NOT NULL DEFAULT ''")
+
+    # 幂等回填历史成员的 student_email / student_email_norm（不修改已有 course_owner_ref）
+    stu_rows = conn.execute("SELECT id, student_no_norm, email, email_norm FROM tp_students").fetchall()
+    by_stu_id = {}
+    by_stu_no = {}
+    for sr in stu_rows:
+        sid, sno_norm, em, em_norm = sr[0], sr[1], sr[2], sr[3]
+        em_str = str(em or "").strip()
+        em_n = str(em_norm or em_str).strip().lower()
+        if em_n:
+            by_stu_id[sid] = (em_str or em_n, em_n)
+            if sno_norm:
+                by_stu_no[str(sno_norm).strip().lower()] = (em_str or em_n, em_n)
+
+    member_rows = conn.execute(
+        "SELECT id, class_id, student_user_id, student_no, student_no_norm, student_email_norm "
+        "FROM tp_class_members ORDER BY created_at ASC, id ASC"
+    ).fetchall()
+    existing_class_emails = {
+        (mr[1], str(mr[5]).strip().lower())
+        for mr in member_rows
+        if str(mr[5] or "").strip()
+    }
+    for mr in member_rows:
+        mid, cid, suid, sno, sno_norm, cur_email_norm = mr[0], mr[1], mr[2], mr[3], mr[4], mr[5]
+        if str(cur_email_norm or "").strip():
+            continue
+        resolved = None
+        if suid and suid in by_stu_id:
+            resolved = by_stu_id[suid]
+        else:
+            sno_key = str(sno_norm or "").strip().lower()
+            if sno_key and sno_key in by_stu_no:
+                resolved = by_stu_no[sno_key]
+            elif _valid_email(sno_key):
+                resolved = (str(sno or sno_key).strip() or sno_key, sno_key)
+        if resolved:
+            rem, rem_norm = resolved
+            if rem_norm and (cid, rem_norm) not in existing_class_emails:
+                conn.execute(
+                    "UPDATE tp_class_members SET student_email = ?, student_email_norm = ? WHERE id = ?",
+                    (rem, rem_norm, mid),
+                )
+                existing_class_emails.add((cid, rem_norm))
+
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_tp_members_email ON tp_class_members(student_email_norm, status)")
+    conn.execute(
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_tp_members_class_email "
+        "ON tp_class_members(class_id, student_email_norm) WHERE student_email_norm != ''"
+    )
+    if not was_in_tx and getattr(conn, "in_transaction", False):
+        conn.commit()
 
 
 # ==============================================================================
@@ -715,7 +772,7 @@ def _teacher_dict(row):
 def _student_user_dict(row):
     return {
         "id": row["id"],
-        "studentNo": row["student_no"],
+        "studentNo": row["email"] or row["student_no"],
         "name": row["name"],
         "school": row["school"],
         "email": row["email"],
@@ -824,15 +881,25 @@ def _append_member_quota_log(conn, class_id, member_id, entry_type, type_label, 
     return qid
 
 
+def _member_email_of(row):
+    em = str(row["student_email"] or "").strip() if "student_email" in row.keys() else ""
+    if em:
+        return em
+    sno = str(row["student_no"] or "").strip()
+    return sno if "@" in sno else ""
+
+
 def _member_dict(row, cls_row=None, model_usage=None):
     used_tokens = int(row["used_tokens_cached"] or 0)
     total_quota = int(row["total_quota"] or 0)
     orig_total = row["orig_total_snapshot"]
+    member_email = _member_email_of(row)
     return {
         "id": row["id"],
         "classId": row["class_id"],
-        "studentNo": row["student_no"],
-        "name": row["student_name"],
+        "email": member_email,
+        "studentNo": member_email or row["student_no"],
+        "name": row["student_name"] or "",
         "status": row["status"],
         "pauseReason": row["pause_reason"],
         "claimedAt": _fmt_minute(row["claimed_at"]),
@@ -1203,22 +1270,17 @@ def auth_send_code(db_fn, lock, data, client_ip=""):
 
     email_raw = str((data or {}).get("email") or "").strip()
     email_norm = email_raw.lower()
-    student_no = str((data or {}).get("studentNo") or "").strip()
-    student_no_norm = student_no.lower()
     name = str((data or {}).get("name") or "").strip()
-    identity = str((data or {}).get("identity") or email_raw).strip().lower()
     ip_str = str(client_ip or "").strip()[:64]
 
     if purpose == "teacher_register":
         if not _valid_email(email_norm):
             return 400, {"error": "请输入有效的教学邮箱"}
     elif purpose == "student_register":
-        if not student_no or len(student_no) > 40 or any(ch.isspace() for ch in student_no):
-            return 400, {"error": "请填写有效的学号（不含空格）"}
-        if not name or len(name) > 60:
-            return 400, {"error": "请填写真实姓名"}
         if not _valid_email(email_norm):
             return 400, {"error": "请输入有效的注册邮箱"}
+        if len(name) > 60:
+            return 400, {"error": "真实姓名不能超过 60 字"}
     elif purpose == "teacher_reset":
         email_norm = str((data or {}).get("email") or (data or {}).get("identity") or "").strip().lower()
         if not _valid_email(email_norm):
@@ -1226,7 +1288,7 @@ def auth_send_code(db_fn, lock, data, client_ip=""):
     elif purpose == "student_reset":
         email_norm = str((data or {}).get("email") or (data or {}).get("identity") or "").strip().lower()
         if not _valid_email(email_norm):
-            return 400, {"error": "请输入有效的注册邮箱（不支持学号找回）"}
+            return 400, {"error": "请输入有效的注册邮箱"}
 
     now = time.time()
     otp_id = "tpo_" + secrets.token_hex(8)
@@ -1248,24 +1310,28 @@ def auth_send_code(db_fn, lock, data, client_ip=""):
                 recipient = email_raw
             elif purpose == "student_register":
                 if conn.execute(
-                    "SELECT 1 FROM tp_students WHERE student_no_norm = ? OR email_norm = ?",
-                    (student_no_norm, email_norm),
+                    "SELECT 1 FROM tp_students WHERE email_norm = ?",
+                    (email_norm,),
                 ).fetchone():
                     conn.execute("ROLLBACK")
-                    return 409, {"error": "该学号或邮箱已被注册绑定，请直接登录"}
+                    return 409, {"error": "该邮箱已注册，请直接登录"}
                 if _enforce_admission():
                     roster_rows = conn.execute(
                         "SELECT m.student_name FROM tp_class_members m "
                         "JOIN tp_classes c ON c.id = m.class_id "
-                        "WHERE c.lifecycle = 'active' AND m.student_no_norm = ?",
-                        (student_no_norm,),
+                        "WHERE c.lifecycle = 'active' AND m.student_email_norm = ?",
+                        (email_norm,),
                     ).fetchall()
                     if not roster_rows:
                         conn.execute("ROLLBACK")
-                        return 403, {"error": "未查询到该学号在任何开课班级名单中，请先联系任课教师将您导入班级名单后再注册"}
-                    if not any(r["student_name"].strip() == name for r in roster_rows):
+                        return 403, {"error": "未查询到该邮箱在任何开课班级名单中，请先联系任课教师将您的邮箱导入班级名单后再注册"}
+                    if (
+                        name
+                        and all((r["student_name"] or "").strip() for r in roster_rows)
+                        and not any((r["student_name"] or "").strip() == name for r in roster_rows)
+                    ):
                         conn.execute("ROLLBACK")
-                        return 403, {"error": "学号与真实姓名同任课教师导入的班级名单不一致，请核对后重试"}
+                        return 403, {"error": "真实姓名与任课教师导入的班级名单不一致，请核对后重试"}
                 recipient = email_raw
             elif purpose == "teacher_reset":
                 trow = conn.execute("SELECT * FROM tp_teachers WHERE email_norm = ?", (email_norm,)).fetchone()
@@ -1363,7 +1429,7 @@ def auth_reset_password(db_fn, lock, hash_password_fn, data):
     ident = str((data or {}).get("email") or (data or {}).get("identity") or "").strip().lower()
     if role == "student":
         if not _valid_email(ident):
-            return 400, {"error": "请输入有效的注册邮箱（不支持学号找回）"}
+            return 400, {"error": "请输入有效的注册邮箱"}
     elif not ident:
         return 400, {"error": "请填写注册邮箱"}
     new_password = (data or {}).get("newPassword")
@@ -1645,8 +1711,6 @@ def teacher_login(db_fn, lock, hash_password_fn, token_digest_fn, data):
 
 
 def student_register(db_fn, lock, hash_password_fn, token_digest_fn, data):
-    student_no = str((data or {}).get("studentNo") or "").strip()
-    student_no_norm = student_no.lower()
     name = str((data or {}).get("name") or "").strip()
     school = str((data or {}).get("school") or "").strip()
     email = str((data or {}).get("email") or "").strip()
@@ -1654,8 +1718,6 @@ def student_register(db_fn, lock, hash_password_fn, token_digest_fn, data):
     password = (data or {}).get("password")
     email_code = (data or {}).get("emailCode")
 
-    if not student_no or len(student_no) > 40 or any(ch.isspace() for ch in student_no):
-        return 400, {"error": "请填写有效的学号（不含空格）"}
     if not name or len(name) > 60:
         return 400, {"error": "请填写真实姓名"}
     if not school or len(school) > 100:
@@ -1676,24 +1738,27 @@ def student_register(db_fn, lock, hash_password_fn, token_digest_fn, data):
         try:
             conn.execute("BEGIN IMMEDIATE")
             if conn.execute(
-                "SELECT 1 FROM tp_students WHERE student_no_norm = ? OR email_norm = ?",
-                (student_no_norm, email_norm),
+                "SELECT 1 FROM tp_students WHERE email_norm = ?",
+                (email_norm,),
             ).fetchone():
                 conn.execute("ROLLBACK")
-                return 409, {"error": "该学号或邮箱已被注册绑定，请直接登录"}
+                return 409, {"error": "该邮箱已注册，请直接登录"}
             if _enforce_admission():
                 roster_rows = conn.execute(
                     "SELECT m.student_name FROM tp_class_members m "
                     "JOIN tp_classes c ON c.id = m.class_id "
-                    "WHERE c.lifecycle = 'active' AND m.student_no_norm = ?",
-                    (student_no_norm,),
+                    "WHERE c.lifecycle = 'active' AND m.student_email_norm = ?",
+                    (email_norm,),
                 ).fetchall()
                 if not roster_rows:
                     conn.execute("ROLLBACK")
-                    return 403, {"error": "未查询到该学号在任何开课班级名单中，请先联系任课教师将您导入班级名单后再注册"}
-                if not any(r["student_name"].strip() == name for r in roster_rows):
+                    return 403, {"error": "未查询到该邮箱在任何开课班级名单中，请先联系任课教师将您的邮箱导入班级名单后再注册"}
+                if (
+                    all((r["student_name"] or "").strip() for r in roster_rows)
+                    and not any((r["student_name"] or "").strip() == name for r in roster_rows)
+                ):
                     conn.execute("ROLLBACK")
-                    return 403, {"error": "学号与真实姓名同任课教师导入的班级名单不一致，请核对后重试"}
+                    return 403, {"error": "真实姓名与任课教师导入的班级名单不一致，请核对后重试"}
             if _require_email_otp():
                 otp_err = _verify_and_consume_otp(conn, "student_register", email_norm, email_code, now)
                 if otp_err:
@@ -1702,7 +1767,12 @@ def student_register(db_fn, lock, hash_password_fn, token_digest_fn, data):
             conn.execute(
                 "INSERT INTO tp_students (id, student_no, student_no_norm, name, school, email, email_norm, "
                 "pw_salt, pw_hash, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (sid, student_no, student_no_norm, name, school, email, email_norm, salt.hex(), pw_hash, now, now),
+                (sid, email_norm, email_norm, name, school, email, email_norm, salt.hex(), pw_hash, now, now),
+            )
+            conn.execute(
+                "UPDATE tp_class_members SET student_name = ?, updated_at = ? "
+                "WHERE student_email_norm = ? AND (student_name IS NULL OR student_name = '')",
+                (name, now, email_norm),
             )
             token = _new_tp_session(conn, "student", sid, token_digest_fn, now, STUDENT_SESSION_SECONDS)
             row = conn.execute("SELECT * FROM tp_students WHERE id = ?", (sid,)).fetchone()
@@ -1722,7 +1792,7 @@ def student_login(db_fn, lock, hash_password_fn, token_digest_fn, data):
     if not ident or not isinstance(password, str) or not password:
         return 401, {"error": "学生邮箱或密码错误"}
     if not _valid_email(ident):
-        return 400, {"error": "请使用注册邮箱登录（不支持学号登录）"}
+        return 400, {"error": "请使用注册邮箱登录"}
     fail_key = "tp_s:" + ident
     now = time.time()
 
@@ -2038,7 +2108,7 @@ def teacher_get_class(db_fn, relay_db, teacher_user, class_id):
     zero_usage = [r for r in roster if r["status"] == "active" and r["usedTokens"] == 0]
     top_consumers = sorted(
         [r for r in roster if r["usedTokens"] > 0],
-        key=lambda x: (-x["usedTokens"], x["studentNo"]),
+        key=lambda x: (-x["usedTokens"], x["email"]),
     )[:6]
 
     return 200, {
@@ -2157,26 +2227,33 @@ def _parse_roster_entries(data):
         for idx, item in enumerate(rows, 1):
             if not isinstance(item, dict):
                 raise ValueError("第 %d 条名单格式不正确" % idx)
-            sno = str(item.get("studentNo") or "").strip()
+            email = str(item.get("email") or "").strip()
+            email_norm = email.lower()
+            if not _valid_email(email_norm):
+                raise ValueError("第 %d 条名单缺少有效邮箱" % idx)
             sname = str(item.get("name") or item.get("studentName") or "").strip()
-            if not sno or not sname:
-                raise ValueError("第 %d 条名单缺少学号或姓名" % idx)
-            parsed.append((sno, sname))
+            if len(sname) > 60:
+                raise ValueError("第 %d 条名单姓名不能超过 60 字" % idx)
+            parsed.append((email, email_norm, sname))
     elif isinstance(raw_text, str) and raw_text.strip():
         for idx, line in enumerate(raw_text.splitlines(), 1):
             line = line.strip()
             if not line:
                 continue
-            parts = [p for p in re.split(r"[,，\t\s]+", line) if p]
-            if len(parts) < 2:
-                raise ValueError("第 %d 行格式错误，请使用「学号,姓名」或「学号 姓名」格式" % idx)
-            sno = parts[0].strip()
-            sname = " ".join(parts[1:]).strip()
-            if not sno or not sname:
-                raise ValueError("第 %d 行学号或姓名为空" % idx)
-            parsed.append((sno, sname))
+            tokens = [p.strip() for p in re.split(r"[,，;；\t\s]+", line) if p.strip()]
+            email_tokens = [(i, tok) for i, tok in enumerate(tokens) if _valid_email(tok.lower())]
+            distinct_emails = {tok.lower() for _, tok in email_tokens}
+            if len(email_tokens) == 0 or len(distinct_emails) > 1:
+                raise ValueError("第 %d 行格式错误，请使用「邮箱,姓名」或每行一个有效邮箱" % idx)
+            semail = email_tokens[0][1]
+            semail_norm = semail.lower()
+            email_indices = {i for i, _ in email_tokens}
+            sname = " ".join(tok for i, tok in enumerate(tokens) if i not in email_indices).strip()
+            if len(sname) > 60:
+                raise ValueError("第 %d 行学生姓名不能超过 60 字" % idx)
+            parsed.append((semail, semail_norm, sname))
     if not parsed:
-        raise ValueError("请至少输入一名学生的学号与姓名")
+        raise ValueError("请至少输入一名学生的邮箱")
     if len(parsed) > MAX_ROSTER_IMPORT:
         raise ValueError("单次导入不能超过 %d 人" % MAX_ROSTER_IMPORT)
     return parsed
@@ -2207,17 +2284,19 @@ def teacher_import_roster(db_fn, lock, teacher_user, class_id, data):
                     conn.execute("COMMIT")
                     return 200, cached
 
-            existing_nos = {
-                r["student_no_norm"]
-                for r in conn.execute("SELECT student_no_norm FROM tp_class_members WHERE class_id = ?", (class_id,)).fetchall()
+            existing_emails = {
+                r["student_email_norm"]
+                for r in conn.execute(
+                    "SELECT student_email_norm FROM tp_class_members WHERE class_id = ? AND student_email_norm != ''",
+                    (class_id,),
+                ).fetchall()
             }
             seen = set()
-            for sno, sname in parsed:
-                sno_norm = sno.lower()
-                if sno_norm in existing_nos or sno_norm in seen:
+            for semail, semail_norm, _sname in parsed:
+                if semail_norm in existing_emails or semail_norm in seen:
                     conn.execute("ROLLBACK")
-                    return 409, {"error": "学号 %s 已存在于班级名单或本次重复" % sno}
-                seen.add(sno_norm)
+                    return 409, {"error": "邮箱 %s 已存在于班级名单或本次重复" % semail}
+                seen.add(semail_norm)
 
             need_pool = len(parsed) * per_student
             pool_stats = _compute_pool_stats(conn, tid)
@@ -2230,14 +2309,22 @@ def teacher_import_roster(db_fn, lock, teacher_user, class_id, data):
                 }
 
             created_members = []
-            for sno, sname in parsed:
+            for semail, semail_norm, sname in parsed:
+                if not sname:
+                    stu = conn.execute(
+                        "SELECT name FROM tp_students WHERE email_norm = ?", (semail_norm,)
+                    ).fetchone()
+                    if stu and stu["name"]:
+                        sname = str(stu["name"]).strip()
                 mid = "tpm_" + secrets.token_hex(8)
-                owner_ref = course_owner_ref_of(class_id, sno)
+                owner_ref = course_owner_ref_of(class_id, semail_norm)
                 conn.execute(
-                    "INSERT INTO tp_class_members (id, class_id, student_no, student_no_norm, student_name, "
+                    "INSERT INTO tp_class_members (id, class_id, student_no, student_no_norm, "
+                    "student_email, student_email_norm, student_name, "
                     "course_owner_ref, status, base_quota, reward_quota_total, total_quota, created_at, updated_at) "
-                    "VALUES (?, ?, ?, ?, ?, ?, 'pending_claim', ?, 0, ?, ?, ?)",
-                    (mid, class_id, sno, sno.lower(), sname, owner_ref, per_student, per_student, now, now),
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending_claim', ?, 0, ?, ?, ?)",
+                    (mid, class_id, semail_norm, semail_norm, semail, semail_norm, sname,
+                     owner_ref, per_student, per_student, now, now),
                 )
                 if per_student > 0:
                     _append_member_quota_log(
@@ -2249,7 +2336,7 @@ def teacher_import_roster(db_fn, lock, teacher_user, class_id, data):
                 created_members.append(_member_dict(row, cls_row))
 
             if need_pool > 0:
-                names_preview = "、".join(s for _, s in parsed[:3]) + ("等" if len(parsed) > 3 else "")
+                names_preview = "、".join((m["name"] or m["email"]) for m in created_members[:3]) + ("等" if len(created_members) > 3 else "")
                 _append_pool_ledger(
                     conn, tid, "batch_alloc",
                     "导入并拨付 %d 名学生（%s）" % (len(parsed), names_preview),
@@ -2609,7 +2696,7 @@ def teacher_adjust_member(db_fn, lock, relay_db, teacher_user, class_id, member_
                 if delta > 0:
                     _append_pool_ledger(
                         conn, tid, "single_adjust",
-                        "%s（%s）" % (m["student_name"], m["student_no"]),
+                        "%s（%s）" % (m["student_name"] or _member_email_of(m), _member_email_of(m) or m["student_no"]),
                         -delta, teacher_name,
                         note=inc_note,
                         class_id=class_id, class_name=cls_row["class_name"], request_id=req_id, now=now,
@@ -2617,7 +2704,7 @@ def teacher_adjust_member(db_fn, lock, relay_db, teacher_user, class_id, member_
                 else:
                     _append_pool_ledger(
                         conn, tid, "quota_refund",
-                        "%s（%s · 调减退回）" % (m["student_name"], m["student_no"]),
+                        "%s（%s · 调减退回）" % (m["student_name"] or _member_email_of(m), _member_email_of(m) or m["student_no"]),
                         abs(delta), teacher_name,
                         note=dec_note,
                         class_id=class_id, class_name=cls_row["class_name"], request_id=req_id, now=now,
@@ -2689,7 +2776,7 @@ def teacher_reclaim_unclaimed(db_fn, lock, teacher_user, class_id, member_id, da
             if refund > 0:
                 _append_pool_ledger(
                     conn, tid, "quota_refund",
-                    "%s（%s · 待认领撤回）" % (m["student_name"], m["student_no"]),
+                    "%s（%s · 待认领撤回）" % (m["student_name"] or _member_email_of(m), _member_email_of(m) or m["student_no"]),
                     refund, teacher_name,
                     note="%s退回算力总池 +%s" % (
                         "撤回配额并移出名单，" if mode == "remove" else "撤回配额并保留名单，",
@@ -2771,7 +2858,7 @@ def teacher_toggle_pause(db_fn, lock, relay_db, teacher_user, class_id, member_i
                 "tp_class_member", member_id,
                 metadata={
                     "classId": class_id,
-                    "studentNo": m["student_no"],
+                    "studentEmail": _member_email_of(m) or m["student_no"],
                     "studentName": m["student_name"],
                     "status": new_status,
                     "pauseReason": new_reason,
@@ -2977,12 +3064,12 @@ def teacher_export_class_csv(db_fn, teacher_user, class_id):
     finally:
         conn.close()
 
-    rows = [["班级", "学号", "姓名", "状态", "总配额", "累计已消耗", "今日消耗", "剩余可用额度", "调用次数", "结课回收余量"]]
+    rows = [["班级", "姓名", "邮箱", "状态", "总配额", "累计已消耗", "今日消耗", "剩余可用额度", "调用次数", "结课回收余量"]]
     for m in members:
         total_q = int(m["total_quota"] or 0)
         used_q = int(m["used_tokens_cached"] or 0)
         rows.append([
-            cls_row["class_name"], m["student_no"], m["student_name"], _member_status_label(m),
+            cls_row["class_name"], m["student_name"] or "", _member_email_of(m), _member_status_label(m),
             total_q, used_q, int(m["today_used_cached"] or 0), max(0, total_q - used_q),
             int(m["call_count_cached"] or 0), int(m["reclaimed_quota"] or 0),
         ])
@@ -3016,8 +3103,7 @@ def teacher_export_ledger_csv(db_fn, teacher_user):
 def student_bootstrap(db_fn, relay_db, student_user, headers=None):
     srow = student_user["row"]
     sid = srow["id"]
-    sno_norm = srow["student_no_norm"]
-    sname = srow["name"].strip()
+    email_norm = srow["email_norm"]
 
     conn = db_fn()
     try:
@@ -3040,9 +3126,9 @@ def student_bootstrap(db_fn, relay_db, student_user, headers=None):
             "JOIN tp_classes c ON c.id = m.class_id "
             "JOIN tp_teachers t ON t.id = c.teacher_id "
             "WHERE c.lifecycle = 'active' AND m.status = 'pending_claim' "
-            "AND m.student_no_norm = ? AND m.student_name = ? "
+            "AND m.student_email_norm = ? "
             "ORDER BY m.created_at DESC",
-            (sno_norm, sname),
+            (email_norm,),
         ).fetchall()
     finally:
         conn.close()
@@ -3114,7 +3200,7 @@ def student_bootstrap(db_fn, relay_db, student_user, headers=None):
             "className": r["class_name"],
             "termLabel": r["term_label"],
             "termTag": r["term_label"],
-            "claimCode": r["claim_code"],
+            "claimCode": "",
             "teacherName": r["teacher_name"],
             "teacherTitle": r["teacher_title"],
             "totalQuota": int(r["total_quota"] or 0),
@@ -3135,8 +3221,7 @@ def student_bootstrap(db_fn, relay_db, student_user, headers=None):
 def student_claim(db_fn, lock, relay_db, student_user, data):
     srow = student_user["row"]
     sid = srow["id"]
-    sno_norm = srow["student_no_norm"]
-    sname = srow["name"].strip()
+    email_norm = srow["email_norm"]
     claim_code = str((data or {}).get("claimCode") or "").strip().upper()
     if not claim_code:
         return 400, {"error": "请输入 6 位班级认领码"}
@@ -3158,21 +3243,19 @@ def student_claim(db_fn, lock, relay_db, student_user, data):
                 return 409, {"error": "「%s」已结课归档，无法新认领" % cls_row["class_name"]}
 
             member = conn.execute(
-                "SELECT * FROM tp_class_members WHERE class_id = ? AND student_no_norm = ?",
-                (cls_row["id"], sno_norm),
+                "SELECT * FROM tp_class_members WHERE class_id = ? AND student_email_norm = ?",
+                (cls_row["id"], email_norm),
             ).fetchone()
-            if not member or member["student_name"].strip() != sname:
+            if not member:
                 conn.execute("ROLLBACK")
                 return 403, {
-                    "error": "实名核验未通过：该班级白名单中不存在当前登录账号「%s · %s」，严禁跨学号冒领！" % (
-                        srow["student_no"], srow["name"]
-                    )
+                    "error": "名单核验未通过：该班级名单中不存在您当前的注册邮箱（%s），请联系任课教师先导入您的邮箱" % srow["email"]
                 }
 
             if member["status"] != "pending_claim":
                 if member["student_user_id"] and member["student_user_id"] != sid:
                     conn.execute("ROLLBACK")
-                    return 403, {"error": "该学号记录已被其他实名账户绑定"}
+                    return 403, {"error": "该邮箱名额已被其他账户绑定"}
                 already_resp = {
                     "ok": True,
                     "classId": cls_row["id"],
@@ -3183,15 +3266,16 @@ def student_claim(db_fn, lock, relay_db, student_user, data):
                 conn.execute("COMMIT")
             else:
                 conn.execute(
-                    "UPDATE tp_class_members SET status = 'active', student_user_id = ?, claimed_at = ?, updated_at = ? "
+                    "UPDATE tp_class_members SET status = 'active', student_user_id = ?, "
+                    "student_name = COALESCE(NULLIF(student_name, ''), ?), claimed_at = ?, updated_at = ? "
                     "WHERE id = ? AND status = 'pending_claim'",
-                    (sid, now, now, member["id"]),
+                    (sid, srow["name"], now, now, member["id"]),
                 )
                 issue_args = (
                     member["id"],
                     member["course_owner_ref"],
                     cls_row["id"],
-                    member["student_no"],
+                    member["student_email_norm"] or member["student_no"],
                     int(member["total_quota"] or 0),
                     _parse_allowed_models_json(cls_row["allowed_models_json"]),
                 )
@@ -3206,9 +3290,9 @@ def student_claim(db_fn, lock, relay_db, student_user, data):
     if already_resp is not None:
         return 200, already_resp
 
-    member_id, owner_ref, class_id, student_no, total_quota, allowed_models = issue_args
+    member_id, owner_ref, class_id, member_identity, total_quota, allowed_models = issue_args
     relay.upsert_account(
-        relay_db, owner_ref, "course_member", "%s:%s" % (class_id, student_no),
+        relay_db, owner_ref, "course_member", "%s:%s" % (class_id, member_identity),
         srow["name"], user_id=sid, org_id=class_id,
     )
     req_id = "tp-claim:%s:%s" % (class_id, member_id)

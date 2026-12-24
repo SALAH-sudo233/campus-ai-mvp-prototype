@@ -115,9 +115,8 @@
       authView: !IS_PROTO_DEBUG,
       authTab: "login",
       authForm: {
-        identity: IS_PROTO_DEBUG ? "202401001" : "",
+        identity: IS_PROTO_DEBUG ? "ziang.zhou@hust.edu.cn" : "",
         password: IS_PROTO_DEBUG ? "demo" : "",
-        regNo: "",
         regName: "",
         regSchool: "",
         regEmail: "",
@@ -641,12 +640,12 @@
     var baseQ = Number(m.baseQuota || 0);
     var rewardQ = Number(m.rewardQuotaTotal || 0);
     var totalQ = m.totalQuota !== undefined ? Number(m.totalQuota) : (baseQ + rewardQ);
+    var email = m.email || m.studentEmail || (m.studentNo && String(m.studentNo).indexOf("@") > 0 ? m.studentNo : "") || "";
     return {
       id: m.id || m.memberId || "",
       classId: m.classId || classId || "",
-      studentNo: m.studentNo || "",
       name: m.name || "",
-      email: m.email || "",
+      email: email,
       status: m.status || "pending_claim",
       pauseReason: m.pauseReason || null,
       claimedAt: m.claimedAt || null,
@@ -669,6 +668,31 @@
       recentCalls: Array.isArray(m.recentCalls) ? m.recentCalls : [],
       quotaLogs: Array.isArray(m.quotaLogs) ? m.quotaLogs : null
     };
+  }
+
+  function normalizeStudentUser(u) {
+    if (!u) return null;
+    var email = u.email || u.studentEmail || (u.studentNo && String(u.studentNo).indexOf("@") > 0 ? u.studentNo : "") || "";
+    return {
+      id: u.id || "",
+      name: u.name || "",
+      email: email,
+      school: u.school || "",
+      createdAt: u.createdAt || ""
+    };
+  }
+
+  function getMemberDisplayName(stu) {
+    var name = stu && stu.name ? String(stu.name).trim() : "";
+    return name || "待注册补全";
+  }
+
+  function renderMemberNameHtml(stu) {
+    var name = stu && stu.name ? String(stu.name).trim() : "";
+    if (!name) {
+      return '<span class="text-muted" style="font-weight:400;">待注册补全</span>';
+    }
+    return escapeHtml(name);
   }
 
   function normalizeStudentCourseRecord(raw) {
@@ -773,7 +797,7 @@
   }
 
   function applyStudentBootstrapData(res) {
-    realState.student = res.student || null;
+    realState.student = normalizeStudentUser(res.student);
     realState.studentRelayBaseUrl = res.relayBaseUrl || realState.config.relayBaseUrl || "";
     var claimedRaw = Array.isArray(res.claimedCourses) ? res.claimedCourses : [];
     var pendingRaw = Array.isArray(res.pendingCourses) ? res.pendingCourses : [];
@@ -1205,8 +1229,8 @@
       if (cls.lifecycle !== "archived" && !matchesRosterFilter(stu, cls, state.rosterFilter)) return false;
       if (!q) return true;
       return (
-        String(stu.studentNo).toLowerCase().indexOf(q) >= 0 ||
-        String(stu.name).toLowerCase().indexOf(q) >= 0
+        String(stu.name || "").toLowerCase().indexOf(q) >= 0 ||
+        String(stu.email || "").toLowerCase().indexOf(q) >= 0
       );
     });
   }
@@ -1215,9 +1239,9 @@
     if (!IS_PROTO_DEBUG) return realState.student;
     var list = db.studentUsers || [];
     for (var i = 0; i < list.length; i++) {
-      if (list[i].id === state.studentState.currentStudentUserId) return list[i];
+      if (list[i].id === state.studentState.currentStudentUserId) return normalizeStudentUser(list[i]);
     }
-    return list[0];
+    return normalizeStudentUser(list[0]);
   }
 
   function getStudentCourseRecords(user) {
@@ -1250,7 +1274,7 @@
     db.classes.forEach(function (cls) {
       var list = getRoster(cls.id);
       list.forEach(function (stu) {
-        if (stu.studentNo === user.studentNo && stu.name === user.name) {
+        if (stu.email && user.email && stu.email.toLowerCase() === user.email.toLowerCase()) {
           var teacher = getTeacherById(cls.teacherId);
           var rec = { cls: cls, stu: stu, teacher: teacher };
           if (cls.lifecycle === "archived" || stu.status === "archived") {
@@ -1435,7 +1459,7 @@
         }
         return {
           id: u.id,
-          label: u.name + " · " + u.studentNo + "（" + desc + "）"
+          label: u.name + " · " + (u.email || "") + "（" + desc + "）"
         };
       });
       var sUser = getCurrentStudentUser();
@@ -1443,7 +1467,7 @@
       if (!state.studentState.authView && sUser && !inPresets) {
         personaOptions +=
           '<option value="' + escapeHtml(sUser.id) + '" selected>' +
-          escapeHtml(sUser.name + " · " + sUser.studentNo + "（当前已登录实名账号）") +
+          escapeHtml(sUser.name + " · " + (sUser.email || "") + "（当前已登录学生账号）") +
           "</option>";
       }
       presets.forEach(function (p) {
@@ -1586,8 +1610,6 @@
     if (el) sForm.identity = el.value.trim();
     el = document.getElementById("stu-login-password");
     if (el) sForm.password = el.value;
-    el = document.getElementById("stu-reg-no");
-    if (el) sForm.regNo = el.value.trim();
     el = document.getElementById("stu-reg-name");
     if (el) sForm.regName = el.value.trim();
     el = document.getElementById("stu-reg-school");
@@ -1961,7 +1983,7 @@
     var baseUrl = getRelayBaseUrl();
     var noticeMsg =
       "【" + cls.courseName + " - " + cls.className + "】课程算力认领通知：" +
-      "请使用注册邮箱登录「学生算力中心」（首次使用请凭本人实名学号、姓名与邮箱完成注册），核对 6 位班级认领码「" + cls.claimCode + "」即可激活本课专属 API Key（接口地址 " +
+      "请使用任课教师导入名单中的本人邮箱注册并登录「学生算力中心」，输入 6 位班级认领码「" + cls.claimCode + "」即可激活领取本课专属 API Key（接口地址 " +
       baseUrl + "）。";
 
     var tabBodyHtml = state.classTab === "analytics"
@@ -2013,8 +2035,8 @@
         var recQ = stu.reclaimedQuota !== undefined ? stu.reclaimedQuota : Math.max(0, origQ - stu.usedTokens);
         return (
           '<tr>' +
-            '<td class="col-student-no mono">' + escapeHtml(stu.studentNo) + '</td>' +
-            '<td class="col-student-name">' + escapeHtml(stu.name) + '</td>' +
+            '<td class="col-student-name">' + renderMemberNameHtml(stu) + '</td>' +
+            '<td class="col-nowrap mono">' + escapeHtml(stu.email || "-") + '</td>' +
             '<td class="col-status"><span class="status-pill is-archived">已结课停用</span></td>' +
             '<td class="col-nowrap mono">' + escapeHtml(fmtNum(origQ)) + '</td>' +
             '<td class="col-nowrap mono fw-600">' + escapeHtml(fmtNum(stu.usedTokens)) + '</td>' +
@@ -2033,7 +2055,7 @@
         '<div class="toolbar-row">' +
           '<div class="toolbar-left">' +
             '<div class="search-input-wrap">' +
-              '<input type="search" class="form-input search-input" id="roster-search-input" placeholder="搜索归档学号或姓名..." value="' + escapeHtml(state.rosterSearch) + '" data-action="search-roster">' +
+              '<input type="search" class="form-input search-input" id="roster-search-input" placeholder="搜索归档姓名或邮箱..." value="' + escapeHtml(state.rosterSearch) + '" data-action="search-roster">' +
             '</div>' +
           '</div>' +
           '<div class="toolbar-right">' +
@@ -2045,8 +2067,8 @@
             '<table class="data-table">' +
               '<thead>' +
                 '<tr>' +
-                  '<th>学号</th>' +
-                  '<th>姓名</th>' +
+                  '<th>学生姓名</th>' +
+                  '<th>注册邮箱</th>' +
                   '<th>归档状态</th>' +
                   '<th>原配发总额</th>' +
                   '<th>实际最终消耗</th>' +
@@ -2151,9 +2173,9 @@
 
         return (
           '<tr class="' + (isSelected ? "is-selected" : "") + '">' +
-            '<td class="col-checkbox"><input type="checkbox" data-action="toggle-select-student" data-student-id="' + escapeHtml(stu.id) + '"' + (isSelected ? " checked" : "") + ' aria-label="勾选 ' + escapeHtml(stu.name) + '"></td>' +
-            '<td class="col-student-no mono">' + escapeHtml(stu.studentNo) + '</td>' +
-            '<td class="col-student-name">' + escapeHtml(stu.name) + '</td>' +
+            '<td class="col-checkbox"><input type="checkbox" data-action="toggle-select-student" data-student-id="' + escapeHtml(stu.id) + '"' + (isSelected ? " checked" : "") + ' aria-label="勾选 ' + escapeHtml(getMemberDisplayName(stu)) + '"></td>' +
+            '<td class="col-student-name">' + renderMemberNameHtml(stu) + '</td>' +
+            '<td class="col-nowrap mono">' + escapeHtml(stu.email || "-") + '</td>' +
             '<td class="col-status"><span class="status-pill ' + escapeHtml(stMeta.clsName) + '">' + escapeHtml(stMeta.label) + '</span></td>' +
             '<td>' +
               '<div class="quota-meter-cell">' +
@@ -2198,7 +2220,7 @@
         '<div class="toolbar-left">' +
           '<div class="filter-pills">' + filtersHtml + '</div>' +
           '<div class="search-input-wrap">' +
-            '<input type="search" class="form-input search-input" id="roster-search-input" placeholder="搜索学号或姓名..." value="' + escapeHtml(state.rosterSearch) + '" data-action="search-roster">' +
+            '<input type="search" class="form-input search-input" id="roster-search-input" placeholder="搜索学生姓名或邮箱..." value="' + escapeHtml(state.rosterSearch) + '" data-action="search-roster">' +
           '</div>' +
         '</div>' +
         '<div class="toolbar-right">' +
@@ -2214,8 +2236,8 @@
             '<thead>' +
               '<tr>' +
                 '<th class="col-checkbox"><input type="checkbox" data-action="toggle-select-all"' + (allFilteredSelected ? " checked" : "") + ' aria-label="全选当前列表"></th>' +
-                '<th>学号</th>' +
-                '<th>姓名</th>' +
+                '<th>学生姓名</th>' +
+                '<th>注册邮箱</th>' +
                 '<th>认领与 Key 状态</th>' +
                 '<th>配额与消耗</th>' +
                 '<th>今日 / 近次调用</th>' +
@@ -2308,7 +2330,7 @@
               '<div class="flex-row">' +
                 '<span class="rank-index ' + (idx < 3 ? "is-top" : "") + '">' + (idx + 1) + '</span>' +
                 '<div>' +
-                  '<div class="fw-600">' + escapeHtml(stu.name) + ' <span class="mono text-xs text-muted">' + escapeHtml(stu.studentNo) + '</span></div>' +
+                  '<div class="fw-600">' + renderMemberNameHtml(stu) + ' <span class="mono text-xs text-muted">' + escapeHtml(stu.email || "") + '</span></div>' +
                   '<div class="text-xs text-muted">占当前总额 ' + escapeHtml(fmtPct(stu.usedTokens, stu.totalQuota)) + '</div>' +
                 '</div>' +
               '</div>' +
@@ -2328,7 +2350,7 @@
               return (
                 '<div class="rank-item">' +
                   '<div>' +
-                    '<div class="fw-600">' + escapeHtml(stu.name) + ' <span class="mono text-xs text-muted">' + escapeHtml(stu.studentNo) + '</span></div>' +
+                    '<div class="fw-600">' + renderMemberNameHtml(stu) + ' <span class="mono text-xs text-muted">' + escapeHtml(stu.email || "") + '</span></div>' +
                     '<div class="text-xs text-muted">认领于 ' + escapeHtml(stu.claimedAt || "-") + '</div>' +
                   '</div>' +
                   '<div class="flex-row">' +
@@ -2700,10 +2722,10 @@
     } else if (!isReg) {
       var quickDemoHtml = IS_PROTO_DEBUG
         ? '<div class="auth-demo-quick">' +
-            '<span class="auth-demo-label">演示实名学生账号直达：</span>' +
+            '<span class="auth-demo-label">演示学生账号直达：</span>' +
             '<div class="auth-demo-actions">' +
-              '<button type="button" class="btn btn-secondary btn-sm" data-action="quick-login-student" data-student-user-id="suser_202401001">周子昂 (202401001 · 在修+已结课)</button>' +
-              '<button type="button" class="btn btn-secondary btn-sm" data-action="quick-login-student" data-student-user-id="suser_202401009">陈俊杰 (202401009 · 有待认领课程)</button>' +
+              '<button type="button" class="btn btn-secondary btn-sm" data-action="quick-login-student" data-student-user-id="suser_202401001">周子昂 (ziang.zhou@hust.edu.cn · 在修+已结课)</button>' +
+              '<button type="button" class="btn btn-secondary btn-sm" data-action="quick-login-student" data-student-user-id="suser_202401009">陈俊杰 (junjie.chen@hust.edu.cn · 有待认领课程)</button>' +
             '</div>' +
           '</div>'
         : "";
@@ -2714,7 +2736,7 @@
       formHtml =
         '<div class="auth-student-callout">' +
           '<span>🛡️</span>' +
-          '<div>学生账号在首次注册时绑定本人真实学号与姓名，后续统一使用注册邮箱登录；认领课程算力时仅匹配本人名单，严防冒领。</div>' +
+          '<div>使用本人注册邮箱登录；输入任课教师提供的 6 位班级认领码即可激活领取对应课程的专属 API Key。</div>' +
         '</div>' +
         '<form data-action="submit-student-login">' +
           '<div class="form-field">' +
@@ -2738,22 +2760,18 @@
       formHtml =
         '<div class="auth-student-callout">' +
           '<span>🎓</span>' +
-          '<div>注册须满足：任课教师已将您的「学号 + 姓名」导入开课班级名单，并使用本人常用邮箱接收验证码（注册后统一使用该邮箱登录）。</div>' +
+          '<div>注册须满足：任课教师已将您的邮箱导入开课班级名单；验证邮箱并设置密码后，凭老师提供的 6 位班级认领码即可领取课程专属 API Key。</div>' +
         '</div>' +
         '<form data-action="submit-student-register">' +
           '<div class="form-row-2">' +
             '<div class="form-field">' +
-              '<label class="form-label">学号<span class="required-mark">*</span></label>' +
-              '<input type="text" class="form-input mono" id="stu-reg-no" value="' + escapeHtml(sAuth.authForm.regNo) + '" placeholder="例如：202401088" required>' +
-            '</div>' +
-            '<div class="form-field">' +
               '<label class="form-label">真实姓名<span class="required-mark">*</span></label>' +
               '<input type="text" class="form-input" id="stu-reg-name" value="' + escapeHtml(sAuth.authForm.regName) + '" placeholder="例如：张三" required>' +
             '</div>' +
-          '</div>' +
-          '<div class="form-field">' +
-            '<label class="form-label">学校与院系<span class="required-mark">*</span></label>' +
-            '<input type="text" class="form-input" id="stu-reg-school" value="' + escapeHtml(sAuth.authForm.regSchool) + '" placeholder="例如：华中科技大学 · 计算机学院" required>' +
+            '<div class="form-field">' +
+              '<label class="form-label">学校与院系<span class="required-mark">*</span></label>' +
+              '<input type="text" class="form-input" id="stu-reg-school" value="' + escapeHtml(sAuth.authForm.regSchool) + '" placeholder="例如：华中科技大学 · 计算机学院" required>' +
+            '</div>' +
           '</div>' +
           '<div class="form-field">' +
             '<label class="form-label">注册邮箱<span class="required-mark">*</span></label>' +
@@ -2761,19 +2779,19 @@
           '</div>' +
           stuOtpHtml +
           '<div class="form-field">' +
-            '<label class="form-label">设置密码<span class="required-mark">*</span></label>' +
+            '<label class="form-label">设置登录密码<span class="required-mark">*</span></label>' +
             '<input type="password" class="form-input" id="stu-reg-password" value="' + escapeHtml(sAuth.authForm.regPassword) + '" placeholder="至少 6 位字符" required>' +
           '</div>' +
           errBanner +
-          '<button type="submit" class="btn btn-primary btn-lg btn-block" id="stu-reg-submit-btn" style="margin-top:6px;">完成实名注册并进入工作台</button>' +
+          '<button type="submit" class="btn btn-primary btn-lg btn-block" id="stu-reg-submit-btn" style="margin-top:6px;">完成注册并进入工作台</button>' +
         '</form>';
     }
 
     var stuTabsHtml = isReset
       ? ""
       : '<div class="auth-tabs">' +
-          '<button type="button" class="auth-tab ' + (!isReg ? "active" : "") + '" data-action="switch-student-auth-tab" data-tab="login">学生实名登录</button>' +
-          '<button type="button" class="auth-tab ' + (isReg ? "active" : "") + '" data-action="switch-student-auth-tab" data-tab="register">新学生注册（绑定学号姓名）</button>' +
+          '<button type="button" class="auth-tab ' + (!isReg ? "active" : "") + '" data-action="switch-student-auth-tab" data-tab="login">学生登录</button>' +
+          '<button type="button" class="auth-tab ' + (isReg ? "active" : "") + '" data-action="switch-student-auth-tab" data-tab="register">新学生注册</button>' +
         '</div>';
 
     return (
@@ -2784,7 +2802,7 @@
               '<div class="auth-brand-icon">算</div>' +
               '<div>' +
                 '<div class="auth-title">' + escapeHtml(cfg.productName) + ' · 学生端</div>' +
-                '<div class="auth-subtitle">注册邮箱统一登录 · 实名学号绑定与课程专属 API Key</div>' +
+                '<div class="auth-subtitle">注册邮箱统一登录 · 按课程独立配额与专属 API Key</div>' +
               '</div>' +
             '</div>' +
             renderAuthRoleSwitch() +
@@ -3052,10 +3070,10 @@
           '<div class="student-profile-box">' +
             '<div class="student-profile-top">' +
               '<span class="student-profile-name">' + escapeHtml(user.name) + '</span>' +
-              '<span class="student-verified-tag">实名已绑定</span>' +
+              '<span class="student-verified-tag">已验证</span>' +
             '</div>' +
-            '<div class="student-profile-no mono">学号：' + escapeHtml(user.studentNo) + '</div>' +
-            '<div class="student-profile-email">' + escapeHtml(user.email || "") + '</div>' +
+            '<div class="student-profile-email mono">' + escapeHtml(user.email || "") + '</div>' +
+            (user.school ? '<div class="text-xs text-muted" style="margin-top:2px;">' + escapeHtml(user.school) + '</div>' : '') +
           '</div>' +
           '<button type="button" class="btn btn-primary btn-sm btn-block" style="margin-bottom:12px;" data-action="open-student-claim-modal">＋ 输入班级码认领课程</button>' +
           pendingBoxHtml +
@@ -3088,7 +3106,6 @@
         var cls = rec.cls;
         var stu = rec.stu;
         var teacherName = rec.teacher ? rec.teacher.name : "任课教师";
-        var prefillCode = cls.claimCode || "";
         return (
           '<div class="pending-claim-item">' +
             '<div class="pending-claim-info">' +
@@ -3096,7 +3113,7 @@
               '<div class="pending-claim-meta">授课教师：' + escapeHtml(teacherName) + ' · 教师已为您预配额度：<strong class="mono text-primary">' + escapeHtml(fmtNum(stu.totalQuota)) + ' Token</strong></div>' +
             '</div>' +
             '<div class="pending-claim-action">' +
-              '<input type="text" class="form-input mono claim-code-verify-input" id="pending-code-' + escapeHtml(cls.id) + '" placeholder="' + (prefillCode ? ("班级码 " + escapeHtml(prefillCode)) : "输入 6 位班级码") + '" value="' + escapeHtml(prefillCode) + '">' +
+              '<input type="text" class="form-input mono claim-code-verify-input" id="pending-code-' + escapeHtml(cls.id) + '" placeholder="输入 6 位班级码" value="">' +
               '<button type="button" class="btn btn-primary btn-sm" data-action="activate-pending-course" data-class-id="' + escapeHtml(cls.id) + '">核验班级码并激活专属 Key</button>' +
             '</div>' +
           '</div>'
@@ -3106,8 +3123,8 @@
       pendingBannerHtml =
         '<div class="pending-claim-banner">' +
           '<div class="pending-claim-head">' +
-            '<div class="pending-claim-title">🔔 发现 ' + pending.length + ' 门课程白名单待认领（已匹配您的实名学号 ' + escapeHtml(user.studentNo) + '）</div>' +
-            '<span class="text-xs text-muted">已按实名信息匹配到本课名单，核对班级码与配额无误后即可一键认领专属 API Key</span>' +
+            '<div class="pending-claim-title">🔔 发现 ' + pending.length + ' 门课程待认领（已匹配您的注册邮箱 ' + escapeHtml(user.email) + '）</div>' +
+            '<span class="text-xs text-muted">请输入任课教师通知的 6 位班级认领码，核验通过后即可签发本课专属 API Key</span>' +
           '</div>' +
           '<div class="pending-claim-list">' + pendingItems + '</div>' +
         '</div>';
@@ -3117,7 +3134,7 @@
       '<div class="page-header">' +
         '<div class="page-header-left">' +
           '<h1 class="page-title">认领课程算力与专属 API Key</h1>' +
-          '<p class="page-subtitle">每门课程独立配额与专属 Key，系统仅匹配当前实名登录身份（' + escapeHtml(user.name + " · " + user.studentNo) + '）</p>' +
+          '<p class="page-subtitle">每门课程独立配额与专属 Key，系统仅匹配当前登录邮箱（' + escapeHtml(user.name + " · " + user.email) + '）</p>' +
         '</div>' +
         (hasClaimed
           ? '<div class="page-actions"><button type="button" class="btn btn-secondary" data-action="back-to-student-course">← 返回已选课程</button></div>'
@@ -3126,9 +3143,9 @@
       pendingBannerHtml +
       '<div class="claim-hero-wrapper" style="margin-top:12px;">' +
         '<div class="claim-hero-card">' +
-          '<div class="claim-hero-badge">实名白名单核验 · 严防跨学号冒领</div>' +
+          '<div class="claim-hero-badge">班级邮箱名单核验 · 严防冒领</div>' +
           '<h2 class="claim-hero-title" style="font-size:17px;">输入 6 位班级认领码加入新课程</h2>' +
-          '<p class="claim-hero-desc">请输入任课教师发群的 6 位班级认领码，系统将核验该班白名单中是否存在您的实名信息（' + escapeHtml(user.studentNo + " · " + user.name) + '）。</p>' +
+          '<p class="claim-hero-desc">请输入任课教师发群的 6 位班级认领码，系统将核验该班名单中是否包含您当前的注册邮箱（' + escapeHtml(user.email) + '）。</p>' +
           '<form novalidate data-action="submit-student-claim-inline">' +
             '<div class="form-field">' +
               '<label class="form-label">6 位班级认领码<span class="required-mark">*</span></label>' +
@@ -3653,10 +3670,10 @@
           '</div>' +
           '<div class="form-field">' +
             '<label class="form-label">' +
-              '<span>批量粘贴学生名单（每行：学号,姓名 或 学号 姓名）<span class="required-mark">*</span></span>' +
+              '<span>批量粘贴学生名单（每行：邮箱,姓名 或 仅填邮箱）<span class="required-mark">*</span></span>' +
               '<button type="button" class="btn btn-ghost btn-xs" data-action="fill-import-demo">填入示例新生</button>' +
             '</label>' +
-            '<textarea class="form-textarea mono" id="imp-lines" rows="4" placeholder="202401025,王梓轩&#10;202401026,林思语" required>' + escapeHtml(m.lines || "") + '</textarea>' +
+            '<textarea class="form-textarea mono" id="imp-lines" rows="4" placeholder="wangzixuan@163.com,王梓轩&#10;linsiyu@bjtu.edu.cn,林思语&#10;chenhao@qq.com" required>' + escapeHtml(m.lines || "") + '</textarea>' +
           '</div>' +
           '<div class="form-field">' +
             '<label class="form-label">配额拨款方式</label>' +
@@ -3685,7 +3702,7 @@
       var curTotal = Number(aStu.totalQuota) || 0;
       var maxTotal = curTotal + aWStats.poolAvailable;
       var canSub500k = (curTotal - 500000) >= minTotal;
-      title = "调整学生个人配额 · " + escapeHtml(aStu.name);
+      title = "调整学生个人配额 · " + escapeHtml(getMemberDisplayName(aStu));
       sizeCls = "modal-md";
       bodyHtml =
         '<form id="modal-adjust-form" novalidate data-action="submit-adjust-quota" data-class-id="' + escapeHtml(aCls.id) + '" data-student-id="' + escapeHtml(aStu.id) + '">' +
@@ -3754,8 +3771,8 @@
         return (
           '<label class="checkbox-label" style="padding:5px 8px;border:1px solid var(--border);border-radius:7px;background:#fff;">' +
             '<input type="checkbox" class="reward-stu-cb" value="' + escapeHtml(stu.id) + '" data-action="reward-recalc"' + (isChk ? " checked" : "") + '>' +
-            '<span>' + escapeHtml(stu.name) + '</span>' +
-            '<span class="mono text-xs text-muted">' + escapeHtml(stu.studentNo) + '</span>' +
+            '<span>' + renderMemberNameHtml(stu) + '</span>' +
+            '<span class="mono text-xs text-muted">' + escapeHtml(stu.email || "") + '</span>' +
           '</label>'
         );
       }).join("");
@@ -3778,8 +3795,8 @@
               '</span>' +
             '</label>' +
             '<div class="flex-row" style="margin-bottom:8px;">' +
-              '<input type="text" class="form-input mono" id="rw-paste-nos" placeholder="按学号批量勾选（逗号或空格分隔，例如：202401001 202401002）">' +
-              '<button type="button" class="btn btn-secondary btn-sm" data-action="reward-apply-nos">按学号勾选</button>' +
+              '<input type="text" class="form-input mono" id="rw-paste-nos" placeholder="按邮箱批量勾选（逗号或空格分隔）">' +
+              '<button type="button" class="btn btn-secondary btn-sm" data-action="reward-apply-nos">按邮箱勾选</button>' +
             '</div>' +
             '<div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;max-height:150px;overflow-y:auto;padding:8px;background:var(--bg-subtle);border:1px solid var(--border);border-radius:9px;">' +
               stuChecklist +
@@ -3815,7 +3832,7 @@
       title = vStu.totalQuota > 0 ? "撤回待认领配额并退回总池" : "移出班级白名单";
       sizeCls = "modal-sm";
       bodyHtml =
-        '<p class="text-sm text-ink-2">学生 <strong>' + escapeHtml(vStu.name) + '（<span class="mono">' + escapeHtml(vStu.studentNo) + '</span>）</strong>当前尚未认领激活本课额度。</p>' +
+        '<p class="text-sm text-ink-2">学生 <strong>' + renderMemberNameHtml(vStu) + '（<span class="mono">' + escapeHtml(vStu.email || "") + '</span>）</strong>当前尚未认领激活本课额度。</p>' +
         (vStu.totalQuota > 0
           ? '<div class="notice-banner is-success" style="margin-top:12px;margin-bottom:0;"><div>撤回后，其名下未认领的 <strong class="mono">' + escapeHtml(fmtNum(vStu.totalQuota)) + ' Token</strong> 将 <strong>100% 退回算力总池</strong>。</div></div>'
           : '<p class="text-xs text-muted" style="margin-top:8px;">该生当前配额为 0，确认将其从本班名单中移出？</p>');
@@ -3834,10 +3851,10 @@
         bodyHtml = '<div class="loading-state-card">未找到学生记录</div>';
         footerHtml = '<button type="button" class="btn btn-secondary" data-action="close-modal">关闭</button>';
       } else {
-        title = "确认暂停本课专属 Key · " + escapeHtml(pStu.name);
+        title = "确认暂停本课专属 Key · " + escapeHtml(getMemberDisplayName(pStu));
         sizeCls = "modal-sm";
         bodyHtml =
-          '<p class="text-sm text-ink-2">确认暂停学生 <strong>' + escapeHtml(pStu.name) + '（<span class="mono">' + escapeHtml(pStu.studentNo) + '</span>）</strong>在「' + escapeHtml(pCls.className) + '」的专属 API Key？</p>' +
+          '<p class="text-sm text-ink-2">确认暂停学生 <strong>' + renderMemberNameHtml(pStu) + '（<span class="mono">' + escapeHtml(pStu.email || "") + '</span>）</strong>在「' + escapeHtml(pCls.className) + '」的专属 API Key？</p>' +
           '<div class="notice-banner is-warn" style="margin-top:12px;margin-bottom:0;">' +
             '<div>暂停后，该学生的 API Key 调用将立即返回 <code class="mono">401</code>，但已配发额度与历史用量完整保留，随时可点击「恢复」重新启用。</div>' +
           '</div>';
@@ -3892,7 +3909,7 @@
         );
       }).join("");
 
-      title = escapeHtml(dStu.name) + "（" + escapeHtml(dStu.studentNo) + "）· 个人算力与用量详情";
+      title = escapeHtml(getMemberDisplayName(dStu)) + "（" + escapeHtml(dStu.email || "") + "）· 个人算力与用量详情";
       sizeCls = "modal-lg";
       bodyHtml =
         (m.loadingDetail ? '<div class="notice-banner is-info" style="margin-bottom:12px;"><div>正在同步最新个人趋势与调用记录...</div></div>' : '') +
@@ -3944,12 +3961,12 @@
       bodyHtml =
         '<form id="modal-stu-claim-form" novalidate data-action="submit-student-claim-code">' +
           '<div class="notice-banner is-info" style="margin-bottom:14px;">' +
-            '<div>当前实名绑定身份：<strong>' + escapeHtml(sUser.name) + '</strong> · <span class="mono">' + escapeHtml(sUser.studentNo) + '</span>（仅匹配本人白名单，严防跨学号冒领）</div>' +
+            '<div>当前登录身份：<strong>' + escapeHtml(sUser.name) + '</strong> · <span class="mono">' + escapeHtml(sUser.email || "") + '</span>（仅匹配本班邮箱名单，严防冒领）</div>' +
           '</div>' +
           '<div class="form-field">' +
             '<label class="form-label">6 位班级认领码<span class="required-mark">*</span></label>' +
             '<input type="text" class="form-input mono" id="sc-claim-code" value="' + escapeHtml(m.claimCode || "") + '" placeholder="例如：SE2401" style="text-transform:uppercase;letter-spacing:0.06em;" required>' +
-            '<div class="form-hint">请输入任课教师发群的 6 位班级认领码，系统将核验该班名单中是否存在「' + escapeHtml(sUser.studentNo + " · " + sUser.name) + '」。</div>' +
+            '<div class="form-hint">请输入任课教师发群的 6 位班级认领码，系统将核验该班名单中是否包含「' + escapeHtml(sUser.email || "") + '」。</div>' +
           '</div>' +
           '<div class="form-error hidden" id="sc-error"></div>' +
         '</form>';
@@ -4205,11 +4222,11 @@
       return;
     }
     var matchedStu = getRoster(targetCls.id).filter(function (s) {
-      return s.studentNo === curUser.studentNo && s.name === curUser.name;
+      return s.email && curUser.email && s.email.toLowerCase() === curUser.email.toLowerCase();
     })[0];
     if (!matchedStu) {
       if (errEl) {
-        errEl.textContent = "实名核验未通过：该班级白名单中不存在当前登录账号「" + curUser.studentNo + " · " + curUser.name + "」，严禁跨学号冒领！";
+        errEl.textContent = "邮箱核验未通过：该班级名单中不包含当前登录邮箱「" + (curUser.email || "") + "」，严禁冒领！";
         errEl.classList.remove("hidden");
       }
       return;
@@ -4260,10 +4277,10 @@
     }
 
     var stu = getRoster(cls.id).filter(function (s) {
-      return s.studentNo === user.studentNo && s.name === user.name;
+      return s.email && user.email && s.email.toLowerCase() === user.email.toLowerCase();
     })[0];
     if (!stu) {
-      showToast("白名单校验未通过：未匹配到您的实名学号与姓名", "error");
+      showToast("名单校验未通过：未匹配到您的注册邮箱", "error");
       return;
     }
 
@@ -4480,19 +4497,18 @@
         else otpPayload.email = state.authForm.resetEmail;
       } else if (otpPurpose === "student_register") {
         var sf = state.studentState.authForm;
-        if (!sf.regNo || !sf.regName || !sf.regEmail) {
-          otpErrMsg = "请先填写学号、真实姓名和注册邮箱";
+        if (!sf.regEmail || !isValidAuthEmail(sf.regEmail)) {
+          otpErrMsg = "请先填写有效的注册邮箱";
         } else {
-          otpPayload.studentNo = sf.regNo;
-          otpPayload.name = sf.regName;
           otpPayload.email = sf.regEmail;
+          if (sf.regName) otpPayload.name = sf.regName;
         }
       } else if (otpPurpose === "student_reset") {
         var stuResetEmail = state.studentState.authForm.resetIdentity;
         if (!stuResetEmail) {
           otpErrMsg = "请先填写注册邮箱";
         } else if (!isValidAuthEmail(stuResetEmail)) {
-          otpErrMsg = "请输入有效的注册邮箱（不支持学号找回）";
+          otpErrMsg = "请输入有效的注册邮箱";
         } else {
           otpPayload.email = stuResetEmail;
           otpPayload.identity = stuResetEmail;
@@ -4767,7 +4783,7 @@
 
     if (action === "fill-import-demo") {
       var ta = document.getElementById("imp-lines");
-      if (ta) ta.value = "202401025,王梓轩\n202401026,林思语";
+      if (ta) ta.value = "wangzixuan@bjtu.edu.cn,王梓轩\nlinsiyu@163.com,林思语";
       return;
     }
 
@@ -4857,23 +4873,23 @@
     if (action === "reward-apply-nos") {
       var rClsId2 = state.modal && state.modal.classId;
       var pasteEl = document.getElementById("rw-paste-nos");
-      var nos = (pasteEl ? pasteEl.value : "").split(/[,，\s]+/).map(function (x) { return x.trim(); }).filter(Boolean);
-      if (nos.length === 0) {
-        showToast("请输入要勾选的学号", "warn");
+      var emails = (pasteEl ? pasteEl.value : "").split(/[,，\s]+/).map(function (x) { return x.trim().toLowerCase(); }).filter(Boolean);
+      if (emails.length === 0) {
+        showToast("请输入要勾选的邮箱", "warn");
         return;
       }
-      var noSet = {};
-      nos.forEach(function (n) { noSet[n] = true; });
+      var emailSet = {};
+      emails.forEach(function (em) { emailSet[em] = true; });
       var matchedCnt = 0;
       document.querySelectorAll(".reward-stu-cb").forEach(function (cb) {
         var s = findStudentById(rClsId2, cb.value);
-        if (s && noSet[s.studentNo]) {
+        if (s && s.email && emailSet[String(s.email).toLowerCase()]) {
           cb.checked = true;
           matchedCnt += 1;
         }
       });
       updateRewardModalTotal();
-      showToast("已按学号匹配勾选 " + matchedCnt + " 名学生", matchedCnt > 0 ? "success" : "warn");
+      showToast("已按邮箱匹配勾选 " + matchedCnt + " 名学生", matchedCnt > 0 ? "success" : "warn");
       return;
     }
 
@@ -4927,7 +4943,7 @@
           type: "quota_refund",
           classId: revCls.id,
           className: revCls.className,
-          targetSummary: revStu.name + "（" + revStu.studentNo + " · 待认领撤回）",
+          targetSummary: getMemberDisplayName(revStu) + "（" + (revStu.email || "") + " · 待认领撤回）",
           deltaTokens: refundAmt,
           operator: getCurrentTeacher().name,
           note: (revMode === "remove" ? "撤回配额并移出名单，" : "撤回配额并保留名单，") + "退回算力总池 +" + fmtNum(refundAmt)
@@ -5041,12 +5057,12 @@
           type: "guardrail_pause",
           classId: pCls.id,
           className: pCls.className,
-          targetSummary: pStu.name + "（" + pStu.studentNo + "）",
+          targetSummary: getMemberDisplayName(pStu) + "（" + (pStu.email || "") + "）",
           deltaTokens: 0,
           operator: getCurrentTeacher().name,
           note: "教师手动暂停该生本课专属 API Key"
         });
-        showToast("已暂停 " + pStu.name + " 的本课 Key", "warn");
+        showToast("已暂停 " + getMemberDisplayName(pStu) + " 的本课 Key", "warn");
       } else {
         pStu.status = "active";
         appendLedgerLog({
@@ -5054,7 +5070,7 @@
           type: "guardrail_pause",
           classId: pCls.id,
           className: pCls.className,
-          targetSummary: pStu.name + "（" + pStu.studentNo + "）",
+          targetSummary: getMemberDisplayName(pStu) + "（" + (pStu.email || "") + "）",
           deltaTokens: 0,
           operator: getCurrentTeacher().name,
           note: "教师核实后恢复该生本课专属 API Key"
@@ -5076,7 +5092,7 @@
       var expCid = actionEl.getAttribute("data-class-id") || state.openedClassId;
       var expCls = getClassById(expCid);
       if (!expCls) return;
-      var csvRows = [["班级", "学号", "姓名", "状态", "总配额", "累计已消耗", "今日消耗", "调用次数"]];
+      var csvRows = [["班级", "姓名", "邮箱", "状态", "总配额", "累计已消耗", "今日消耗", "调用次数"]];
       getRoster(expCls.id).forEach(function (s) {
         var statusZh = s.status;
         if (expCls.lifecycle === "archived" || s.status === "archived") {
@@ -5089,7 +5105,7 @@
           statusZh = s.pauseReason === "daily_cap" ? "已暂停（单日防刷）" : "已暂停";
         }
         csvRows.push([
-          expCls.className, s.studentNo, s.name, statusZh,
+          expCls.className, getMemberDisplayName(s), s.email || "", statusZh,
           s.totalQuota,
           s.usedTokens, s.todayUsedTokens, s.callCount
         ]);
@@ -5166,7 +5182,7 @@
       state.studentState.courseTab = "logs";
       state.studentState.revealedKeyClassIds = {};
       var qUser = getCurrentStudentUser();
-      showToast("已登录为学生 " + qUser.name + "（" + qUser.studentNo + "）", "success");
+      showToast("已登录为学生 " + qUser.name + "（" + (qUser.email || "") + "）", "success");
       renderApp();
       return;
     }
@@ -5892,32 +5908,42 @@
       var errEl = document.getElementById("imp-error");
 
       var parsed = [];
-      var existingNos = {};
-      getRoster(cid).forEach(function (s) { existingNos[s.studentNo] = true; });
+      var existingEmails = {};
+      getRoster(cid).forEach(function (s) {
+        if (s.email) existingEmails[String(s.email).toLowerCase()] = true;
+      });
       var seenInBatch = {};
+      var emailTokenRe = /^[^\s@,;，；]+@[^\s@,;，；]+\.[^\s@,;，；]+$/;
 
       for (var i = 0; i < rawLines.length; i++) {
         var line = rawLines[i].trim();
         if (!line) continue;
-        var parts = line.split(/[,，\t\s]+/).filter(Boolean);
-        if (parts.length < 2) {
-          errEl.textContent = "第 " + (i + 1) + " 行格式错误，请使用「学号,姓名」或「学号 姓名」格式";
+        var tokens = line.split(/[,，;；\t\s]+/).filter(Boolean);
+        var emailTokens = [];
+        var nameTokens = [];
+        tokens.forEach(function (tok) {
+          if (emailTokenRe.test(tok)) emailTokens.push(tok);
+          else nameTokens.push(tok);
+        });
+        if (emailTokens.length !== 1) {
+          errEl.textContent = "第 " + (i + 1) + " 行缺少有效邮箱，请按「邮箱,姓名」或每行一个邮箱格式填写";
           errEl.classList.remove("hidden");
           return;
         }
-        var stuNo = parts[0].trim();
-        var stuName = parts.slice(1).join(" ").trim();
-        if (existingNos[stuNo] || seenInBatch[stuNo]) {
-          errEl.textContent = "学号 " + stuNo + " 已存在于班级名单或本次重复";
+        var stuEmail = emailTokens[0].trim();
+        var emailNorm = stuEmail.toLowerCase();
+        var stuName = nameTokens.join(" ").trim();
+        if (existingEmails[emailNorm] || seenInBatch[emailNorm]) {
+          errEl.textContent = "邮箱 " + stuEmail + " 已存在于班级名单或本次重复";
           errEl.classList.remove("hidden");
           return;
         }
-        seenInBatch[stuNo] = true;
-        parsed.push({ studentNo: stuNo, name: stuName });
+        seenInBatch[emailNorm] = true;
+        parsed.push({ email: stuEmail, name: stuName });
       }
 
       if (parsed.length === 0) {
-        errEl.textContent = "请至少输入一名学生的学号与姓名";
+        errEl.textContent = "请至少输入一名学生的邮箱";
         errEl.classList.remove("hidden");
         return;
       }
@@ -5967,9 +5993,8 @@
         roster.push({
           id: "stu_imp_" + Date.now() + "_" + idx + "_" + randomHex(2),
           classId: cls.id,
-          studentNo: p.studentNo,
           name: p.name,
-          email: p.studentNo + "@campus.edu.cn",
+          email: p.email,
           status: "pending_claim",
           claimedAt: null,
           baseQuota: baseQ,
@@ -5996,7 +6021,7 @@
           type: "batch_alloc",
           classId: cls.id,
           className: cls.className,
-          targetSummary: "导入并拨付 " + parsed.length + " 名学生（" + parsed.map(function (x) { return x.name; }).slice(0, 3).join("、") + (parsed.length > 3 ? "等" : "") + "）",
+          targetSummary: "导入并拨付 " + parsed.length + " 名学生（" + parsed.map(function (x) { return x.name || x.email; }).slice(0, 3).join("、") + (parsed.length > 3 ? "等" : "") + "）",
           deltaTokens: -needPool,
           operator: getCurrentTeacher().name,
           note: "从算力总池按 " + fmtNum(baseQ) + "/人实发拨付配额，班级码 " + cls.claimCode
@@ -6094,7 +6119,7 @@
           type: "single_adjust",
           classId: aCls.id,
           className: aCls.className,
-          targetSummary: aStu.name + "（" + aStu.studentNo + "）",
+          targetSummary: getMemberDisplayName(aStu) + "（" + (aStu.email || "") + "）",
           deltaTokens: -delta,
           operator: getCurrentTeacher().name,
           note: "从算力总池增拨配额 +" + fmtNum(delta) + "（调整后总配额 " + fmtNum(newTotal) + "）"
@@ -6105,7 +6130,7 @@
           type: "quota_refund",
           classId: aCls.id,
           className: aCls.className,
-          targetSummary: aStu.name + "（" + aStu.studentNo + " · 调减退回）",
+          targetSummary: getMemberDisplayName(aStu) + "（" + (aStu.email || "") + " · 调减退回）",
           deltaTokens: Math.abs(delta),
           operator: getCurrentTeacher().name,
           note: "调减未消耗配额，差额 +" + fmtNum(Math.abs(delta)) + " 退回算力总池"
@@ -6376,7 +6401,7 @@
         return;
       }
       if (!isValidAuthEmail(identRaw)) {
-        state.studentState.authForm.error = "请使用注册邮箱登录（不支持学号直接登录）";
+        state.studentState.authForm.error = "请输入有效的注册邮箱";
         renderApp();
         return;
       }
@@ -6401,7 +6426,7 @@
           return loadStudentBootstrap();
         }).then(function () {
           var su = getCurrentStudentUser();
-          showToast("欢迎回来，" + (su ? su.name + "（" + su.studentNo + "）" : ""), "success");
+          showToast("欢迎回来，" + (su ? su.name + "（" + (su.email || "") + "）" : ""), "success");
           renderApp();
         }).catch(function (err) {
           state.studentState.authForm.error = err.message || "登录失败";
@@ -6419,7 +6444,7 @@
         }
       });
       if (!foundUser) {
-        state.studentState.authForm.error = "未找到该邮箱对应的学生账号，请先切换「新学生注册」绑定实名学号";
+        state.studentState.authForm.error = "未找到该邮箱对应的学生账号，请先切换「新学生注册」完成注册";
         showToast(state.studentState.authForm.error, "error");
         renderApp();
         return;
@@ -6429,7 +6454,7 @@
       state.studentState.viewMode = "course";
       state.studentState.courseTab = "logs";
       state.studentState.revealedKeyClassIds = {};
-      showToast("欢迎回来，" + foundUser.name + "（" + foundUser.studentNo + "）", "success");
+      showToast("欢迎回来，" + foundUser.name + "（" + (foundUser.email || "") + "）", "success");
       renderApp();
       return;
     }
@@ -6486,7 +6511,6 @@
     }
 
     if (action === "submit-student-register") {
-      var sNo = (document.getElementById("stu-reg-no").value || "").trim();
       var sName = (document.getElementById("stu-reg-name").value || "").trim();
       var sSchool = (document.getElementById("stu-reg-school").value || "").trim();
       var sEmail = (document.getElementById("stu-reg-email").value || "").trim();
@@ -6494,7 +6518,6 @@
       var sEmailCode = sCodeEl ? (sCodeEl.value || "").trim() : "";
       var sPass = (document.getElementById("stu-reg-password").value || "").trim();
 
-      state.studentState.authForm.regNo = sNo;
       state.studentState.authForm.regName = sName;
       state.studentState.authForm.regSchool = sSchool;
       state.studentState.authForm.regEmail = sEmail;
@@ -6502,8 +6525,14 @@
       state.studentState.authForm.regPassword = sPass;
       state.studentState.authForm.error = "";
 
-      if (!sNo || !sName || !sSchool || !sEmail || !sPass) {
-        state.studentState.authForm.error = "请完整填写学号、真实姓名、院系、邮箱与密码";
+      if (!sName || !sSchool || !sEmail || !sPass) {
+        state.studentState.authForm.error = "请完整填写真实姓名、学校与院系、注册邮箱与登录密码";
+        showToast(state.studentState.authForm.error, "error");
+        if (!IS_PROTO_DEBUG) renderApp();
+        return;
+      }
+      if (!isValidAuthEmail(sEmail)) {
+        state.studentState.authForm.error = "请输入有效的注册邮箱";
         showToast(state.studentState.authForm.error, "error");
         if (!IS_PROTO_DEBUG) renderApp();
         return;
@@ -6519,7 +6548,6 @@
         var btnSR = document.getElementById("stu-reg-submit-btn");
         if (btnSR) { btnSR.disabled = true; btnSR.textContent = "注册中..."; }
         var stuRegBody = {
-          studentNo: sNo,
           name: sName,
           school: sSchool,
           email: sEmail,
@@ -6543,7 +6571,7 @@
           state.studentState.revealedKeyClassIds = {};
           return loadStudentBootstrap();
         }).then(function () {
-          showToast("实名注册成功！已绑定学号 " + sNo + "（" + sName + "）", "success");
+          showToast("注册成功！欢迎进入学生算力中心（" + sName + "）", "success");
           renderApp();
         }).catch(function (err) {
           state.studentState.authForm.error = err.message || "注册失败";
@@ -6554,16 +6582,15 @@
       }
 
       var dupStu = (db.studentUsers || []).some(function (u) {
-        return u.studentNo === sNo || u.email.toLowerCase() === sEmail.toLowerCase();
+        return (u.email || "").toLowerCase() === sEmail.toLowerCase();
       });
       if (dupStu) {
-        showToast("该学号或邮箱已被注册绑定，请直接登录", "warn");
+        showToast("该邮箱已被注册，请直接登录", "warn");
         return;
       }
 
       var newSUser = {
         id: "suser_" + Date.now(),
-        studentNo: sNo,
         name: sName,
         email: sEmail,
         school: sSchool,
@@ -6576,7 +6603,7 @@
       state.studentState.viewMode = "course";
       state.studentState.courseTab = "logs";
       state.studentState.revealedKeyClassIds = {};
-      showToast("实名注册成功！已绑定学号 " + sNo + "（" + sName + "）", "success");
+      showToast("注册成功！欢迎进入学生算力中心（" + sName + "）", "success");
       renderApp();
       return;
     }
@@ -6598,7 +6625,7 @@
         return;
       }
       if (!isValidAuthEmail(sResetId)) {
-        state.studentState.authForm.error = "请输入有效的注册邮箱（不支持学号找回）";
+        state.studentState.authForm.error = "请输入有效的注册邮箱";
         showToast(state.studentState.authForm.error, "error");
         renderApp();
         return;

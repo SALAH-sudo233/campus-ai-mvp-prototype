@@ -328,19 +328,19 @@ class TpRelayTests(unittest.TestCase):
             cid = cls_res["cls"]["id"]
             claim_code = cls_res["cls"]["claimCode"]
             _, imp = tp_service.teacher_import_roster(db_fn, lock, t_user, cid, {
-                "rawText": "202409001,甲\n202409002,乙\n202409003,丙", "mode": "zero",
+                "rawText": "s1.fix@hust.edu.cn,甲\ns2.fix@hust.edu.cn,乙\ns3.fix@hust.edu.cn,丙", "mode": "zero",
             })
             m1_id, m2_id, m3_id = [m["id"] for m in imp["members"]]
 
-            def reg_student(no, name, email):
+            def reg_student(name, email):
                 _, r = tp_service.student_register(db_fn, lock, hash_pw, digest_fn, {
-                    "studentNo": no, "name": name, "school": "华中科技大学", "email": email, "password": "pass1234",
+                    "name": name, "school": "华中科技大学", "email": email, "password": "pass1234",
                 })
                 return tp_service.require_tp_user(db_fn, digest_fn, r["token"], expected_role="student")
 
-            s1 = reg_student("202409001", "甲", "s1.fix@hust.edu.cn")
-            s2 = reg_student("202409002", "乙", "s2.fix@hust.edu.cn")
-            s3 = reg_student("202409003", "丙", "s3.fix@hust.edu.cn")
+            s1 = reg_student("甲", "s1.fix@hust.edu.cn")
+            s2 = reg_student("乙", "s2.fix@hust.edu.cn")
+            s3 = reg_student("丙", "s3.fix@hust.edu.cn")
 
             l_no_code, l_no_res = tp_service.student_login(db_fn, lock, hash_pw, digest_fn, {
                 "identity": "202409001", "password": "pass1234",
@@ -360,7 +360,7 @@ class TpRelayTests(unittest.TestCase):
                 "targetBase": 500000, "memberIds": [m1_id],
             })
             self.assertEqual(ba1["updatedCount"], 1)
-            ref1 = tp_service.course_owner_ref_of(cid, "202409001")
+            ref1 = tp_service.course_owner_ref_of(cid, "s1.fix@hust.edu.cn")
             with sqlite3.connect(relay_db) as rconn:
                 rconn.row_factory = sqlite3.Row
                 rk1 = rconn.execute("SELECT state, remaining_quota FROM relay_keys WHERE owner_ref = ?", (ref1,)).fetchone()
@@ -384,7 +384,7 @@ class TpRelayTests(unittest.TestCase):
             })
             _, sc2 = tp_service.student_get_course(db_fn, relay_db, s2, cid)
             self.assertTrue((sc2["member"]["apiKeyMasked"] or "").startswith("sk-"))
-            ref2 = tp_service.course_owner_ref_of(cid, "202409002")
+            ref2 = tp_service.course_owner_ref_of(cid, "s2.fix@hust.edu.cn")
             self.assertEqual(fake.token_by_name(relay.token_name(ref2, "tp-claim:%s:%s" % (cid, m2_id)))["remain_quota"], 500000)
 
             # s3 直接调 reveal_key：自愈并回填 api_key_masked + 返回 sk- 明文
@@ -412,10 +412,10 @@ class TpRelayTests(unittest.TestCase):
             # 4) 暂停成员在卡 pending 时触发 _refresh_member_real_used 自愈必须保持 status=2；
             # 且 local_upstream_status=2, desired_enabled=None 会把上游漂移的 status=1 拉回 2
             _, imp_p = tp_service.teacher_import_roster(db_fn, lock, t_user, cid, {
-                "rawText": "202409004,丁", "mode": "allocate", "perStudentQuota": 200000,
+                "rawText": "s4.fix@hust.edu.cn,丁", "mode": "allocate", "perStudentQuota": 200000,
             })
             m4_id = imp_p["members"][0]["id"]
-            s4 = reg_student("202409004", "丁", "s4.fix@hust.edu.cn")
+            s4 = reg_student("丁", "s4.fix@hust.edu.cn")
             fake.fail_mode = "http_500"
             tp_service.student_claim(db_fn, lock, relay_db, s4, {"claimCode": claim_code})
             fake.fail_mode = None
@@ -424,7 +424,7 @@ class TpRelayTests(unittest.TestCase):
                 "newBaseQuota": 900000000,
             })
             self.assertEqual(code, 409)
-            ref4 = tp_service.course_owner_ref_of(cid, "202409004")
+            ref4 = tp_service.course_owner_ref_of(cid, "s4.fix@hust.edu.cn")
             t4_name = relay.token_name(ref4, "tp-claim:%s:%s" % (cid, m4_id))
             self.assertEqual(fake.token_by_name(t4_name)["status"], 2)
 
@@ -508,23 +508,23 @@ class TpRelayTests(unittest.TestCase):
             ccode = cls_res["cls"]["claimCode"]
 
             _, imp = tp_service.teacher_import_roster(db_fn, lock, t_user, cid, {
-                "rawText": "202407001,一\n202407002,二\n202407003,三", "mode": "allocate", "perStudentQuota": 200000,
+                "rawText": "u1@hust.edu.cn,一\nu2@hust.edu.cn,二\nu3@hust.edu.cn,三", "mode": "allocate", "perStudentQuota": 200000,
             })
             m1_id, m2_id, m3_id = [m["id"] for m in imp["members"]]
             _, imp_z = tp_service.teacher_import_roster(db_fn, lock, t_user, cid, {
-                "rawText": "202407004,四", "mode": "zero",
+                "rawText": "u4@hust.edu.cn,四", "mode": "zero",
             })
             m4_id = imp_z["members"][0]["id"]
 
-            def reg_claim(no, name, email):
+            def reg_claim(name, email):
                 _, r = tp_service.student_register(db_fn, lock, hash_pw, relay.digest, {
-                    "studentNo": no, "name": name, "school": "华中科技大学", "email": email, "password": "pass1234",
+                    "name": name, "school": "华中科技大学", "email": email, "password": "pass1234",
                 })
                 su = tp_service.require_tp_user(db_fn, relay.digest, r["token"], expected_role="student")
                 tp_service.student_claim(db_fn, lock, relay_db, su, {"claimCode": ccode})
 
-            reg_claim("202407001", "一", "u1@hust.edu.cn")
-            reg_claim("202407002", "二", "u2@hust.edu.cn")
+            reg_claim("一", "u1@hust.edu.cn")
+            reg_claim("二", "u2@hust.edu.cn")
 
             _, before_cls = tp_service.teacher_get_class(db_fn, relay_db, t_user, cid)
             before_order = [r["id"] for r in before_cls["roster"]]
@@ -544,10 +544,10 @@ class TpRelayTests(unittest.TestCase):
 
             csv_bytes, _ = tp_service.teacher_export_class_csv(db_fn, t_user, cid)
             csv_text = csv_bytes.decode("utf-8")
-            self.assertIn("202407001,一,已认领活跃,", csv_text)
-            self.assertIn("202407002,二,已暂停,", csv_text)
-            self.assertIn("202407003,三,待认领,", csv_text)
-            self.assertIn("202407004,四,待配发 0 额度,", csv_text)
+            self.assertIn("一,u1@hust.edu.cn,已认领活跃,", csv_text)
+            self.assertIn("二,u2@hust.edu.cn,已暂停,", csv_text)
+            self.assertIn("三,u3@hust.edu.cn,待认领,", csv_text)
+            self.assertIn("四,u4@hust.edu.cn,待配发 0 额度,", csv_text)
             for raw_enum in ("pending_claim", "active", "paused", "archived"):
                 self.assertNotIn(raw_enum, csv_text)
 
@@ -591,6 +591,193 @@ class TpRelayTests(unittest.TestCase):
         )
         with self.assertRaises(ValueError):
             tp_service._normalize_models(["deepseek-chat"])
+
+    def test_email_roster_pure_email_claim_and_legacy_backfill(self):
+        with FakeNewApi() as fake, tempfile.TemporaryDirectory() as tmp, hard_quota_env(
+            fake,
+            DEMO_ALLOW_RESET="1",
+            TP_ENFORCE_ADMISSION="1",
+            TP_REQUIRE_EMAIL_OTP="1",
+            TP_SMTP_SINK_FILE=os.path.join(tmp, "sink.jsonl"),
+        ):
+            sink_path = os.path.join(tmp, "sink.jsonl")
+            relay_db = os.path.join(tmp, "relay.sqlite")
+            main_db = os.path.join(tmp, "main.sqlite")
+            relay.init(relay_db)
+
+            def read_codes():
+                with open(sink_path, "r", encoding="utf-8") as fh:
+                    return [json.loads(line) for line in fh if line.strip()]
+
+            def db_fn():
+                conn = sqlite3.connect(main_db, timeout=15)
+                conn.row_factory = sqlite3.Row
+                conn.isolation_level = None
+                return conn
+
+            # 1) 构造旧库结构（tp_class_members 尚无 student_email 列）验证幂等迁移与回填
+            conn = db_fn()
+            try:
+                conn.execute(
+                    "CREATE TABLE IF NOT EXISTS audit_events ("
+                    "id INTEGER PRIMARY KEY AUTOINCREMENT, actor_user_id TEXT, actor_role TEXT, org_id TEXT, "
+                    "action TEXT, resource_type TEXT, resource_id TEXT, request_id TEXT, metadata_json TEXT, created_at REAL)"
+                )
+                conn.execute(
+                    "CREATE TABLE IF NOT EXISTS login_failures ("
+                    "owner_ref TEXT PRIMARY KEY, failures INTEGER NOT NULL, locked_until REAL NOT NULL, "
+                    "updated_at REAL NOT NULL DEFAULT 0)"
+                )
+                conn.execute(
+                    """CREATE TABLE tp_teachers (
+                        id TEXT PRIMARY KEY, name TEXT NOT NULL, title TEXT NOT NULL DEFAULT '讲师',
+                        school TEXT NOT NULL, email TEXT NOT NULL, email_norm TEXT NOT NULL UNIQUE,
+                        pw_salt TEXT NOT NULL, pw_hash TEXT NOT NULL,
+                        wallet_granted_total INTEGER NOT NULL DEFAULT 0,
+                        created_at REAL NOT NULL, updated_at REAL NOT NULL
+                    )"""
+                )
+                conn.execute(
+                    """CREATE TABLE tp_students (
+                        id TEXT PRIMARY KEY, student_no TEXT NOT NULL UNIQUE,
+                        student_no_norm TEXT NOT NULL UNIQUE, name TEXT NOT NULL,
+                        school TEXT NOT NULL, email TEXT NOT NULL, email_norm TEXT NOT NULL UNIQUE,
+                        pw_salt TEXT NOT NULL, pw_hash TEXT NOT NULL,
+                        created_at REAL NOT NULL, updated_at REAL NOT NULL
+                    )"""
+                )
+                conn.execute(
+                    """CREATE TABLE tp_quota_applications (
+                        id TEXT PRIMARY KEY, teacher_id TEXT NOT NULL, requested_tokens INTEGER NOT NULL,
+                        reason TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending',
+                        review_note TEXT, reviewed_by TEXT, request_id TEXT,
+                        created_at REAL NOT NULL, reviewed_at REAL
+                    )"""
+                )
+                conn.execute(
+                    """CREATE TABLE tp_class_members (
+                        id TEXT PRIMARY KEY, class_id TEXT NOT NULL,
+                        student_no TEXT NOT NULL, student_no_norm TEXT NOT NULL,
+                        student_name TEXT NOT NULL, student_user_id TEXT,
+                        course_owner_ref TEXT NOT NULL UNIQUE,
+                        status TEXT NOT NULL DEFAULT 'pending_claim', pause_reason TEXT,
+                        base_quota INTEGER NOT NULL DEFAULT 0,
+                        reward_quota_total INTEGER NOT NULL DEFAULT 0,
+                        total_quota INTEGER NOT NULL DEFAULT 0,
+                        used_tokens_cached INTEGER NOT NULL DEFAULT 0,
+                        today_used_cached INTEGER NOT NULL DEFAULT 0,
+                        prompt_tokens_cached INTEGER NOT NULL DEFAULT 0,
+                        completion_tokens_cached INTEGER NOT NULL DEFAULT 0,
+                        call_count_cached INTEGER NOT NULL DEFAULT 0,
+                        last_call_at REAL, orig_total_snapshot INTEGER,
+                        reclaimed_quota INTEGER NOT NULL DEFAULT 0,
+                        api_key_masked TEXT, claimed_at REAL,
+                        created_at REAL NOT NULL, updated_at REAL NOT NULL
+                    )"""
+                )
+                now = time.time()
+                conn.execute(
+                    "INSERT INTO tp_students VALUES ('stu_legacy1', '2024001', '2024001', '旧生一', 'HUST', 'Leg1@Hust.edu.cn', 'leg1@hust.edu.cn', 'aa', 'bb', ?, ?)",
+                    (now, now),
+                )
+                conn.execute(
+                    "INSERT INTO tp_students VALUES ('stu_legacy2', '2024002', '2024002', '旧生二', 'HUST', 'Leg2@Hust.edu.cn', 'leg2@hust.edu.cn', 'aa', 'bb', ?, ?)",
+                    (now, now),
+                )
+                conn.execute(
+                    "INSERT INTO tp_class_members (id, class_id, student_no, student_no_norm, student_name, student_user_id, course_owner_ref, status, created_at, updated_at) "
+                    "VALUES ('m_leg1', 'cls_leg', '2024001', '2024001', '旧生一', 'stu_legacy1', 'tpk_legacy_38', 'active', ?, ?)",
+                    (now, now),
+                )
+                conn.execute(
+                    "INSERT INTO tp_class_members (id, class_id, student_no, student_no_norm, student_name, student_user_id, course_owner_ref, status, created_at, updated_at) "
+                    "VALUES ('m_leg2', 'cls_leg', '2024002', '2024002', '旧生二', NULL, 'tpk_legacy_39', 'pending_claim', ?, ?)",
+                    (now, now),
+                )
+                tp_service.ensure_tables(conn)
+                tp_service.ensure_tables(conn)
+                lm1 = conn.execute("SELECT student_email, student_email_norm, course_owner_ref FROM tp_class_members WHERE id = 'm_leg1'").fetchone()
+                lm2 = conn.execute("SELECT student_email, student_email_norm, course_owner_ref FROM tp_class_members WHERE id = 'm_leg2'").fetchone()
+                self.assertEqual((lm1["student_email"], lm1["student_email_norm"], lm1["course_owner_ref"]), ("Leg1@Hust.edu.cn", "leg1@hust.edu.cn", "tpk_legacy_38"))
+                self.assertEqual((lm2["student_email"], lm2["student_email_norm"], lm2["course_owner_ref"]), ("Leg2@Hust.edu.cn", "leg2@hust.edu.cn", "tpk_legacy_39"))
+            finally:
+                conn.close()
+
+            lock = threading.RLock()
+            hash_pw = lambda pw, salt: relay.digest(salt.hex() + ":" + pw)
+
+            # 2) 白名单开教师 + 建班 + 纯邮箱/混合邮箱导入 + 非邮箱拒绝
+            tp_service.admin_add_whitelist(db_fn, lock, {"role": "platform_admin", "user_id": "adm"}, {
+                "email": "t.pure@bjtu.edu.cn", "targetRole": "teacher",
+            })
+            tp_service.auth_send_code(db_fn, lock, {"purpose": "teacher_register", "email": "t.pure@bjtu.edu.cn"})
+            _, t_reg = tp_service.teacher_register(db_fn, lock, hash_pw, relay.digest, {
+                "name": "纯邮箱教师", "title": "教授", "school": "北京交通大学",
+                "email": "t.pure@bjtu.edu.cn", "password": "pass1234", "emailCode": read_codes()[-1]["code"],
+            })
+            t_user = tp_service.require_tp_user(db_fn, relay.digest, t_reg["token"], expected_role="teacher")
+            _, cls_res = tp_service.teacher_create_class(db_fn, lock, t_user, {
+                "courseName": "机器学习", "className": "ML-1",
+                "suggestedPerStudent": 300000, "dailyLimitPerStudent": 100000,
+            })
+            cid, ccode = cls_res["cls"]["id"], cls_res["cls"]["claimCode"]
+
+            with self.assertRaises(ValueError):
+                tp_service.teacher_import_roster(db_fn, lock, t_user, cid, {
+                    "rawText": "202401001,王梓轩", "mode": "allocate", "perStudentQuota": 300000,
+                })
+
+            code, imp = tp_service.teacher_import_roster(db_fn, lock, t_user, cid, {
+                "rawText": "pure_a@163.com\n林思语 pure_b@bjtu.edu.cn\npure_c@qq.com,陈浩",
+                "mode": "allocate", "perStudentQuota": 300000,
+            })
+            self.assertEqual(code, 200, imp)
+            self.assertEqual(imp["members"][0]["email"], "pure_a@163.com")
+            self.assertEqual(imp["members"][0]["name"], "")
+            self.assertEqual(imp["members"][1]["email"], "pure_b@bjtu.edu.cn")
+            self.assertEqual(imp["members"][1]["name"], "林思语")
+
+            # 3) 未导入邮箱注册被 403 拒绝；两名导入学生均无 studentNo 注册成功（不发生 UNIQUE 冲突）
+            code, deny_sc = tp_service.auth_send_code(db_fn, lock, {
+                "purpose": "student_register", "email": "not_in_roster@163.com", "name": "路人",
+            })
+            self.assertEqual(code, 403, deny_sc)
+
+            code, sc_a = tp_service.auth_send_code(db_fn, lock, {
+                "purpose": "student_register", "email": "pure_a@163.com", "name": "王梓轩",
+            })
+            self.assertEqual(code, 200, sc_a)
+            code, reg_a = tp_service.student_register(db_fn, lock, hash_pw, relay.digest, {
+                "name": "王梓轩", "school": "北京交通大学",
+                "email": "pure_a@163.com", "password": "pass1234", "emailCode": read_codes()[-1]["code"],
+            })
+            self.assertEqual(code, 201, reg_a)
+            sa = tp_service.require_tp_user(db_fn, relay.digest, reg_a["token"], expected_role="student")
+
+            code, sc_b = tp_service.auth_send_code(db_fn, lock, {
+                "purpose": "student_register", "email": "pure_b@bjtu.edu.cn", "name": "林思语",
+            })
+            self.assertEqual(code, 200, sc_b)
+            code, reg_b = tp_service.student_register(db_fn, lock, hash_pw, relay.digest, {
+                "name": "林思语", "school": "北京交通大学",
+                "email": "pure_b@bjtu.edu.cn", "password": "pass1234", "emailCode": read_codes()[-1]["code"],
+            })
+            self.assertEqual(code, 201, reg_b)
+
+            # 4) 纯邮箱学生注册后名单姓名已回填，pendingCourses 不泄露 claimCode，错误认领码 404，正确认领码 200
+            _, cls_after = tp_service.teacher_get_class(db_fn, relay_db, t_user, cid)
+            by_em = {r["email"]: r for r in cls_after["roster"]}
+            self.assertEqual(by_em["pure_a@163.com"]["name"], "王梓轩")
+
+            _, boot_a = tp_service.student_bootstrap(db_fn, relay_db, sa)
+            self.assertEqual(len(boot_a["pendingCourses"]), 1)
+            self.assertEqual(boot_a["pendingCourses"][0]["claimCode"], "")
+
+            code, bad_cl = tp_service.student_claim(db_fn, lock, relay_db, sa, {"claimCode": "BAD999"})
+            self.assertEqual(code, 404, bad_cl)
+            code, ok_cl = tp_service.student_claim(db_fn, lock, relay_db, sa, {"claimCode": ccode})
+            self.assertEqual(code, 200, ok_cl)
+            self.assertTrue((ok_cl["initialPlainKey"] or "").startswith("sk-"))
 
 
 if __name__ == "__main__":
