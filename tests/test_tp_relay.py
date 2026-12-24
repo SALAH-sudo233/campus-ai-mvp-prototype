@@ -304,6 +304,11 @@ class TpRelayTests(unittest.TestCase):
                     "id INTEGER PRIMARY KEY AUTOINCREMENT, actor_user_id TEXT, actor_role TEXT, org_id TEXT, "
                     "action TEXT, resource_type TEXT, resource_id TEXT, request_id TEXT, metadata_json TEXT, created_at REAL)"
                 )
+                conn.execute(
+                    "CREATE TABLE IF NOT EXISTS login_failures ("
+                    "owner_ref TEXT PRIMARY KEY, failures INTEGER NOT NULL, locked_until REAL NOT NULL, "
+                    "updated_at REAL NOT NULL DEFAULT 0)"
+                )
                 tp_service.ensure_tables(conn)
             finally:
                 conn.close()
@@ -336,6 +341,15 @@ class TpRelayTests(unittest.TestCase):
             s1 = reg_student("202409001", "甲", "s1.fix@hust.edu.cn")
             s2 = reg_student("202409002", "乙", "s2.fix@hust.edu.cn")
             s3 = reg_student("202409003", "丙", "s3.fix@hust.edu.cn")
+
+            l_no_code, l_no_res = tp_service.student_login(db_fn, lock, hash_pw, digest_fn, {
+                "identity": "202409001", "password": "pass1234",
+            })
+            self.assertEqual(l_no_code, 400, l_no_res)
+            l_em_code, l_em_res = tp_service.student_login(db_fn, lock, hash_pw, digest_fn, {
+                "email": "s1.fix@hust.edu.cn", "password": "pass1234",
+            })
+            self.assertEqual(l_em_code, 200, l_em_res)
 
             # 1) 0 额度认领：POST /api/token/ + POST /key 无 sk- 前缀自动补齐 sk-，再 batch-align 到 500,000
             code, c1 = tp_service.student_claim(db_fn, lock, relay_db, s1, {"claimCode": claim_code})
@@ -470,6 +484,11 @@ class TpRelayTests(unittest.TestCase):
                     "CREATE TABLE IF NOT EXISTS audit_events ("
                     "id INTEGER PRIMARY KEY AUTOINCREMENT, actor_user_id TEXT, actor_role TEXT, org_id TEXT, "
                     "action TEXT, resource_type TEXT, resource_id TEXT, request_id TEXT, metadata_json TEXT, created_at REAL)"
+                )
+                conn.execute(
+                    "CREATE TABLE IF NOT EXISTS login_failures ("
+                    "owner_ref TEXT PRIMARY KEY, failures INTEGER NOT NULL, locked_until REAL NOT NULL, "
+                    "updated_at REAL NOT NULL DEFAULT 0)"
                 )
                 tp_service.ensure_tables(conn)
             finally:

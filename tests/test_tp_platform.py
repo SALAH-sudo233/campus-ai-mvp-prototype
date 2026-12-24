@@ -329,8 +329,13 @@ class TpPlatformTests(unittest.TestCase):
             self.assertEqual(code, 200, me_res)
             self.assertEqual(me_res["role"], "student")
 
-            code, s_login = server.post("/api/tp/v1/student/login", {
+            code, s_login_no = server.post("/api/tp/v1/student/login", {
                 "identity": "202401009", "password": "pass1234",
+            })
+            self.assertEqual(code, 400, s_login_no)
+
+            code, s_login = server.post("/api/tp/v1/student/login", {
+                "email": "cjj@hust.edu.cn", "password": "pass1234",
             })
             self.assertEqual(code, 200, s_login)
             code, _ = server.post("/api/tp/v1/logout", {}, token=s_login["token"])
@@ -710,11 +715,11 @@ class TpPlatformTests(unittest.TestCase):
 
                 code, wl_batch = server.post("/api/tp/v1/admin/whitelist", {
                     "rawText": "helper1@qq.com,张助教,北交大\nvip@163.com,重复跳过",
-                    "targetRole": "teacher",
                 }, token=admin_tok)
                 self.assertEqual(code, 201, wl_batch)
                 self.assertEqual(wl_batch["createdCount"], 1)
                 self.assertEqual(wl_batch["skippedCount"], 1)
+                self.assertEqual(wl_batch["items"][0]["targetRole"], "teacher")
 
                 # 测试 SMTP 发信通道
                 code, smtp_res = server.post("/api/tp/v1/admin/smtp/test", {
@@ -723,17 +728,30 @@ class TpPlatformTests(unittest.TestCase):
                 self.assertEqual(code, 200, smtp_res)
                 self.assertEqual(read_codes()[-1]["purpose"], "smtp_test")
 
-                # 非准入教师被 403 拒绝（且不会触发发信）
+                # 即使 @bjtu.edu.cn 已在 tp_edu_domains 中，未加入 tp_email_whitelist 的教师仍必须被 403 拒绝
                 code, deny_t = server.post("/api/tp/v1/auth/send-code", {
                     "purpose": "teacher_register", "email": "random@gmail.com",
                 })
                 self.assertEqual(code, 403, deny_t)
                 code, deny_sub = server.post("/api/tp/v1/auth/send-code", {
-                    "purpose": "teacher_register", "email": "evil@notbjtu.edu.cn",
+                    "purpose": "teacher_register", "email": "prof@mail.bjtu.edu.cn",
                 })
                 self.assertEqual(code, 403, deny_sub)
+                code, deny_reg = server.post("/api/tp/v1/teacher/register", {
+                    "name": "陈教授", "title": "教授", "school": "北京交通大学",
+                    "email": "prof@mail.bjtu.edu.cn", "password": "pass1234", "emailCode": "000000",
+                })
+                self.assertEqual(code, 403, deny_reg)
 
-                # 高校邮箱子域名（@mail.bjtu.edu.cn）与白名单邮箱（vip@163.com）发码 + 验证码注册
+                # 将 prof@mail.bjtu.edu.cn 加入教师白名单（省略 targetRole 默认为 teacher）后可发码 + 注册
+                code, wl_prof = server.post("/api/tp/v1/admin/whitelist", {
+                    "email": "prof@mail.bjtu.edu.cn",
+                    "presetName": "陈教授", "presetSchool": "北京交通大学",
+                    "customTrialQuota": 6000000,
+                }, token=admin_tok)
+                self.assertEqual(code, 201, wl_prof)
+                self.assertEqual(wl_prof["whitelist"]["targetRole"], "teacher")
+
                 code, sc1 = server.post("/api/tp/v1/auth/send-code", {
                     "purpose": "teacher_register", "email": "prof@mail.bjtu.edu.cn",
                 })
@@ -793,34 +811,72 @@ class TpPlatformTests(unittest.TestCase):
                 }, token=t1_tok)
                 self.assertEqual(code, 200, imp)
 
-                # 学生准入校验：不在名单 -> 403；姓名不符 -> 403；非教育邮箱 -> 403；全部满足 -> 201
+                # 学生准入校验：不在名单 -> 403；姓名不符 -> 403；名单内学生可用非白名单个人邮箱注册 + OTP
                 code, s_deny1 = server.post("/api/tp/v1/auth/send-code", {
                     "purpose": "student_register", "studentNo": "202499999",
-                    "name": "路人", "email": "202499999@bjtu.edu.cn",
+                    "name": "路人", "email": "202499999@163.com",
                 })
                 self.assertEqual(code, 403, s_deny1)
+                code, s_deny1_reg = server.post("/api/tp/v1/student/register", {
+                    "studentNo": "202499999", "name": "路人", "school": "北京交通大学",
+                    "email": "202499999@163.com", "password": "stud1234", "emailCode": "000000",
+                })
+                self.assertEqual(code, 403, s_deny1_reg)
                 code, s_deny2 = server.post("/api/tp/v1/auth/send-code", {
                     "purpose": "student_register", "studentNo": "202401001",
-                    "name": "李华", "email": "202401001@bjtu.edu.cn",
+                    "name": "李华", "email": "roster.stu@163.com",
                 })
                 self.assertEqual(code, 403, s_deny2)
-                code, s_deny3 = server.post("/api/tp/v1/auth/send-code", {
-                    "purpose": "student_register", "studentNo": "202401001",
-                    "name": "李明", "email": "202401001@qq.com",
-                })
-                self.assertEqual(code, 403, s_deny3)
 
                 code, s_sc = server.post("/api/tp/v1/auth/send-code", {
                     "purpose": "student_register", "studentNo": "202401001",
-                    "name": "李明", "email": "202401001@bjtu.edu.cn",
+                    "name": "李明", "email": "roster.stu@163.com",
                 })
                 self.assertEqual(code, 200, s_sc)
                 otp_s = read_codes()[-1]["code"]
                 code, s_reg = server.post("/api/tp/v1/student/register", {
                     "studentNo": "202401001", "name": "李明", "school": "北京交通大学",
-                    "email": "202401001@bjtu.edu.cn", "password": "stud1234", "emailCode": otp_s,
+                    "email": "roster.stu@163.com", "password": "stud1234", "emailCode": otp_s,
                 })
                 self.assertEqual(code, 201, s_reg)
+
+                # 学生登录与重置密码仅允许邮箱：学号登录/发码/重置均返回 400，邮箱均成功 200
+                code, s_no_login = server.post("/api/tp/v1/student/login", {
+                    "identity": "202401001", "password": "stud1234",
+                })
+                self.assertEqual(code, 400, s_no_login)
+                code, s_ok_login = server.post("/api/tp/v1/student/login", {
+                    "email": "roster.stu@163.com", "password": "stud1234",
+                })
+                self.assertEqual(code, 200, s_ok_login)
+                s_old_tok = s_ok_login["token"]
+
+                code, s_rst_no_sc = server.post("/api/tp/v1/auth/send-code", {
+                    "purpose": "student_reset", "identity": "202401001",
+                })
+                self.assertEqual(code, 400, s_rst_no_sc)
+                code, s_rst_no_ok = server.post("/api/tp/v1/auth/reset-password", {
+                    "role": "student", "identity": "202401001",
+                    "emailCode": "000000", "newPassword": "studnew999",
+                })
+                self.assertEqual(code, 400, s_rst_no_ok)
+
+                code, s_rst_sc = server.post("/api/tp/v1/auth/send-code", {
+                    "purpose": "student_reset", "email": "roster.stu@163.com",
+                })
+                self.assertEqual(code, 200, s_rst_sc)
+                otp_s_rst = read_codes()[-1]["code"]
+                code, s_rst_ok = server.post("/api/tp/v1/auth/reset-password", {
+                    "role": "student", "email": "roster.stu@163.com",
+                    "emailCode": otp_s_rst, "newPassword": "studnew999",
+                })
+                self.assertEqual(code, 200, s_rst_ok)
+                code, s_old_me = server.get("/api/tp/v1/me", token=s_old_tok)
+                self.assertEqual(code, 401, s_old_me)
+                code, s_new_login = server.post("/api/tp/v1/student/login", {
+                    "email": "roster.stu@163.com", "password": "studnew999",
+                })
+                self.assertEqual(code, 200, s_new_login)
 
                 # 浣溪后台直接发放与调减额度（含超额调减 409 防护）
                 code, g1 = server.post(f"/api/tp/v1/admin/teachers/{t1_id}/grant-quota", {

@@ -1030,20 +1030,6 @@ def _save_idempotency(conn, scope_key, payload, now):
 # ==============================================================================
 
 def public_config(db_fn=None, headers=None):
-    edu_domains = []
-    if callable(db_fn):
-        conn = db_fn()
-        try:
-            rows = conn.execute(
-                "SELECT domain_suffix, school_name FROM tp_edu_domains WHERE status = 'active' "
-                "ORDER BY school_name ASC, domain_suffix ASC"
-            ).fetchall()
-            edu_domains = [
-                {"domainSuffix": r["domain_suffix"], "schoolName": r["school_name"]}
-                for r in rows
-            ]
-        finally:
-            conn.close()
     return {
         "relayBaseUrl": portal_service.relay_base_url(headers),
         "allowedModels": [m["id"] for m in config.V1_ALLOWED_MODELS],
@@ -1052,7 +1038,7 @@ def public_config(db_fn=None, headers=None):
         "allowDemoSelfApprove": _allow_demo_self_approve(),
         "requireEmailOtp": _require_email_otp(),
         "enforceAdmission": _enforce_admission(),
-        "eduDomains": edu_domains,
+        "eduDomains": [],
     }
 
 
@@ -1232,14 +1218,15 @@ def auth_send_code(db_fn, lock, data, client_ip=""):
         if not name or len(name) > 60:
             return 400, {"error": "请填写真实姓名"}
         if not _valid_email(email_norm):
-            return 400, {"error": "请输入有效的校园邮箱"}
+            return 400, {"error": "请输入有效的注册邮箱"}
     elif purpose == "teacher_reset":
-        email_norm = identity
+        email_norm = str((data or {}).get("email") or (data or {}).get("identity") or "").strip().lower()
         if not _valid_email(email_norm):
             return 400, {"error": "请输入有效的注册教学邮箱"}
     elif purpose == "student_reset":
-        if not identity:
-            return 400, {"error": "请输入注册学号或绑定邮箱"}
+        email_norm = str((data or {}).get("email") or (data or {}).get("identity") or "").strip().lower()
+        if not _valid_email(email_norm):
+            return 400, {"error": "请输入有效的注册邮箱（不支持学号找回）"}
 
     now = time.time()
     otp_id = "tpo_" + secrets.token_hex(8)
@@ -1255,10 +1242,9 @@ def auth_send_code(db_fn, lock, data, client_ip=""):
                     return 409, {"error": "该邮箱已注册，请直接切换登录"}
                 if _enforce_admission():
                     wl = _match_active_whitelist(conn, email_norm, "teacher")
-                    dom = _match_active_edu_domain(conn, email_norm)
-                    if not wl and not dom:
+                    if not wl:
                         conn.execute("ROLLBACK")
-                        return 403, {"error": "当前仅向合作高校教育邮箱或白名单教师开放注册，请联系浣溪管理员添加准入名单"}
+                        return 403, {"error": "该邮箱不在准入白名单中，请联系浣溪管理员添加邮箱白名单后再注册"}
                 recipient = email_raw
             elif purpose == "student_register":
                 if conn.execute(
@@ -1280,11 +1266,6 @@ def auth_send_code(db_fn, lock, data, client_ip=""):
                     if not any(r["student_name"].strip() == name for r in roster_rows):
                         conn.execute("ROLLBACK")
                         return 403, {"error": "学号与真实姓名同任课教师导入的班级名单不一致，请核对后重试"}
-                    wl = _match_active_whitelist(conn, email_norm, "student")
-                    dom = _match_active_edu_domain(conn, email_norm)
-                    if not wl and not dom:
-                        conn.execute("ROLLBACK")
-                        return 403, {"error": "学生注册仅限使用已开通的合作高校教育邮箱"}
                 recipient = email_raw
             elif purpose == "teacher_reset":
                 trow = conn.execute("SELECT * FROM tp_teachers WHERE email_norm = ?", (email_norm,)).fetchone()
@@ -1298,12 +1279,12 @@ def auth_send_code(db_fn, lock, data, client_ip=""):
                 email_norm = trow["email_norm"]
             else:
                 srow = conn.execute(
-                    "SELECT * FROM tp_students WHERE student_no_norm = ? OR email_norm = ?",
-                    (identity, identity),
+                    "SELECT * FROM tp_students WHERE email_norm = ?",
+                    (email_norm,),
                 ).fetchone()
                 if not srow:
                     conn.execute("ROLLBACK")
-                    return 404, {"error": "未找到该学号或邮箱对应的学生账号"}
+                    return 404, {"error": "未找到该邮箱对应的学生账号"}
                 recipient = srow["email"]
                 email_norm = srow["email_norm"]
 
@@ -1379,9 +1360,12 @@ def auth_reset_password(db_fn, lock, hash_password_fn, data):
     role = str((data or {}).get("role") or "").strip().lower()
     if role not in ("teacher", "student"):
         return 400, {"error": "请指定账号角色（teacher 或 student）"}
-    ident = str((data or {}).get("identity") or "").strip().lower()
-    if not ident:
-        return 400, {"error": "请填写注册邮箱或学号"}
+    ident = str((data or {}).get("email") or (data or {}).get("identity") or "").strip().lower()
+    if role == "student":
+        if not _valid_email(ident):
+            return 400, {"error": "请输入有效的注册邮箱（不支持学号找回）"}
+    elif not ident:
+        return 400, {"error": "请填写注册邮箱"}
     new_password = (data or {}).get("newPassword")
     pw_err = _check_password_len(new_password, minimum=MIN_TP_PASSWORD)
     if pw_err:
@@ -1412,12 +1396,12 @@ def auth_reset_password(db_fn, lock, hash_password_fn, data):
                 audit_type = "tp_teacher"
             else:
                 row = conn.execute(
-                    "SELECT * FROM tp_students WHERE student_no_norm = ? OR email_norm = ?",
-                    (ident, ident),
+                    "SELECT * FROM tp_students WHERE email_norm = ?",
+                    (ident,),
                 ).fetchone()
                 if not row:
                     conn.execute("ROLLBACK")
-                    return 404, {"error": "未找到该学号或邮箱对应的学生账号"}
+                    return 404, {"error": "未找到该邮箱对应的学生账号"}
                 purpose = "student_reset"
                 target_email_norm = row["email_norm"]
                 table = "tp_students"
@@ -1581,19 +1565,16 @@ def teacher_register(db_fn, lock, hash_password_fn, token_digest_fn, data):
                 conn.execute("ROLLBACK")
                 return 409, {"error": "该邮箱已注册，请直接切换登录"}
             wl = _match_active_whitelist(conn, email_norm, "teacher")
-            dom = _match_active_edu_domain(conn, email_norm)
-            if _enforce_admission() and not wl and not dom:
+            if _enforce_admission() and not wl:
                 conn.execute("ROLLBACK")
-                return 403, {"error": "当前仅向合作高校教育邮箱或白名单教师开放注册，请联系浣溪管理员添加准入名单"}
+                return 403, {"error": "该邮箱不在准入白名单中，请联系浣溪管理员添加邮箱白名单后再注册"}
             if _require_email_otp():
                 otp_err = _verify_and_consume_otp(conn, "teacher_register", email_norm, email_code, now)
                 if otp_err:
                     return otp_err
 
-            if wl and wl["custom_trial_quota"] is not None:
+            if wl and wl["custom_trial_quota"] is not None and int(wl["custom_trial_quota"]) > 0:
                 trial_quota = int(wl["custom_trial_quota"])
-            elif dom:
-                trial_quota = int(dom["default_trial_quota"])
             else:
                 trial_quota = _default_trial_quota()
 
@@ -1680,7 +1661,7 @@ def student_register(db_fn, lock, hash_password_fn, token_digest_fn, data):
     if not school or len(school) > 100:
         return 400, {"error": "请填写学校与院系"}
     if not _valid_email(email_norm):
-        return 400, {"error": "请输入有效的校园邮箱"}
+        return 400, {"error": "请输入有效的注册邮箱"}
     pw_err = _check_password_len(password)
     if pw_err:
         return 400, {"error": pw_err}
@@ -1700,8 +1681,6 @@ def student_register(db_fn, lock, hash_password_fn, token_digest_fn, data):
             ).fetchone():
                 conn.execute("ROLLBACK")
                 return 409, {"error": "该学号或邮箱已被注册绑定，请直接登录"}
-            wl = _match_active_whitelist(conn, email_norm, "student")
-            dom = _match_active_edu_domain(conn, email_norm)
             if _enforce_admission():
                 roster_rows = conn.execute(
                     "SELECT m.student_name FROM tp_class_members m "
@@ -1715,19 +1694,11 @@ def student_register(db_fn, lock, hash_password_fn, token_digest_fn, data):
                 if not any(r["student_name"].strip() == name for r in roster_rows):
                     conn.execute("ROLLBACK")
                     return 403, {"error": "学号与真实姓名同任课教师导入的班级名单不一致，请核对后重试"}
-                if not wl and not dom:
-                    conn.execute("ROLLBACK")
-                    return 403, {"error": "学生注册仅限使用已开通的合作高校教育邮箱"}
             if _require_email_otp():
                 otp_err = _verify_and_consume_otp(conn, "student_register", email_norm, email_code, now)
                 if otp_err:
                     return otp_err
 
-            if wl:
-                conn.execute(
-                    "UPDATE tp_email_whitelist SET activated_at = COALESCE(activated_at, ?), updated_at = ? WHERE id = ?",
-                    (now, now, wl["id"]),
-                )
             conn.execute(
                 "INSERT INTO tp_students (id, student_no, student_no_norm, name, school, email, email_norm, "
                 "pw_salt, pw_hash, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -1746,10 +1717,12 @@ def student_register(db_fn, lock, hash_password_fn, token_digest_fn, data):
 
 
 def student_login(db_fn, lock, hash_password_fn, token_digest_fn, data):
-    ident = str((data or {}).get("identity") or "").strip().lower()
+    ident = str((data or {}).get("email") or (data or {}).get("identity") or "").strip().lower()
     password = (data or {}).get("password")
     if not ident or not isinstance(password, str) or not password:
-        return 401, {"error": "学号/邮箱或密码错误"}
+        return 401, {"error": "学生邮箱或密码错误"}
+    if not _valid_email(ident):
+        return 400, {"error": "请使用注册邮箱登录（不支持学号登录）"}
     fail_key = "tp_s:" + ident
     now = time.time()
 
@@ -1762,15 +1735,15 @@ def student_login(db_fn, lock, hash_password_fn, token_digest_fn, data):
                 conn.execute("ROLLBACK")
                 return locked
             row = conn.execute(
-                "SELECT * FROM tp_students WHERE student_no_norm = ? OR email_norm = ?",
-                (ident, ident),
+                "SELECT * FROM tp_students WHERE email_norm = ?",
+                (ident,),
             ).fetchone()
             salt = bytes.fromhex(row["pw_salt"]) if row else b"\x00" * 16
             candidate = hash_password_fn(password, salt)
             if not row or not hmac.compare_digest(candidate, row["pw_hash"]):
                 _record_login_failure(conn, fail_key, now)
                 conn.execute("COMMIT")
-                return 401, {"error": "学号/邮箱或密码错误"}
+                return 401, {"error": "学生邮箱或密码错误"}
             conn.execute("DELETE FROM login_failures WHERE owner_ref = ?", (fail_key,))
             token = _new_tp_session(conn, "student", row["id"], token_digest_fn, now, STUDENT_SESSION_SECONDS)
             conn.execute("COMMIT")
@@ -3847,7 +3820,7 @@ def _parse_whitelist_custom_quota(raw_val):
 def admin_add_whitelist(db_fn, lock, principal, data):
     _require_platform_admin(principal)
     data = data or {}
-    target_role = str(data.get("targetRole") or "teacher").strip().lower()
+    target_role = str(data.get("targetRole") or "").strip().lower() or "teacher"
     if target_role not in ("teacher", "student", "both"):
         return 400, {"error": "适用角色只能为 teacher、student 或 both"}
     custom_quota = _parse_whitelist_custom_quota(data.get("customTrialQuota"))
@@ -3985,9 +3958,9 @@ def admin_update_whitelist(db_fn, lock, principal, wl_id, data):
                 ).fetchone():
                     conn.execute("ROLLBACK")
                     return 409, {"error": "该邮箱已在白名单中"}
-            target_role = row["target_role"]
+            target_role = row["target_role"] or "teacher"
             if "targetRole" in data and data.get("targetRole") is not None:
-                target_role = str(data.get("targetRole")).strip().lower()
+                target_role = str(data.get("targetRole") or "").strip().lower() or "teacher"
                 if target_role not in ("teacher", "student", "both"):
                     conn.execute("ROLLBACK")
                     return 400, {"error": "适用角色只能为 teacher、student 或 both"}

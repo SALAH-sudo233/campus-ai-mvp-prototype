@@ -20,10 +20,7 @@
     loginBusy: false,
     smtpBusy: false,
     smtpTestEmail: "",
-    eduSearch: "",
-    eduStatusFilter: "all",
     whitelistSearch: "",
-    whitelistRoleFilter: "all",
     whitelistStatusFilter: "all",
     teacherSearch: "",
     teacherStatusFilter: "all",
@@ -32,6 +29,71 @@
     modal: null,
     modalBusy: false
   };
+
+  var FULL_EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+  var BARE_DOMAIN_SUFFIX_MSG = "请输入完整邮箱地址（如 teacher@bjtu.edu.cn），不支持仅填 @域名后缀";
+
+  function validateFullEmail(rawEmail) {
+    var em = String(rawEmail || "").trim();
+    if (!em) {
+      return { valid: false, isBareSuffix: false, email: "", error: "请输入邮箱地址" };
+    }
+    if (em.charAt(0) === "@") {
+      return { valid: false, isBareSuffix: true, email: em, error: BARE_DOMAIN_SUFFIX_MSG };
+    }
+    if (em.length > 120 || !FULL_EMAIL_RE.test(em)) {
+      return { valid: false, isBareSuffix: false, email: em, error: BARE_DOMAIN_SUFFIX_MSG };
+    }
+    return { valid: true, isBareSuffix: false, email: em, error: "" };
+  }
+
+  function parseBatchWhitelistText(rawText) {
+    var lines = String(rawText || "").split(/\r?\n/);
+    var validItems = [];
+    var invalidItems = [];
+    var seen = {};
+    var duplicateCount = 0;
+    var nonEmptyLines = 0;
+
+    for (var i = 0; i < lines.length; i++) {
+      var line = lines[i].trim();
+      if (!line || line.charAt(0) === "#") continue;
+      nonEmptyLines += 1;
+      var parts = line.split(/[,，\t]+/);
+      var em = (parts[0] || "").trim();
+      var pname = (parts[1] || "").trim();
+      var pschool = (parts[2] || "").trim();
+      var check = validateFullEmail(em);
+      if (!check.valid) {
+        invalidItems.push({
+          lineNo: i + 1,
+          raw: line,
+          email: em,
+          error: check.error
+        });
+        continue;
+      }
+      var norm = check.email.toLowerCase();
+      if (seen[norm]) {
+        duplicateCount += 1;
+        continue;
+      }
+      seen[norm] = true;
+      validItems.push({
+        lineNo: i + 1,
+        email: check.email,
+        presetName: pname,
+        presetSchool: pschool
+      });
+    }
+
+    return {
+      totalLines: nonEmptyLines,
+      validItems: validItems,
+      invalidItems: invalidItems,
+      duplicateCount: duplicateCount
+    };
+  }
 
   /* ========================================================================
      基础工具与格式化
@@ -246,8 +308,6 @@
     var smtp = d.smtpStatus || {};
     return {
       overview: {
-        totalEduDomains: Number(ov.totalEduDomains || 0),
-        activeEduDomains: Number(ov.activeEduDomains || 0),
         totalWhitelist: Number(ov.totalWhitelist || 0),
         totalTeachers: Number(ov.totalTeachers || 0),
         activeTeachers: Number(ov.activeTeachers || 0),
@@ -266,7 +326,6 @@
         fromMasked: smtp.fromMasked || "未配置",
         port: smtp.port || "—"
       },
-      eduDomains: Array.isArray(d.eduDomains) ? d.eduDomains : [],
       whitelist: Array.isArray(d.whitelist) ? d.whitelist : [],
       teachers: Array.isArray(d.teachers) ? d.teachers : [],
       applications: Array.isArray(d.applications) ? d.applications : []
@@ -303,7 +362,7 @@
                   '<h1 class="auth-title">浣溪运营管理后台</h1>' +
                   '<span class="admin-console-tag">总控端</span>' +
                 "</div>" +
-                '<div class="auth-subtitle">课程算力管理平台 · 高校准入、教师授信与扩容审批中心</div>' +
+                '<div class="auth-subtitle">课程算力管理平台 · 教师白名单、算力授信与扩容审批中心</div>' +
               "</div>" +
             "</div>" +
             '<form id="admin-login-form" autocomplete="on">' +
@@ -339,7 +398,7 @@
   function renderSidebar() {
     var data = getData();
     var pendingCount = getPendingApplicationsCount();
-    var admissionCount = data.eduDomains.length + data.whitelist.length;
+    var whitelistCount = data.whitelist.length;
     var teacherCount = data.teachers.length;
     var workbenchUrl = escapeHtml(getWorkbenchUrl());
 
@@ -358,7 +417,7 @@
             '<span class="teacher-profile-name">' + escapeHtml(state.username || "admin") + "</span>" +
             '<span class="teacher-profile-role">平台总控</span>' +
           "</div>" +
-          '<div class="teacher-profile-school">platform_admin · 全局准入与额度管理</div>' +
+          '<div class="teacher-profile-school">platform_admin · 教师白名单与额度管理</div>' +
           '<div class="teacher-profile-trial">' +
             '<span>待审扩容</span>' +
             '<strong class="mono ' + (pendingCount > 0 ? "text-amber" : "text-muted") + '">' + pendingCount + " 笔</strong>" +
@@ -371,8 +430,8 @@
             '<span class="nav-item-label">全局算力大盘</span>' +
           "</button>" +
           '<button type="button" class="nav-item ' + (state.activeNav === "admission" ? "active" : "") + '" data-nav="admission">' +
-            '<span class="nav-item-label">准入名单配置</span>' +
-            '<span class="nav-badge mono">' + admissionCount + "</span>" +
+            '<span class="nav-item-label">邮箱白名单</span>' +
+            '<span class="nav-badge mono">' + whitelistCount + "</span>" +
           "</button>" +
           '<button type="button" class="nav-item ' + (state.activeNav === "teachers" ? "active" : "") + '" data-nav="teachers">' +
             '<span class="nav-item-label">教师台账与发放 Token</span>' +
@@ -442,42 +501,35 @@
       )
       : "";
 
+    var whitelistTotal = data.whitelist.length;
+    var activeWhitelistCount = data.whitelist.filter(function (w) {
+      return w.status !== "disabled";
+    }).length;
+
     var kpiHtml =
       '<div class="admin-kpi-grid">' +
         '<div class="kpi-card">' +
-          '<div class="kpi-label"><span>平台累计授信总额</span><span class="text-xs text-faint">Token</span></div>' +
+          '<div class="kpi-label"><span>累计授信总额</span><span class="text-xs text-faint">算力池</span></div>' +
           '<div class="kpi-value mono">' + escapeHtml(fmtCompact(ov.totalGrantedQuota)) + "</div>" +
-          '<div class="kpi-sub mono">精确值 ' + escapeHtml(fmtNum(ov.totalGrantedQuota)) + "</div>" +
+          '<div class="kpi-sub">可用算力池余量 <span class="mono fw-600 text-emerald">' + escapeHtml(fmtCompact(ov.poolAvailableTotal)) + '</span>（' + escapeHtml(fmtPct(ov.poolAvailableTotal, ov.totalGrantedQuota)) + "）</div>" +
         "</div>" +
 
         '<div class="kpi-card">' +
-          '<div class="kpi-label"><span>在开班级分配占用</span><span class="text-xs text-faint">已划拨</span></div>' +
+          '<div class="kpi-label"><span>在授班级总配额</span><span class="text-xs text-faint">实耗统计</span></div>' +
           '<div class="kpi-value mono text-primary">' + escapeHtml(fmtCompact(ov.activeAllocatedQuota)) + "</div>" +
-          '<div class="kpi-sub">在开班级 <span class="mono fw-600">' + fmtNum(ov.activeClasses) + '</span> 个 · 已归档 <span class="mono">' + fmtNum(ov.archivedClasses) + "</span> 个</div>" +
+          '<div class="kpi-sub">学生真实消耗 <span class="mono fw-600">' + escapeHtml(fmtCompact(ov.totalConsumedTokens)) + '</span> · 今日 <span class="mono fw-600 text-emerald">' + escapeHtml(fmtCompact(ov.todayConsumedTokens)) + "</span></div>" +
         "</div>" +
 
         '<div class="kpi-card">' +
-          '<div class="kpi-label"><span>全平台真实已消耗</span><span class="text-xs text-faint">中继实耗</span></div>' +
-          '<div class="kpi-value mono">' + escapeHtml(fmtCompact(ov.totalConsumedTokens)) + "</div>" +
-          '<div class="kpi-sub">今日消耗 <span class="mono fw-600 text-emerald">' + escapeHtml(fmtCompact(ov.todayConsumedTokens)) + '</span>（' + escapeHtml(fmtNum(ov.todayConsumedTokens)) + "）</div>" +
+          '<div class="kpi-label"><span>注册教师与开课班级</span><span class="text-xs text-faint">平台规模</span></div>' +
+          '<div class="kpi-value mono">' + fmtNum(ov.activeTeachers) + ' <span class="text-sm text-muted fw-500">/ ' + fmtNum(ov.totalTeachers) + " 活跃教师</span></div>" +
+          '<div class="kpi-sub">在开 <span class="mono fw-600">' + fmtNum(ov.activeClasses) + '</span> / 结课 <span class="mono">' + fmtNum(ov.archivedClasses) + '</span> 班 · 已认领学生 <span class="mono fw-600">' + fmtNum(ov.claimedStudents) + "</span> 人</div>" +
         "</div>" +
 
         '<div class="kpi-card">' +
-          '<div class="kpi-label"><span>教师总池待分配余量</span><span class="text-xs text-faint">可发/可调减</span></div>' +
-          '<div class="kpi-value mono text-emerald">' + escapeHtml(fmtCompact(ov.poolAvailableTotal)) + "</div>" +
-          '<div class="kpi-sub">占平台累计授信 <span class="mono fw-600">' + escapeHtml(fmtPct(ov.poolAvailableTotal, ov.totalGrantedQuota)) + "</span></div>" +
-        "</div>" +
-
-        '<div class="kpi-card">' +
-          '<div class="kpi-label"><span>合作高校后缀 & 白名单</span><span class="text-xs text-faint">准入配置</span></div>' +
-          '<div class="kpi-value mono">' + fmtNum(ov.activeEduDomains) + ' <span class="text-sm text-muted fw-500">/ ' + fmtNum(ov.totalEduDomains) + " 后缀</span></div>" +
-          '<div class="kpi-sub">特批个人邮箱白名单 <span class="mono fw-600">' + fmtNum(ov.totalWhitelist) + "</span> 条</div>" +
-        "</div>" +
-
-        '<div class="kpi-card">' +
-          '<div class="kpi-label"><span>注册教师 & 已认领学生</span><span class="text-xs text-faint">平台规模</span></div>' +
-          '<div class="kpi-value mono">' + fmtNum(ov.activeTeachers) + ' <span class="text-sm text-muted fw-500">/ ' + fmtNum(ov.totalTeachers) + " 教师</span></div>" +
-          '<div class="kpi-sub">已认领学生 <span class="mono fw-600">' + fmtNum(ov.claimedStudents) + "</span> 人</div>" +
+          '<div class="kpi-label"><span>教师邮箱白名单</span><span class="text-xs text-faint">准入 & 审批</span></div>' +
+          '<div class="kpi-value mono">' + fmtNum(whitelistTotal) + ' <span class="text-sm text-muted fw-500">条</span></div>' +
+          '<div class="kpi-sub">启用中 <span class="mono fw-600">' + fmtNum(activeWhitelistCount) + '</span> 条 · 待审批扩容 <span class="mono fw-600 ' + (pendingCount > 0 ? "text-amber" : "") + '">' + fmtNum(pendingCount) + "</span> 笔</div>" +
         "</div>" +
       "</div>";
 
@@ -519,32 +571,39 @@
       '<div class="card">' +
         '<div class="card-header">' +
           '<div>' +
-            '<div class="card-title">高频运营快捷入口</div>' +
-            '<div class="card-sub">快速维护合作院校准入与教师算力池</div>' +
+            '<div class="card-title">快捷操作</div>' +
+            '<div class="card-sub">快速维护教师邮箱白名单、发放算力额度与审批扩容</div>' +
           "</div>" +
         "</div>" +
         '<div class="card-padded">' +
           '<div class="quick-actions-list">' +
             '<div class="quick-action-item">' +
               '<div>' +
-                '<div class="quick-action-title">+ 添加高校邮箱后缀</div>' +
-                '<div class="quick-action-desc">开通合作高校教育域名自注册与学生邮箱校验</div>' +
-              "</div>" +
-              '<button type="button" class="btn btn-soft-primary btn-sm" data-action="quick-add-edu">+ 新增后缀</button>' +
-            "</div>" +
-            '<div class="quick-action-item">' +
-              '<div>' +
                 '<div class="quick-action-title">+ 添加白名单邮箱</div>' +
-                '<div class="quick-action-desc">特批无教育邮箱的合作教师或指定学生准入</div>' +
+                '<div class="quick-action-desc">添加完整教师邮箱以开通注册准入与初始试用额度</div>' +
               "</div>" +
-              '<button type="button" class="btn btn-soft-primary btn-sm" data-action="quick-add-whitelist">+ 添加白名单</button>' +
+              '<button type="button" class="btn btn-soft-primary btn-sm" data-action="quick-add-whitelist">+ 添加邮箱</button>' +
             "</div>" +
             '<div class="quick-action-item">' +
               '<div>' +
-                '<div class="quick-action-title">去给教师发放 Token</div>' +
+                '<div class="quick-action-title">批量导入白名单邮箱</div>' +
+                '<div class="quick-action-desc">按行粘贴多个完整邮箱及预设姓名、学校信息一次导入</div>' +
+              "</div>" +
+              '<button type="button" class="btn btn-soft-primary btn-sm" data-action="quick-batch-whitelist">批量导入</button>' +
+            "</div>" +
+            '<div class="quick-action-item">' +
+              '<div>' +
+                '<div class="quick-action-title">给教师发放额度</div>' +
                 '<div class="quick-action-desc">查看教师算力台账，直接增发额度或调减未占用余额</div>' +
               "</div>" +
               '<button type="button" class="btn btn-secondary btn-sm" data-action="quick-goto-teachers">进入台账 →</button>' +
+            "</div>" +
+            '<div class="quick-action-item">' +
+              '<div>' +
+                '<div class="quick-action-title">查看待审批扩容</div>' +
+                '<div class="quick-action-desc">' + (pendingCount > 0 ? ('当前有 <span class="mono fw-600 text-amber">' + pendingCount + "</span> 笔待审申请，审批后立即计入总池") : "审核教师算力扩容申请与历史审批记录") + "</div>" +
+              "</div>" +
+              '<button type="button" class="btn ' + (pendingCount > 0 ? "btn-primary" : "btn-secondary") + ' btn-sm" data-action="goto-pending-apps">审批队列 (' + pendingCount + ")</button>" +
             "</div>" +
           "</div>" +
         "</div>" +
@@ -565,96 +624,14 @@
   }
 
   /* ========================================================================
-     模块 2：准入名单配置 (admission)
+     模块 2：教师邮箱白名单 (admission)
      ======================================================================== */
-  function filterEduDomains() {
-    var list = getData().eduDomains;
-    var q = state.eduSearch.trim().toLowerCase();
-    return list.filter(function (item) {
-      if (state.eduStatusFilter !== "all" && item.status !== state.eduStatusFilter) return false;
-      if (!q) return true;
-      return (
-        String(item.schoolName || "").toLowerCase().indexOf(q) >= 0 ||
-        String(item.domainSuffix || "").toLowerCase().indexOf(q) >= 0 ||
-        String(item.note || "").toLowerCase().indexOf(q) >= 0
-      );
-    });
-  }
-
-  function renderEduDomainTableBody() {
-    var rows = filterEduDomains();
-    if (!rows.length) {
-      return (
-        '<div class="table-empty">' +
-          (getData().eduDomains.length
-            ? "未找到匹配的高校邮箱后缀，请调整筛选条件。"
-            : "暂无合作高校教育邮箱后缀，点击右上角「+ 新增高校后缀」开始配置。") +
-        "</div>"
-      );
-    }
-
-    var trs = rows.map(function (item) {
-      var isActive = item.status === "active";
-      var statusPill = isActive
-        ? '<span class="status-pill is-active">启用</span>'
-        : '<span class="status-pill is-paused">已停用</span>';
-      var toggleLabel = isActive ? "停用" : "启用";
-      var toggleCls = isActive ? "btn-danger-outline" : "btn-soft-success";
-
-      return (
-        "<tr>" +
-          '<td><div class="td-main">' + escapeHtml(item.schoolName) + "</div></td>" +
-          '<td><span class="mono fw-600 text-ink">' + escapeHtml(item.domainSuffix) + "</span></td>" +
-          '<td>' +
-            '<span class="mono fw-600">' + escapeHtml(fmtCompact(item.defaultTrialQuota)) + "</span>" +
-            '<div class="td-sub mono">' + escapeHtml(fmtNum(item.defaultTrialQuota)) + " Token</div>" +
-          "</td>" +
-          '<td class="col-nowrap">' +
-            '<span class="mono">教师 ' + fmtNum(item.teacherCount) + "</span>" +
-            ' <span class="text-faint">·</span> ' +
-            '<span class="mono">学生 ' + fmtNum(item.studentCount) + "</span>" +
-          "</td>" +
-          '<td class="col-status">' + statusPill + "</td>" +
-          '<td><div class="app-reason-cell text-muted">' + (item.note ? escapeHtml(item.note) : "—") + "</div></td>" +
-          '<td class="col-actions">' +
-            '<div class="row-actions">' +
-              '<button type="button" class="btn btn-secondary btn-xs" data-action="edit-edu-domain" data-id="' + escapeHtml(item.id) + '">编辑</button>' +
-              '<button type="button" class="btn ' + toggleCls + ' btn-xs" data-action="toggle-edu-domain" data-id="' + escapeHtml(item.id) + '">' + toggleLabel + "</button>" +
-              '<button type="button" class="btn btn-danger-ghost btn-xs" data-action="delete-edu-domain" data-id="' + escapeHtml(item.id) + '">删除</button>' +
-            "</div>" +
-          "</td>" +
-        "</tr>"
-      );
-    }).join("");
-
-    return (
-      '<div class="table-scroll">' +
-        '<table class="data-table">' +
-          "<thead>" +
-            "<tr>" +
-              "<th>高校名称</th>" +
-              "<th>教育邮箱后缀</th>" +
-              "<th>新教师默认初始额度</th>" +
-              "<th>已注册师生数</th>" +
-              "<th>状态</th>" +
-              "<th>备注</th>" +
-              '<th class="col-actions">操作</th>' +
-            "</tr>" +
-          "</thead>" +
-          "<tbody>" + trs + "</tbody>" +
-        "</table>" +
-      "</div>"
-    );
-  }
-
   function filterWhitelist() {
     var list = getData().whitelist;
     var q = state.whitelistSearch.trim().toLowerCase();
     return list.filter(function (item) {
-      if (state.whitelistRoleFilter !== "all" && item.targetRole !== state.whitelistRoleFilter) return false;
+      if (state.whitelistStatusFilter === "active" && item.status === "disabled") return false;
       if (state.whitelistStatusFilter === "disabled" && item.status !== "disabled") return false;
-      if (state.whitelistStatusFilter === "registered" && !(item.status !== "disabled" && item.isRegistered)) return false;
-      if (state.whitelistStatusFilter === "pending" && !(item.status !== "disabled" && !item.isRegistered)) return false;
       if (!q) return true;
       return (
         String(item.email || "").toLowerCase().indexOf(q) >= 0 ||
@@ -665,41 +642,39 @@
     });
   }
 
-  function roleLabelHtml(role) {
-    if (role === "teacher") return '<span class="status-pill is-info">教师</span>';
-    if (role === "student") return '<span class="status-pill is-active">学生</span>';
-    return '<span class="status-pill is-pending">通用</span>';
-  }
-
   function renderWhitelistTableBody() {
     var rows = filterWhitelist();
     if (!rows.length) {
       return (
         '<div class="table-empty">' +
           (getData().whitelist.length
-            ? "未找到匹配的白名单邮箱记录，请调整搜索或筛选条件。"
-            : "暂无特批个人邮箱白名单，可通过「+ 单个添加白名单」或「+ 批量粘贴导入」添加。") +
+            ? "未找到匹配的教师白名单邮箱记录，请调整搜索或状态筛选条件。"
+            : "暂无教师邮箱白名单，点击右上角「+ 添加白名单邮箱」或「批量导入邮箱」开始配置。") +
         "</div>"
       );
     }
 
     var trs = rows.map(function (item) {
       var isDisabled = item.status === "disabled";
-      var regStatusHtml = isDisabled
+      var regStatusHtml = item.isRegistered
+        ? '<span class="status-pill is-active">已注册激活</span>' +
+          (item.activatedAt ? '<div class="td-sub mono">' + escapeHtml(fmtTime(item.activatedAt)) + "</div>" : "")
+        : '<span class="status-pill is-pending">待注册</span>';
+
+      var accessStatusHtml = isDisabled
         ? '<span class="status-pill is-paused">已停用</span>'
-        : item.isRegistered
-          ? '<span class="status-pill is-active">已激活</span>' +
-            (item.activatedAt ? '<div class="td-sub mono">' + escapeHtml(fmtTime(item.activatedAt)) + "</div>" : "")
-          : '<span class="status-pill is-pending">待注册</span>';
+        : '<span class="status-pill is-active">启用中</span>';
 
       var metaParts = [];
       if (item.presetName) metaParts.push(item.presetName);
       if (item.presetSchool) metaParts.push(item.presetSchool);
       var metaMain = metaParts.length ? metaParts.join(" · ") : "—";
 
-      var quotaHtml = item.customTrialQuota !== null && item.customTrialQuota !== undefined && item.customTrialQuota !== ""
-        ? '<span class="mono fw-600 text-primary">' + escapeHtml(fmtCompact(item.customTrialQuota)) + '</span><div class="td-sub mono">' + escapeHtml(fmtNum(item.customTrialQuota)) + "</div>"
-        : '<span class="text-muted">跟随默认</span>';
+      var customQuota = Number(item.customTrialQuota);
+      var hasCustomQuota = item.customTrialQuota !== null && item.customTrialQuota !== undefined && item.customTrialQuota !== "" && !isNaN(customQuota) && customQuota > 0;
+      var quotaHtml = hasCustomQuota
+        ? '<span class="mono fw-600 text-primary">' + escapeHtml(fmtCompact(customQuota)) + '</span><div class="td-sub mono">' + escapeHtml(fmtNum(customQuota)) + " Token</div>"
+        : '<span class="text-muted">默认（500 万）</span>';
 
       var toggleLabel = isDisabled ? "启用" : "停用";
       var toggleCls = isDisabled ? "btn-soft-success" : "btn-danger-outline";
@@ -707,18 +682,18 @@
       return (
         "<tr>" +
           '<td><span class="mono fw-600 text-ink">' + escapeHtml(item.email) + "</span></td>" +
-          '<td class="col-nowrap">' + roleLabelHtml(item.targetRole) + "</td>" +
           "<td>" +
             '<div class="td-main">' + escapeHtml(metaMain) + "</div>" +
             (item.note ? '<div class="td-sub">' + escapeHtml(item.note) + "</div>" : "") +
           "</td>" +
           "<td>" + quotaHtml + "</td>" +
           '<td class="col-status">' + regStatusHtml + "</td>" +
+          '<td class="col-status">' + accessStatusHtml + "</td>" +
           '<td class="col-actions">' +
             '<div class="row-actions">' +
               '<button type="button" class="btn btn-secondary btn-xs" data-action="edit-whitelist" data-id="' + escapeHtml(item.id) + '">编辑</button>' +
               '<button type="button" class="btn ' + toggleCls + ' btn-xs" data-action="toggle-whitelist" data-id="' + escapeHtml(item.id) + '">' + toggleLabel + "</button>" +
-              '<button type="button" class="btn btn-danger-ghost btn-xs" data-action="delete-whitelist" data-id="' + escapeHtml(item.id) + '">移除</button>' +
+              '<button type="button" class="btn btn-danger-ghost btn-xs" data-action="delete-whitelist" data-id="' + escapeHtml(item.id) + '">删除</button>' +
             "</div>" +
           "</td>" +
         "</tr>"
@@ -730,11 +705,11 @@
         '<table class="data-table">' +
           "<thead>" +
             "<tr>" +
-              "<th>邮箱地址</th>" +
-              "<th>适用角色</th>" +
-              "<th>姓名与学校备注</th>" +
-              "<th>预设教师初始额度</th>" +
-              "<th>注册激活状态</th>" +
+              "<th>白名单邮箱</th>" +
+              "<th>教师信息 / 备注</th>" +
+              "<th>初始试用额度</th>" +
+              "<th>注册状态</th>" +
+              "<th>准入状态</th>" +
               '<th class="col-actions">操作</th>' +
             "</tr>" +
           "</thead>" +
@@ -745,71 +720,32 @@
   }
 
   function renderAdmissionPage() {
-    var data = getData();
     return (
       renderPageHeader(
-        "准入名单配置",
-        "管理合作高校教育邮箱后缀与特批个人邮箱白名单，控制平台注册准入与初始授信额度"
+        "教师邮箱白名单",
+        "统一维护可注册教师账号的完整邮箱白名单与预设初始试用额度"
       ) +
-
-      /* A. 合作高校教育邮箱后缀 */
-      '<div class="admin-section-block">' +
-        '<div class="section-header" style="margin-top:0;">' +
-          '<div>' +
-            '<div class="section-title">A. 合作高校教育邮箱后缀</div>' +
-            '<div class="section-sub">供教师自注册及学生教育邮箱校验（支持主域名及下级子域名，如 stu@mail.bjtu.edu.cn 自动匹配 @bjtu.edu.cn）</div>' +
-          "</div>" +
-        "</div>" +
-        '<div class="section-toolbar">' +
-          '<div class="toolbar-left">' +
-            '<div class="search-input-wrap search-input-wide">' +
-              '<input type="search" id="edu-search-input" class="form-input search-input" placeholder="搜索高校名称或后缀..." value="' + escapeHtml(state.eduSearch) + '">' +
-            "</div>" +
-            '<div class="filter-pills">' +
-              '<button type="button" class="filter-pill ' + (state.eduStatusFilter === "all" ? "active" : "") + '" data-action="edu-filter" data-val="all">全部 <span class="mono">(' + data.eduDomains.length + ")</span></button>" +
-              '<button type="button" class="filter-pill ' + (state.eduStatusFilter === "active" ? "active" : "") + '" data-action="edu-filter" data-val="active">启用</button>' +
-              '<button type="button" class="filter-pill ' + (state.eduStatusFilter === "disabled" ? "active" : "") + '" data-action="edu-filter" data-val="disabled">已停用</button>' +
-            "</div>" +
-          "</div>" +
-          '<div class="toolbar-right">' +
-            '<button type="button" class="btn btn-primary btn-sm" data-action="open-add-edu">+ 新增高校后缀</button>' +
-          "</div>" +
-        "</div>" +
-        '<div class="table-card" id="edu-table-wrap">' + renderEduDomainTableBody() + "</div>" +
+      '<div class="notice-banner is-info" style="line-height:1.55;">' +
+        "仅限加入白名单的邮箱可注册教师账号（支持教育邮箱或 163/QQ/企业邮箱等任意完整邮箱地址）；学生端仅校验任课教师导入的班级名单 + 邮箱验证码，无需在此逐个添加学生邮箱。" +
       "</div>" +
-
-      /* B. 特批个人邮箱白名单 */
-      '<div class="admin-section-block">' +
-        '<div class="section-header">' +
-          '<div>' +
-            '<div class="section-title">B. 特批个人邮箱白名单</div>' +
-            '<div class="section-sub">供无教育邮箱的合作教师或特批学生准入，可单独预设教师初始算力额度</div>' +
-          "</div>" +
-        "</div>" +
-        '<div class="section-toolbar">' +
+      '<div class="table-card">' +
+        '<div class="whitelist-card-toolbar">' +
           '<div class="toolbar-left">' +
             '<div class="search-input-wrap search-input-wide">' +
               '<input type="search" id="whitelist-search-input" class="form-input search-input" placeholder="搜索邮箱、姓名、学校或备注..." value="' + escapeHtml(state.whitelistSearch) + '">' +
             "</div>" +
-            '<select id="whitelist-role-filter" class="form-select" aria-label="适用角色筛选">' +
-              '<option value="all"' + (state.whitelistRoleFilter === "all" ? " selected" : "") + ">全部角色</option>" +
-              '<option value="teacher"' + (state.whitelistRoleFilter === "teacher" ? " selected" : "") + ">仅限教师</option>" +
-              '<option value="student"' + (state.whitelistRoleFilter === "student" ? " selected" : "") + ">仅限学生</option>" +
-              '<option value="both"' + (state.whitelistRoleFilter === "both" ? " selected" : "") + ">教师/学生通用</option>" +
-            "</select>" +
-            '<select id="whitelist-status-filter" class="form-select" aria-label="激活状态筛选">' +
+            '<select id="whitelist-status-filter" class="form-select toolbar-select" aria-label="准入状态筛选">' +
               '<option value="all"' + (state.whitelistStatusFilter === "all" ? " selected" : "") + ">全部状态</option>" +
-              '<option value="registered"' + (state.whitelistStatusFilter === "registered" ? " selected" : "") + ">已激活</option>" +
-              '<option value="pending"' + (state.whitelistStatusFilter === "pending" ? " selected" : "") + ">待注册</option>" +
+              '<option value="active"' + (state.whitelistStatusFilter === "active" ? " selected" : "") + ">启用中</option>" +
               '<option value="disabled"' + (state.whitelistStatusFilter === "disabled" ? " selected" : "") + ">已停用</option>" +
             "</select>" +
           "</div>" +
           '<div class="toolbar-right">' +
-            '<button type="button" class="btn btn-secondary btn-sm" data-action="open-batch-whitelist">+ 批量粘贴导入</button>' +
-            '<button type="button" class="btn btn-primary btn-sm" data-action="open-add-whitelist">+ 单个添加白名单</button>' +
+            '<button type="button" class="btn btn-secondary btn-sm" data-action="open-batch-whitelist">批量导入邮箱</button>' +
+            '<button type="button" class="btn btn-primary btn-sm" data-action="open-add-whitelist">+ 添加白名单邮箱</button>' +
           "</div>" +
         "</div>" +
-        '<div class="table-card" id="whitelist-table-wrap">' + renderWhitelistTableBody() + "</div>" +
+        '<div id="whitelist-table-wrap">' + renderWhitelistTableBody() + "</div>" +
       "</div>"
     );
   }
@@ -1076,135 +1012,57 @@
     renderModal();
   }
 
-  function buildEduDomainModal(m) {
-    var isEdit = m.mode === "edit";
-    var title = isEdit ? "编辑合作高校邮箱后缀" : "新增合作高校邮箱后缀";
-    var item = m.item || {};
-    var defQuota = item.defaultTrialQuota !== undefined ? item.defaultTrialQuota : 5000000;
-
-    return (
-      '<div class="modal-panel modal-md">' +
-        '<div class="modal-header">' +
-          '<h3 class="modal-title">' + escapeHtml(title) + "</h3>" +
-          '<button type="button" class="modal-close" data-action="close-modal" aria-label="关闭">×</button>' +
-        "</div>" +
-        '<form id="edu-domain-form">' +
-          '<div class="modal-body">' +
-            '<div class="form-field">' +
-              '<label class="form-label" for="edu-school-name">高校名称 <span class="required-mark">*</span></label>' +
-              '<input type="text" id="edu-school-name" class="form-input" placeholder="例如：北京交通大学" value="' + escapeHtml(item.schoolName || "") + '" required>' +
-            "</div>" +
-            '<div class="form-field">' +
-              '<label class="form-label" for="edu-domain-suffix">教育邮箱后缀 <span class="required-mark">*</span></label>' +
-              '<input type="text" id="edu-domain-suffix" class="form-input mono" placeholder="例如：@bjtu.edu.cn" value="' + escapeHtml(item.domainSuffix || "") + '" required>' +
-              '<div class="form-hint">须以 @ 开头且包含二级及以上域名（如 @bjtu.edu.cn），支持自动匹配下级邮件子域。</div>' +
-            "</div>" +
-            '<div class="form-field">' +
-              '<label class="form-label" for="edu-default-quota">新教师默认初始额度（Token） <span class="required-mark">*</span></label>' +
-              '<input type="number" id="edu-default-quota" class="form-input mono" min="0" step="100000" value="' + escapeHtml(String(defQuota)) + '" required>' +
-              '<div class="preset-chips">' +
-                '<button type="button" class="preset-chip" data-fill-input="edu-default-quota" data-val="2000000">200 万</button>' +
-                '<button type="button" class="preset-chip" data-fill-input="edu-default-quota" data-val="5000000">500 万</button>' +
-                '<button type="button" class="preset-chip" data-fill-input="edu-default-quota" data-val="10000000">1,000 万</button>' +
-                '<button type="button" class="preset-chip" data-fill-input="edu-default-quota" data-val="20000000">2,000 万</button>' +
-              "</div>" +
-            "</div>" +
-            (isEdit
-              ? (
-                '<div class="form-field">' +
-                  '<label class="form-label" for="edu-status">准入状态</label>' +
-                  '<select id="edu-status" class="form-select">' +
-                    '<option value="active"' + (item.status === "active" ? " selected" : "") + ">启用（允许新注册与学生校验）</option>" +
-                    '<option value="disabled"' + (item.status === "disabled" ? " selected" : "") + ">停用（暂不允许新用户通过该后缀注册）</option>" +
-                  "</select>" +
-                "</div>"
-              )
-              : "") +
-            '<div class="form-field">' +
-              '<label class="form-label" for="edu-note">备注说明</label>' +
-              '<input type="text" id="edu-note" class="form-input" placeholder="例如：计算机学院合作试点" value="' + escapeHtml(item.note || "") + '">' +
-            "</div>" +
-          "</div>" +
-          '<div class="modal-footer">' +
-            '<button type="button" class="btn btn-secondary" data-action="close-modal">取消</button>' +
-            '<button type="submit" class="btn btn-primary" ' + (state.modalBusy ? "disabled" : "") + '>' +
-              (state.modalBusy ? "保存中..." : (isEdit ? "保存修改" : "确认新增")) +
-            "</button>" +
-          "</div>" +
-        "</form>" +
-      "</div>"
-    );
-  }
-
-  function buildDeleteEduModal(m) {
-    var item = m.item;
-    return (
-      '<div class="modal-panel modal-sm">' +
-        '<div class="modal-header">' +
-          '<h3 class="modal-title">确认删除高校邮箱后缀</h3>' +
-          '<button type="button" class="modal-close" data-action="close-modal" aria-label="关闭">×</button>' +
-        "</div>" +
-        '<div class="modal-body">' +
-          '<p style="font-size:13.5px;line-height:1.6;">确定删除高校 <strong>' + escapeHtml(item.schoolName) + '</strong> 的邮箱后缀 <span class="mono fw-700">' + escapeHtml(item.domainSuffix) + "</span> 吗？</p>" +
-          '<p class="text-muted text-xs" style="margin-top:8px;line-height:1.5;">删除后将不再允许使用该邮箱后缀新注册教师或学生账号；已注册账号不受影响。</p>' +
-        "</div>" +
-        '<div class="modal-footer">' +
-          '<button type="button" class="btn btn-secondary" data-action="close-modal">取消</button>' +
-          '<button type="button" class="btn btn-danger" data-action="confirm-delete-edu" data-id="' + escapeHtml(item.id) + '" ' + (state.modalBusy ? "disabled" : "") + '>' +
-            (state.modalBusy ? "删除中..." : "确认删除") +
-          "</button>" +
-        "</div>" +
-      "</div>"
-    );
-  }
-
   function buildWhitelistModal(m) {
     var isEdit = m.mode === "edit";
     var item = m.item || {};
-    var quotaVal = item.customTrialQuota !== null && item.customTrialQuota !== undefined ? String(item.customTrialQuota) : "";
+    var customQuotaNum = Number(item.customTrialQuota);
+    var quotaVal = item.customTrialQuota !== null && item.customTrialQuota !== undefined && item.customTrialQuota !== "" && !isNaN(customQuotaNum) && customQuotaNum > 0
+      ? String(customQuotaNum)
+      : "";
+    var errHtml = m.validationError
+      ? '<div class="inline-error-box">' + escapeHtml(m.validationError) + "</div>"
+      : "";
 
     return (
       '<div class="modal-panel modal-md">' +
         '<div class="modal-header">' +
-          '<h3 class="modal-title">' + (isEdit ? "编辑白名单邮箱" : "单个添加白名单邮箱") + "</h3>" +
+          '<h3 class="modal-title">' + (isEdit ? "编辑白名单邮箱" : "添加白名单邮箱") + "</h3>" +
           '<button type="button" class="modal-close" data-action="close-modal" aria-label="关闭">×</button>' +
         "</div>" +
-        '<form id="whitelist-single-form">' +
+        '<form id="whitelist-single-form" novalidate>' +
           '<div class="modal-body">' +
             '<div class="form-field">' +
-              '<label class="form-label" for="wl-email">邮箱地址 <span class="required-mark">*</span></label>' +
-              '<input type="email" id="wl-email" class="form-input mono" placeholder="例如：teacher.vip@163.com" value="' + escapeHtml(item.email || "") + '" required>' +
+              '<label class="form-label" for="wl-email">教师白名单邮箱 <span class="required-mark">*</span></label>' +
+              '<input type="text" inputmode="email" id="wl-email" class="form-input mono" placeholder="例如：teacher@bjtu.edu.cn 或 prof.li@163.com" value="' + escapeHtml(item.email || "") + '" required>' +
+              '<div class="form-hint">须填写完整邮箱地址（支持教育邮箱及 163/QQ/企业邮箱），不支持仅填 @域名后缀。</div>' +
+              '<div id="wl-single-email-error">' + errHtml + "</div>" +
             "</div>" +
-            '<div class="form-row-2">' +
-              '<div class="form-field">' +
-                '<label class="form-label" for="wl-role">适用角色 <span class="required-mark">*</span></label>' +
-                '<select id="wl-role" class="form-select">' +
-                  '<option value="teacher"' + ((item.targetRole || "teacher") === "teacher" ? " selected" : "") + ">教师 (teacher)</option>" +
-                  '<option value="student"' + (item.targetRole === "student" ? " selected" : "") + ">学生 (student)</option>" +
-                  '<option value="both"' + (item.targetRole === "both" ? " selected" : "") + ">通用 (both)</option>" +
-                "</select>" +
-              "</div>" +
-              '<div class="form-field">' +
-                '<label class="form-label" for="wl-quota">预设教师初始额度（留空跟随默认）</label>' +
-                '<input type="number" id="wl-quota" class="form-input mono" min="0" step="100000" placeholder="留空表示跟随平台默认" value="' + escapeHtml(quotaVal) + '">' +
+            '<div class="form-field">' +
+              '<label class="form-label" for="wl-quota">初始试用额度（Token，留空默认 500 万）</label>' +
+              '<input type="number" id="wl-quota" class="form-input mono" min="0" step="100000" placeholder="留空默认发放 500 万 Token" value="' + escapeHtml(quotaVal) + '">' +
+              '<div class="preset-chips">' +
+                '<button type="button" class="preset-chip" data-fill-input="wl-quota" data-val="">默认（500 万）</button>' +
+                '<button type="button" class="preset-chip" data-fill-input="wl-quota" data-val="5000000">500 万</button>' +
+                '<button type="button" class="preset-chip" data-fill-input="wl-quota" data-val="10000000">1,000 万</button>' +
+                '<button type="button" class="preset-chip" data-fill-input="wl-quota" data-val="20000000">2,000 万</button>' +
               "</div>" +
             "</div>" +
             '<div class="form-row-2">' +
               '<div class="form-field">' +
-                '<label class="form-label" for="wl-name">预设姓名</label>' +
+                '<label class="form-label" for="wl-name">教师姓名</label>' +
                 '<input type="text" id="wl-name" class="form-input" placeholder="例如：张敏" value="' + escapeHtml(item.presetName || "") + '">' +
               "</div>" +
               '<div class="form-field">' +
-                '<label class="form-label" for="wl-school">预设学校 / 单位</label>' +
-                '<input type="text" id="wl-school" class="form-input" placeholder="例如：华中科技大学" value="' + escapeHtml(item.presetSchool || "") + '">' +
+                '<label class="form-label" for="wl-school">所属学校 / 单位</label>' +
+                '<input type="text" id="wl-school" class="form-input" placeholder="例如：北京交通大学" value="' + escapeHtml(item.presetSchool || "") + '">' +
               "</div>" +
             "</div>" +
             (isEdit
               ? (
                 '<div class="form-field">' +
-                  '<label class="form-label" for="wl-status">白名单状态</label>' +
+                  '<label class="form-label" for="wl-status">准入状态</label>' +
                   '<select id="wl-status" class="form-select">' +
-                    '<option value="active"' + (item.status === "active" ? " selected" : "") + ">启用</option>" +
+                    '<option value="active"' + (item.status !== "disabled" ? " selected" : "") + ">启用中</option>" +
                     '<option value="disabled"' + (item.status === "disabled" ? " selected" : "") + ">已停用</option>" +
                   "</select>" +
                 "</div>"
@@ -1212,7 +1070,7 @@
               : "") +
             '<div class="form-field">' +
               '<label class="form-label" for="wl-note">备注</label>' +
-              '<input type="text" id="wl-note" class="form-input" placeholder="例如：特邀外校企业导师" value="' + escapeHtml(item.note || "") + '">' +
+              '<input type="text" id="wl-note" class="form-input" placeholder="例如：人工智能通识课授课教师" value="' + escapeHtml(item.note || "") + '">' +
             "</div>" +
           "</div>" +
           '<div class="modal-footer">' +
@@ -1226,38 +1084,94 @@
     );
   }
 
-  function buildBatchWhitelistModal() {
+  function renderBatchWhitelistPreviewHtml(rawText) {
+    var parsed = parseBatchWhitelistText(rawText);
+    if (!parsed.totalLines) {
+      return (
+        '<div class="batch-preview-box">' +
+          '<div class="batch-preview-head"><span class="text-muted">导入预览</span><span class="text-xs text-faint">等待输入完整邮箱</span></div>' +
+        "</div>"
+      );
+    }
+
+    var errBanner = "";
+    if (parsed.invalidItems.length) {
+      var errRows = parsed.invalidItems.slice(0, 5).map(function (bad) {
+        return (
+          '<li class="batch-preview-item is-invalid">' +
+            '<span class="mono">第 ' + bad.lineNo + ' 行：' + escapeHtml(bad.email || bad.raw) + "</span>" +
+            '<span>' + escapeHtml(bad.error) + "</span>" +
+          "</li>"
+        );
+      }).join("");
+      var moreErr = parsed.invalidItems.length > 5
+        ? '<div class="td-sub" style="color:var(--rose);">另有 ' + (parsed.invalidItems.length - 5) + " 条格式错误未展开</div>"
+        : "";
+      errBanner =
+        '<div class="inline-error-box" style="margin-top:10px;">' +
+          '<div><strong>发现 ' + parsed.invalidItems.length + ' 行格式无效</strong>：' + escapeHtml(BARE_DOMAIN_SUFFIX_MSG) + "</div>" +
+          '<ul class="batch-preview-list">' + errRows + "</ul>" +
+          moreErr +
+        "</div>";
+    }
+
+    var validRows = parsed.validItems.slice(0, 6).map(function (ok) {
+      var meta = [ok.presetName, ok.presetSchool].filter(Boolean).join(" · ");
+      return (
+        '<li class="batch-preview-item">' +
+          '<span class="mono fw-600 text-ink">' + escapeHtml(ok.email) + "</span>" +
+          '<span class="text-muted">' + escapeHtml(meta || "教师") + "</span>" +
+        "</li>"
+      );
+    }).join("");
+    var moreOk = parsed.validItems.length > 6
+      ? '<div class="td-sub">还有 ' + (parsed.validItems.length - 6) + " 条有效邮箱将一并导入</div>"
+      : "";
+
+    return (
+      '<div class="batch-preview-box">' +
+        '<div class="batch-preview-head">' +
+          '<span>解析预览：有效完整邮箱 <span class="mono text-emerald">' + parsed.validItems.length + "</span> 条" +
+            (parsed.duplicateCount > 0 ? '（自动去重 <span class="mono">' + parsed.duplicateCount + "</span> 条）" : "") +
+          "</span>" +
+          (parsed.invalidItems.length
+            ? '<span class="status-pill is-warn">' + parsed.invalidItems.length + " 条无效</span>"
+            : '<span class="status-pill is-active">格式校验通过</span>') +
+        "</div>" +
+        (validRows ? ('<ul class="batch-preview-list">' + validRows + "</ul>" + moreOk) : "") +
+        errBanner +
+      "</div>"
+    );
+  }
+
+  function buildBatchWhitelistModal(m) {
+    var rawText = (m && m.rawText) || "";
+    var quotaVal = (m && m.quota) || "";
+    var parsed = parseBatchWhitelistText(rawText);
+    var hasInvalid = parsed.invalidItems.length > 0;
+
     return (
       '<div class="modal-panel modal-md">' +
         '<div class="modal-header">' +
-          '<h3 class="modal-title">批量粘贴导入白名单邮箱</h3>' +
+          '<h3 class="modal-title">批量导入教师白名单邮箱</h3>' +
           '<button type="button" class="modal-close" data-action="close-modal" aria-label="关闭">×</button>' +
         "</div>" +
-        '<form id="whitelist-batch-form">' +
+        '<form id="whitelist-batch-form" novalidate>' +
           '<div class="modal-body">' +
             '<div class="form-field">' +
-              '<label class="form-label" for="wl-batch-text">邮箱名单文本 <span class="required-mark">*</span></label>' +
-              '<textarea id="wl-batch-text" class="form-textarea mono" rows="6" placeholder="每行一条，支持以下格式：\nprof.li@163.com\nvip.wang@qq.com,王教授,武汉大学" required></textarea>' +
-              '<div class="form-hint">每行格式：<span class="mono">email</span> 或 <span class="mono">email,姓名,学校</span>（支持英文或中文逗号分隔）。</div>' +
+              '<label class="form-label" for="wl-batch-text">教师邮箱名单 <span class="required-mark">*</span></label>' +
+              '<textarea id="wl-batch-text" class="form-textarea mono" rows="6" placeholder="每行一条完整邮箱，支持以下格式：\nteacher@bjtu.edu.cn\nprof.li@163.com,李教授,北京交通大学" required>' + escapeHtml(rawText) + "</textarea>" +
+              '<div class="form-hint">每行格式：<span class="mono">email</span> 或 <span class="mono">email,姓名,学校</span>（支持英文或中文逗号分隔）。仅接受完整邮箱地址，不支持 @域名后缀。</div>' +
             "</div>" +
-            '<div class="form-row-2">' +
-              '<div class="form-field">' +
-                '<label class="form-label" for="wl-batch-role">批量适用角色</label>' +
-                '<select id="wl-batch-role" class="form-select">' +
-                  '<option value="teacher">教师 (teacher)</option>' +
-                  '<option value="student">学生 (student)</option>' +
-                  '<option value="both">通用 (both)</option>' +
-                "</select>" +
-              "</div>" +
-              '<div class="form-field">' +
-                '<label class="form-label" for="wl-batch-quota">统一预设教师初始额度（可选）</label>' +
-                '<input type="number" id="wl-batch-quota" class="form-input mono" min="0" step="100000" placeholder="留空表示跟随平台默认">' +
-              "</div>" +
+            '<div class="form-field">' +
+              '<label class="form-label" for="wl-batch-quota">统一初始试用额度（Token，留空默认 500 万）</label>' +
+              '<input type="number" id="wl-batch-quota" class="form-input mono" min="0" step="100000" placeholder="留空默认发放 500 万 Token" value="' + escapeHtml(quotaVal) + '">' +
             "</div>" +
+            '<div id="wl-batch-preview">' + renderBatchWhitelistPreviewHtml(rawText) + "</div>" +
           "</div>" +
           '<div class="modal-footer">' +
             '<button type="button" class="btn btn-secondary" data-action="close-modal">取消</button>' +
-            '<button type="submit" class="btn btn-primary" ' + (state.modalBusy ? "disabled" : "") + '>' +
+            '<button type="submit" id="wl-batch-submit-btn" class="btn btn-primary" ' + (state.modalBusy || hasInvalid ? "disabled" : "") + '>' +
               (state.modalBusy ? "导入中..." : "确认批量导入") +
             "</button>" +
           "</div>" +
@@ -1271,17 +1185,17 @@
     return (
       '<div class="modal-panel modal-sm">' +
         '<div class="modal-header">' +
-          '<h3 class="modal-title">确认移除白名单邮箱</h3>' +
+          '<h3 class="modal-title">确认删除白名单邮箱</h3>' +
           '<button type="button" class="modal-close" data-action="close-modal" aria-label="关闭">×</button>' +
         "</div>" +
         '<div class="modal-body">' +
-          '<p style="font-size:13.5px;line-height:1.6;">确定将邮箱 <span class="mono fw-700">' + escapeHtml(item.email) + "</span> 从特批白名单中移除吗？</p>" +
-          '<p class="text-muted text-xs" style="margin-top:8px;line-height:1.5;">移除后该邮箱将不再享受白名单准入（除非匹配已启用的合作高校邮箱后缀）。</p>' +
+          '<p style="font-size:13.5px;line-height:1.6;">确定将邮箱 <span class="mono fw-700">' + escapeHtml(item.email) + "</span> 从教师白名单中删除吗？</p>" +
+          '<p class="text-muted text-xs" style="margin-top:8px;line-height:1.5;">删除后该邮箱将无法新注册教师账号（已注册教师账号不受影响）。</p>' +
         "</div>" +
         '<div class="modal-footer">' +
           '<button type="button" class="btn btn-secondary" data-action="close-modal">取消</button>' +
           '<button type="button" class="btn btn-danger" data-action="confirm-delete-whitelist" data-id="' + escapeHtml(item.id) + '" ' + (state.modalBusy ? "disabled" : "") + '>' +
-            (state.modalBusy ? "移除中..." : "确认移除") +
+            (state.modalBusy ? "删除中..." : "确认删除") +
           "</button>" +
         "</div>" +
       "</div>"
@@ -1510,10 +1424,8 @@
     }
     var m = state.modal;
     var panelHtml = "";
-    if (m.type === "edu-domain") panelHtml = buildEduDomainModal(m);
-    else if (m.type === "delete-edu") panelHtml = buildDeleteEduModal(m);
-    else if (m.type === "whitelist") panelHtml = buildWhitelistModal(m);
-    else if (m.type === "batch-whitelist") panelHtml = buildBatchWhitelistModal();
+    if (m.type === "whitelist") panelHtml = buildWhitelistModal(m);
+    else if (m.type === "batch-whitelist") panelHtml = buildBatchWhitelistModal(m);
     else if (m.type === "delete-whitelist") panelHtml = buildDeleteWhitelistModal(m);
     else if (m.type === "grant-quota") panelHtml = buildGrantQuotaModal(m);
     else if (m.type === "toggle-teacher") panelHtml = buildToggleTeacherModal(m);
@@ -1531,7 +1443,7 @@
       return (
         '<div class="loading-state-card">' +
           '<div class="fw-600 text-ink" style="margin-bottom:6px;">正在加载浣溪运营管理后台...</div>' +
-          '<div class="text-xs text-muted">正在拉取全平台算力总账、准入名单与审批队列</div>' +
+          '<div class="text-xs text-muted">正在拉取全平台算力总账、教师白名单与审批队列</div>' +
         "</div>"
       );
     }
@@ -1578,10 +1490,6 @@
   /* ========================================================================
      数据查找与业务动作
      ======================================================================== */
-  function findEduById(id) {
-    return getData().eduDomains.filter(function (x) { return String(x.id) === String(id); })[0] || null;
-  }
-
   function findWhitelistById(id) {
     return getData().whitelist.filter(function (x) { return String(x.id) === String(id); })[0] || null;
   }
@@ -1607,27 +1515,6 @@
     showToast("已退出运营管理后台", "success");
   }
 
-  function handleToggleEduDomain(id) {
-    var item = findEduById(id);
-    if (!item) return;
-    var nextStatus = item.status === "active" ? "disabled" : "active";
-    adminRequest("/api/tp/v1/admin/edu-domains/" + encodeURIComponent(id), {
-      method: "PUT",
-      body: {
-        domainSuffix: item.domainSuffix,
-        schoolName: item.schoolName,
-        defaultTrialQuota: item.defaultTrialQuota,
-        status: nextStatus,
-        note: item.note || ""
-      }
-    }).then(function () {
-      showToast((nextStatus === "active" ? "已启用 " : "已停用 ") + item.domainSuffix, "success");
-      return loadBootstrap(false);
-    }).catch(function (err) {
-      showToast(err.message || "更新状态失败", "error");
-    });
-  }
-
   function handleToggleWhitelist(id) {
     var item = findWhitelistById(id);
     if (!item) return;
@@ -1636,7 +1523,7 @@
       method: "PUT",
       body: {
         email: item.email,
-        targetRole: item.targetRole,
+        targetRole: "teacher",
         presetName: item.presetName || "",
         presetSchool: item.presetSchool || "",
         customTrialQuota: item.customTrialQuota,
@@ -1742,49 +1629,21 @@
       state.activeNav = "applications";
       state.appFilter = "pending";
       render();
-    } else if (action === "quick-add-edu") {
-      state.activeNav = "admission";
-      render();
-      openModal({ type: "edu-domain", mode: "add", item: {} });
     } else if (action === "quick-add-whitelist") {
       state.activeNav = "admission";
       render();
       openModal({ type: "whitelist", mode: "add", item: {} });
+    } else if (action === "quick-batch-whitelist") {
+      state.activeNav = "admission";
+      render();
+      openModal({ type: "batch-whitelist", rawText: "", quota: "" });
     } else if (action === "quick-goto-teachers") {
       state.activeNav = "teachers";
       render();
-    } else if (action === "edu-filter") {
-      state.eduStatusFilter = actEl.getAttribute("data-val") || "all";
-      render();
-    } else if (action === "open-add-edu") {
-      openModal({ type: "edu-domain", mode: "add", item: {} });
-    } else if (action === "edit-edu-domain") {
-      var edu = findEduById(id);
-      if (edu) openModal({ type: "edu-domain", mode: "edit", item: edu });
-    } else if (action === "toggle-edu-domain") {
-      handleToggleEduDomain(id);
-    } else if (action === "delete-edu-domain") {
-      var eduDel = findEduById(id);
-      if (eduDel) openModal({ type: "delete-edu", item: eduDel });
-    } else if (action === "confirm-delete-edu") {
-      state.modalBusy = true;
-      renderModal();
-      adminRequest("/api/tp/v1/admin/edu-domains/" + encodeURIComponent(id), { method: "DELETE" })
-        .then(function () {
-          state.modalBusy = false;
-          state.modal = null;
-          showToast("高校邮箱后缀已删除", "success");
-          return loadBootstrap(false);
-        })
-        .catch(function (err) {
-          state.modalBusy = false;
-          renderModal();
-          showToast(err.message || "删除失败", "error");
-        });
     } else if (action === "open-add-whitelist") {
       openModal({ type: "whitelist", mode: "add", item: {} });
     } else if (action === "open-batch-whitelist") {
-      openModal({ type: "batch-whitelist" });
+      openModal({ type: "batch-whitelist", rawText: "", quota: "" });
     } else if (action === "edit-whitelist") {
       var wl = findWhitelistById(id);
       if (wl) openModal({ type: "whitelist", mode: "edit", item: wl });
@@ -1800,13 +1659,13 @@
         .then(function () {
           state.modalBusy = false;
           state.modal = null;
-          showToast("已从白名单移除", "success");
+          showToast("已从白名单删除", "success");
           return loadBootstrap(false);
         })
         .catch(function (err) {
           state.modalBusy = false;
           renderModal();
-          showToast(err.message || "移除失败", "error");
+          showToast(err.message || "删除失败", "error");
         });
     } else if (action === "teacher-filter") {
       state.teacherStatusFilter = actEl.getAttribute("data-val") || "all";
@@ -1859,14 +1718,36 @@
     if (!el || !el.id) return;
     if (el.id === "smtp-test-email") {
       state.smtpTestEmail = el.value;
-    } else if (el.id === "edu-search-input") {
-      state.eduSearch = el.value;
-      var eduWrap = document.getElementById("edu-table-wrap");
-      if (eduWrap) eduWrap.innerHTML = renderEduDomainTableBody();
     } else if (el.id === "whitelist-search-input") {
       state.whitelistSearch = el.value;
       var wlWrap = document.getElementById("whitelist-table-wrap");
       if (wlWrap) wlWrap.innerHTML = renderWhitelistTableBody();
+    } else if (el.id === "wl-email" && state.modal && state.modal.type === "whitelist") {
+      var singleErrBox = document.getElementById("wl-single-email-error");
+      var rawSingle = (el.value || "").trim();
+      if (!rawSingle) {
+        state.modal.validationError = "";
+        if (singleErrBox) singleErrBox.innerHTML = "";
+      } else {
+        var checkSingle = validateFullEmail(rawSingle);
+        state.modal.validationError = checkSingle.valid ? "" : checkSingle.error;
+        if (singleErrBox) {
+          singleErrBox.innerHTML = checkSingle.valid
+            ? ""
+            : '<div class="inline-error-box">' + escapeHtml(checkSingle.error) + "</div>";
+        }
+      }
+    } else if (el.id === "wl-batch-text" && state.modal && state.modal.type === "batch-whitelist") {
+      state.modal.rawText = el.value;
+      var previewWrap = document.getElementById("wl-batch-preview");
+      if (previewWrap) previewWrap.innerHTML = renderBatchWhitelistPreviewHtml(el.value);
+      var parsedPreview = parseBatchWhitelistText(el.value);
+      var batchSubmitBtn = document.getElementById("wl-batch-submit-btn");
+      if (batchSubmitBtn) {
+        batchSubmitBtn.disabled = state.modalBusy || parsedPreview.invalidItems.length > 0;
+      }
+    } else if (el.id === "wl-batch-quota" && state.modal && state.modal.type === "batch-whitelist") {
+      state.modal.quota = el.value;
     } else if (el.id === "teacher-search-input") {
       state.teacherSearch = el.value;
       var tWrap = document.getElementById("teachers-table-wrap");
@@ -1883,11 +1764,7 @@
   document.addEventListener("change", function (ev) {
     var el = ev.target;
     if (!el || !el.id) return;
-    if (el.id === "whitelist-role-filter") {
-      state.whitelistRoleFilter = el.value || "all";
-      var wlWrap1 = document.getElementById("whitelist-table-wrap");
-      if (wlWrap1) wlWrap1.innerHTML = renderWhitelistTableBody();
-    } else if (el.id === "whitelist-status-filter") {
+    if (el.id === "whitelist-status-filter") {
       state.whitelistStatusFilter = el.value || "all";
       var wlWrap2 = document.getElementById("whitelist-table-wrap");
       if (wlWrap2) wlWrap2.innerHTML = renderWhitelistTableBody();
@@ -1959,55 +1836,9 @@
       return;
     }
 
-    if (form.id === "edu-domain-form" && state.modal && state.modal.type === "edu-domain") {
-      if (state.modalBusy) return;
-      var schoolName = (document.getElementById("edu-school-name").value || "").trim();
-      var domainSuffix = (document.getElementById("edu-domain-suffix").value || "").trim().toLowerCase();
-      if (domainSuffix && domainSuffix.charAt(0) !== "@") domainSuffix = "@" + domainSuffix;
-      var defaultTrialQuota = toInt(document.getElementById("edu-default-quota").value, -1);
-      var note = (document.getElementById("edu-note").value || "").trim();
-      var statusEl = document.getElementById("edu-status");
-      var statusVal = statusEl ? statusEl.value : "active";
-
-      if (!schoolName || !domainSuffix || domainSuffix.indexOf(".") < 2) {
-        showToast("请填写有效的高校名称与教育邮箱后缀（如 @bjtu.edu.cn）", "warn");
-        return;
-      }
-      if (defaultTrialQuota < 0) {
-        showToast("默认初始额度不能小于 0", "warn");
-        return;
-      }
-
-      var isEditEdu = state.modal.mode === "edit";
-      var eduPath = isEditEdu
-        ? "/api/tp/v1/admin/edu-domains/" + encodeURIComponent(state.modal.item.id)
-        : "/api/tp/v1/admin/edu-domains";
-      var eduPayload = isEditEdu
-        ? { schoolName: schoolName, domainSuffix: domainSuffix, defaultTrialQuota: defaultTrialQuota, status: statusVal, note: note }
-        : { schoolName: schoolName, domainSuffix: domainSuffix, defaultTrialQuota: defaultTrialQuota, note: note };
-
-      state.modalBusy = true;
-      renderModal();
-      adminRequest(eduPath, {
-        method: isEditEdu ? "PUT" : "POST",
-        body: eduPayload
-      }).then(function () {
-        state.modalBusy = false;
-        state.modal = null;
-        showToast(isEditEdu ? "高校邮箱后缀已更新" : "已新增合作高校邮箱后缀", "success");
-        return loadBootstrap(false);
-      }).catch(function (err) {
-        state.modalBusy = false;
-        renderModal();
-        showToast(err.message || "保存高校后缀失败", "error");
-      });
-      return;
-    }
-
     if (form.id === "whitelist-single-form" && state.modal && state.modal.type === "whitelist") {
       if (state.modalBusy) return;
       var wlEmail = (document.getElementById("wl-email").value || "").trim();
-      var wlRole = document.getElementById("wl-role").value || "teacher";
       var wlQuotaRaw = (document.getElementById("wl-quota").value || "").trim();
       var wlQuota = wlQuotaRaw === "" ? null : toInt(wlQuotaRaw, -1);
       var wlName = (document.getElementById("wl-name").value || "").trim();
@@ -2016,22 +1847,29 @@
       var wlStatusEl = document.getElementById("wl-status");
       var wlStatus = wlStatusEl ? wlStatusEl.value : "active";
 
-      if (!wlEmail || wlEmail.indexOf("@") < 1) {
-        showToast("请输入有效的邮箱地址", "warn");
+      var emailCheck = validateFullEmail(wlEmail);
+      if (!emailCheck.valid) {
+        state.modal.validationError = emailCheck.error;
+        var singleErrEl = document.getElementById("wl-single-email-error");
+        if (singleErrEl) {
+          singleErrEl.innerHTML = '<div class="inline-error-box">' + escapeHtml(emailCheck.error) + "</div>";
+        }
+        showToast(emailCheck.error, "warn");
         return;
       }
       if (wlQuota !== null && wlQuota < 0) {
-        showToast("预设初始额度不能为负数", "warn");
+        showToast("初始试用额度不能为负数", "warn");
         return;
       }
 
+      state.modal.validationError = "";
       var isEditWl = state.modal.mode === "edit";
       var wlPath = isEditWl
         ? "/api/tp/v1/admin/whitelist/" + encodeURIComponent(state.modal.item.id)
         : "/api/tp/v1/admin/whitelist";
       var wlPayload = {
-        email: wlEmail,
-        targetRole: wlRole,
+        email: emailCheck.email,
+        targetRole: "teacher",
         presetName: wlName,
         presetSchool: wlSchool,
         customTrialQuota: wlQuota,
@@ -2060,16 +1898,29 @@
     if (form.id === "whitelist-batch-form" && state.modal && state.modal.type === "batch-whitelist") {
       if (state.modalBusy) return;
       var rawText = (document.getElementById("wl-batch-text").value || "").trim();
-      var batchRole = document.getElementById("wl-batch-role").value || "teacher";
       var batchQuotaRaw = (document.getElementById("wl-batch-quota").value || "").trim();
       var batchQuota = batchQuotaRaw === "" ? null : toInt(batchQuotaRaw, -1);
 
+      state.modal.rawText = rawText;
+      state.modal.quota = batchQuotaRaw;
+
       if (!rawText) {
-        showToast("请粘贴至少一条白名单邮箱", "warn");
+        showToast("请粘贴至少一条完整教师邮箱", "warn");
+        return;
+      }
+      var batchParsed = parseBatchWhitelistText(rawText);
+      if (batchParsed.invalidItems.length) {
+        var previewBox = document.getElementById("wl-batch-preview");
+        if (previewBox) previewBox.innerHTML = renderBatchWhitelistPreviewHtml(rawText);
+        showToast(BARE_DOMAIN_SUFFIX_MSG, "warn");
+        return;
+      }
+      if (!batchParsed.validItems.length) {
+        showToast("未解析到有效邮箱条目", "warn");
         return;
       }
       if (batchQuota !== null && batchQuota < 0) {
-        showToast("预设初始额度不能为负数", "warn");
+        showToast("初始试用额度不能为负数", "warn");
         return;
       }
 
@@ -2079,13 +1930,15 @@
         method: "POST",
         body: {
           rawText: rawText,
-          targetRole: batchRole,
+          targetRole: "teacher",
           customTrialQuota: batchQuota
         }
       }).then(function (res) {
         state.modalBusy = false;
         state.modal = null;
-        var msg = (res && res.message) || "批量白名单导入成功";
+        var msg = (res && res.message) || (res && res.createdCount !== undefined
+          ? ("已导入 " + res.createdCount + " 条白名单邮箱" + (res.skippedCount ? ("，跳过重复 " + res.skippedCount + " 条") : ""))
+          : "批量白名单导入成功");
         showToast(msg, "success");
         return loadBootstrap(false);
       }).catch(function (err) {

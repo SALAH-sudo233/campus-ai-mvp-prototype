@@ -1533,15 +1533,8 @@
     return !IS_PROTO_DEBUG && realState.config.requireEmailOtp !== false;
   }
 
-  function renderEduDomainHintHtml() {
-    if (IS_PROTO_DEBUG) return "";
-    var list = Array.isArray(realState.config.eduDomains) ? realState.config.eduDomains : [];
-    var suffixes = list
-      .map(function (d) { return d && d.domainSuffix ? String(d.domainSuffix).trim() : ""; })
-      .filter(function (s) { return !!s; });
-    if (suffixes.length === 0) return "";
-    var shown = suffixes.slice(0, 3).join("、");
-    return '<div class="auth-callout-hint">已开通：' + escapeHtml(shown) + ' 等，或联系管理员加白名单</div>';
+  function isValidAuthEmail(val) {
+    return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(val || "").trim());
   }
 
   function renderOtpFieldHtml(inputId, value, purpose) {
@@ -1690,10 +1683,7 @@
       formHtml =
         '<div class="auth-trial-callout">' +
           '<span>🎁</span>' +
-          '<div>' +
-            '<div>仅限已开通高校教育邮箱或浣溪白名单教师注册；验证邮箱后自动入账试用算力总池（<strong>' + escapeHtml(fmtNum(trialNum)) + ' Token</strong>）。</div>' +
-            renderEduDomainHintHtml() +
-          '</div>' +
+          '<div>当前实行教师邮箱白名单准入：请使用已由浣溪管理员加入白名单的邮箱获取验证码完成注册。</div>' +
         '</div>' +
         '<form data-action="submit-teacher-register">' +
           '<div class="form-row-2">' +
@@ -1716,8 +1706,8 @@
             '<input type="text" class="form-input" id="auth-reg-school" value="' + escapeHtml(state.authForm.regSchool) + '" placeholder="例如：华中科技大学 · 计算机学院" required>' +
           '</div>' +
           '<div class="form-field">' +
-            '<label class="form-label">教学邮箱<span class="required-mark">*</span></label>' +
-            '<input type="email" class="form-input" id="auth-reg-email" value="' + escapeHtml(state.authForm.regEmail) + '" placeholder="例如：my.chen@hust.edu.cn" required>' +
+            '<label class="form-label">注册邮箱<span class="required-mark">*</span></label>' +
+            '<input type="email" class="form-input" id="auth-reg-email" value="' + escapeHtml(state.authForm.regEmail) + '" placeholder="请输入已加入白名单的教师邮箱" required>' +
           '</div>' +
           teacherOtpHtml +
           '<div class="form-field">' +
@@ -1971,7 +1961,7 @@
     var baseUrl = getRelayBaseUrl();
     var noticeMsg =
       "【" + cls.courseName + " - " + cls.className + "】课程算力认领通知：" +
-      "请使用本人实名学号、姓名登录「学生算力中心」，核对 6 位班级认领码「" + cls.claimCode + "」即可激活本课专属 API Key（接口地址 " +
+      "请使用注册邮箱登录「学生算力中心」（首次使用请凭本人实名学号、姓名与邮箱完成注册），核对 6 位班级认领码「" + cls.claimCode + "」即可激活本课专属 API Key（接口地址 " +
       baseUrl + "）。";
 
     var tabBodyHtml = state.classTab === "analytics"
@@ -2701,8 +2691,8 @@
         '</div>' +
         '<form data-action="submit-student-reset">' +
           '<div class="form-field">' +
-            '<label class="form-label">学号或注册邮箱<span class="required-mark">*</span></label>' +
-            '<input type="text" class="form-input mono" id="stu-reset-identity" value="' + escapeHtml(sAuth.authForm.resetIdentity || "") + '" placeholder="例如：202401001 或 202401001@bjtu.edu.cn" required>' +
+            '<label class="form-label">注册邮箱<span class="required-mark">*</span></label>' +
+            '<input type="email" class="form-input" id="stu-reset-identity" value="' + escapeHtml(sAuth.authForm.resetIdentity || "") + '" placeholder="请输入注册时绑定的邮箱" required>' +
           '</div>' +
           renderOtpFieldHtml("stu-reset-code", sAuth.authForm.resetCode || "", "student_reset") +
           '<div class="form-field">' +
@@ -2729,12 +2719,12 @@
       formHtml =
         '<div class="auth-student-callout">' +
           '<span>🛡️</span>' +
-          '<div>学生账号与<strong>本人真实学号、姓名</strong>唯一绑定。认领课程算力时系统仅匹配当前登录学生本人白名单，严防冒领或越权查看他人 Key。</div>' +
+          '<div>学生账号在首次注册时绑定本人真实学号与姓名，后续统一使用注册邮箱登录；认领课程算力时仅匹配本人名单，严防冒领。</div>' +
         '</div>' +
         '<form data-action="submit-student-login">' +
           '<div class="form-field">' +
-            '<label class="form-label">学号或校园邮箱<span class="required-mark">*</span></label>' +
-            '<input type="text" class="form-input mono" id="stu-login-identity" value="' + escapeHtml(sAuth.authForm.identity) + '" placeholder="例如：202401001 或 ziang.zhou@hust.edu.cn" required>' +
+            '<label class="form-label">注册邮箱<span class="required-mark">*</span></label>' +
+            '<input type="email" class="form-input" id="stu-login-identity" value="' + escapeHtml(sAuth.authForm.identity) + '" placeholder="请输入注册时绑定的邮箱" required>' +
           '</div>' +
           '<div class="form-field">' +
             '<label class="form-label">登录密码<span class="required-mark">*</span></label>' +
@@ -2753,10 +2743,7 @@
       formHtml =
         '<div class="auth-student-callout">' +
           '<span>🎓</span>' +
-          '<div>' +
-            '<div>注册须满足：① 任课教师已将您的「学号 + 姓名」导入开课班级名单；② 使用已开通的合作高校教育邮箱接收验证码。</div>' +
-            renderEduDomainHintHtml() +
-          '</div>' +
+          '<div>注册须满足：任课教师已将您的「学号 + 姓名」导入开课班级名单，并使用本人常用邮箱接收验证码（注册后统一使用该邮箱登录）。</div>' +
         '</div>' +
         '<form data-action="submit-student-register">' +
           '<div class="form-row-2">' +
@@ -2774,8 +2761,8 @@
             '<input type="text" class="form-input" id="stu-reg-school" value="' + escapeHtml(sAuth.authForm.regSchool) + '" placeholder="例如：华中科技大学 · 计算机学院" required>' +
           '</div>' +
           '<div class="form-field">' +
-            '<label class="form-label">高校教育邮箱<span class="required-mark">*</span></label>' +
-            '<input type="email" class="form-input" id="stu-reg-email" value="' + escapeHtml(sAuth.authForm.regEmail) + '" placeholder="例如：202401001@bjtu.edu.cn" required>' +
+            '<label class="form-label">注册邮箱<span class="required-mark">*</span></label>' +
+            '<input type="email" class="form-input" id="stu-reg-email" value="' + escapeHtml(sAuth.authForm.regEmail) + '" placeholder="例如：zhangsan@163.com 或校园邮箱（用于登录与收验证码）" required>' +
           '</div>' +
           stuOtpHtml +
           '<div class="form-field">' +
@@ -2802,7 +2789,7 @@
               '<div class="auth-brand-icon">算</div>' +
               '<div>' +
                 '<div class="auth-title">' + escapeHtml(cfg.productName) + ' · 学生端</div>' +
-                '<div class="auth-subtitle">实名学号绑定登录 · 一体化课程算力与专属 API Key</div>' +
+                '<div class="auth-subtitle">注册邮箱统一登录 · 实名学号绑定与课程专属 API Key</div>' +
               '</div>' +
             '</div>' +
             renderAuthRoleSwitch() +
@@ -4485,7 +4472,7 @@
       var otpErrMsg = "";
 
       if (otpPurpose === "teacher_register") {
-        if (!state.authForm.regEmail) otpErrMsg = "请先填写教学邮箱";
+        if (!state.authForm.regEmail) otpErrMsg = "请先填写注册邮箱";
         else otpPayload.email = state.authForm.regEmail;
       } else if (otpPurpose === "teacher_reset") {
         if (!state.authForm.resetEmail) otpErrMsg = "请先填写注册教学邮箱";
@@ -4493,15 +4480,22 @@
       } else if (otpPurpose === "student_register") {
         var sf = state.studentState.authForm;
         if (!sf.regNo || !sf.regName || !sf.regEmail) {
-          otpErrMsg = "请先填写学号、真实姓名和高校教育邮箱";
+          otpErrMsg = "请先填写学号、真实姓名和注册邮箱";
         } else {
           otpPayload.studentNo = sf.regNo;
           otpPayload.name = sf.regName;
           otpPayload.email = sf.regEmail;
         }
       } else if (otpPurpose === "student_reset") {
-        if (!state.studentState.authForm.resetIdentity) otpErrMsg = "请先填写学号或注册邮箱";
-        else otpPayload.identity = state.studentState.authForm.resetIdentity;
+        var stuResetEmail = state.studentState.authForm.resetIdentity;
+        if (!stuResetEmail) {
+          otpErrMsg = "请先填写注册邮箱";
+        } else if (!isValidAuthEmail(stuResetEmail)) {
+          otpErrMsg = "请输入有效的注册邮箱（不支持学号找回）";
+        } else {
+          otpPayload.email = stuResetEmail;
+          otpPayload.identity = stuResetEmail;
+        }
       } else {
         return;
       }
@@ -6358,19 +6352,25 @@
       state.studentState.authForm.password = stuPassRaw;
       state.studentState.authForm.error = "";
 
+      if (!identRaw || !stuPassRaw) {
+        state.studentState.authForm.error = "请填写注册邮箱与登录密码";
+        renderApp();
+        return;
+      }
+      if (!isValidAuthEmail(identRaw)) {
+        state.studentState.authForm.error = "请使用注册邮箱登录（不支持学号直接登录）";
+        renderApp();
+        return;
+      }
+
       if (!IS_PROTO_DEBUG) {
-        if (!identRaw || !stuPassRaw) {
-          state.studentState.authForm.error = "请填写学号/邮箱与登录密码";
-          renderApp();
-          return;
-        }
         var btnSL = document.getElementById("stu-login-submit-btn");
         if (btnSL) { btnSL.disabled = true; btnSL.textContent = "登录中..."; }
         tpRequest("/api/tp/v1/student/login", {
           method: "POST",
           auth: false,
           role: "student",
-          body: { identity: identRaw, password: stuPassRaw }
+          body: { email: identRaw, identity: identRaw, password: stuPassRaw }
         }).then(function (res) {
           setStoredToken("student", res.token);
           saveActiveRole("student");
@@ -6396,12 +6396,14 @@
       var ident = identRaw.toLowerCase();
       var foundUser = null;
       (db.studentUsers || []).forEach(function (u) {
-        if (u.studentNo.toLowerCase() === ident || u.email.toLowerCase() === ident) {
+        if ((u.email || "").toLowerCase() === ident) {
           foundUser = u;
         }
       });
       if (!foundUser) {
-        showToast("未找到该学号或邮箱对应的学生账号，请切换「新学生注册」绑定实名学号", "error");
+        state.studentState.authForm.error = "未找到该邮箱对应的学生账号，请先切换「新学生注册」绑定实名学号";
+        showToast(state.studentState.authForm.error, "error");
+        renderApp();
         return;
       }
       state.studentState.currentStudentUserId = foundUser.id;
@@ -6572,7 +6574,13 @@
       state.studentState.authForm.error = "";
 
       if (!sResetId || !sResetCode || !sResetPass) {
-        state.studentState.authForm.error = "请完整填写学号或注册邮箱、验证码与新密码";
+        state.studentState.authForm.error = "请完整填写注册邮箱、验证码与新密码";
+        showToast(state.studentState.authForm.error, "error");
+        renderApp();
+        return;
+      }
+      if (!isValidAuthEmail(sResetId)) {
+        state.studentState.authForm.error = "请输入有效的注册邮箱（不支持学号找回）";
         showToast(state.studentState.authForm.error, "error");
         renderApp();
         return;
@@ -6591,6 +6599,7 @@
         role: "student",
         body: {
           role: "student",
+          email: sResetId,
           identity: sResetId,
           emailCode: sResetCode,
           newPassword: sResetPass
