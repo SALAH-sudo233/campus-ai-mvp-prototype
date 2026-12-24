@@ -472,7 +472,8 @@ class TpPlatformTests(unittest.TestCase):
             with sqlite3.connect(server.db_path) as sconn:
                 tables, indexes, _ = pg_transfer._schema(sconn)
                 tp_tables = [name for name in tables if name.startswith("tp_")]
-                self.assertEqual(len(tp_tables), 9)
+                self.assertEqual(len(tp_tables), 12)
+                self.assertTrue({"tp_edu_domains", "tp_email_whitelist", "tp_email_otps"}.issubset(set(tp_tables)))
                 for name in tp_tables:
                     ddl, _ = pg_transfer._table_ddl(name, tables[name])
                     self.assertIn("CREATE TABLE", ddl)
@@ -665,6 +666,246 @@ class TpPlatformTests(unittest.TestCase):
             code, rev2 = server.post(f"/api/tp/v1/student/courses/{cid}/key/reveal", {}, token=s2_tok)
             self.assertEqual(code, 200, rev2)
             self.assertTrue(rev2["key"].startswith("sk-"))
+
+    def test_admission_otp_reset_and_huanxi_admin_console(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            sink_path = os.path.join(tmp, "smtp_sink.jsonl")
+            with DemoServer(env_overrides={
+                "TP_ENFORCE_ADMISSION": "1",
+                "TP_REQUIRE_EMAIL_OTP": "1",
+                "TP_SMTP_SINK_FILE": sink_path,
+                "NEW_API_HARD_QUOTA": "1",
+            }) as server:
+                def read_codes():
+                    with open(sink_path, "r", encoding="utf-8") as fh:
+                        return [json.loads(line) for line in fh if line.strip()]
+
+                admin_tok = server.admin_token()
+                code, cfg = server.get("/api/tp/v1/config")
+                self.assertEqual(code, 200, cfg)
+                self.assertTrue(cfg["enforceAdmission"])
+                self.assertTrue(cfg["requireEmailOtp"])
+                self.assertEqual(cfg["eduDomains"], [])
+
+                # 管理员添加 @bjtu.edu.cn（默认 600万）与个人白名单 vip@163.com（特批 800万）
+                code, bad_dom = server.post("/api/tp/v1/admin/edu-domains", {
+                    "domainSuffix": "@edu.cn", "schoolName": "公共后缀",
+                }, token=admin_tok)
+                self.assertEqual(code, 400, bad_dom)
+
+                code, dom_res = server.post("/api/tp/v1/admin/edu-domains", {
+                    "domainSuffix": "@bjtu.edu.cn", "schoolName": "北京交通大学",
+                    "defaultTrialQuota": 6000000, "note": "首批合作高校",
+                }, token=admin_tok)
+                self.assertEqual(code, 201, dom_res)
+                dom_id = dom_res["eduDomain"]["id"]
+
+                code, wl_res = server.post("/api/tp/v1/admin/whitelist", {
+                    "email": "vip@163.com", "targetRole": "teacher",
+                    "presetName": "特聘教授", "presetSchool": "北京交通大学",
+                    "customTrialQuota": 8000000,
+                }, token=admin_tok)
+                self.assertEqual(code, 201, wl_res)
+                wl_id = wl_res["whitelist"]["id"]
+
+                code, wl_batch = server.post("/api/tp/v1/admin/whitelist", {
+                    "rawText": "helper1@qq.com,张助教,北交大\nvip@163.com,重复跳过",
+                    "targetRole": "teacher",
+                }, token=admin_tok)
+                self.assertEqual(code, 201, wl_batch)
+                self.assertEqual(wl_batch["createdCount"], 1)
+                self.assertEqual(wl_batch["skippedCount"], 1)
+
+                # 测试 SMTP 发信通道
+                code, smtp_res = server.post("/api/tp/v1/admin/smtp/test", {
+                    "toEmail": "ops@bjtu.edu.cn",
+                }, token=admin_tok)
+                self.assertEqual(code, 200, smtp_res)
+                self.assertEqual(read_codes()[-1]["purpose"], "smtp_test")
+
+                # 非准入教师被 403 拒绝（且不会触发发信）
+                code, deny_t = server.post("/api/tp/v1/auth/send-code", {
+                    "purpose": "teacher_register", "email": "random@gmail.com",
+                })
+                self.assertEqual(code, 403, deny_t)
+                code, deny_sub = server.post("/api/tp/v1/auth/send-code", {
+                    "purpose": "teacher_register", "email": "evil@notbjtu.edu.cn",
+                })
+                self.assertEqual(code, 403, deny_sub)
+
+                # 高校邮箱子域名（@mail.bjtu.edu.cn）与白名单邮箱（vip@163.com）发码 + 验证码注册
+                code, sc1 = server.post("/api/tp/v1/auth/send-code", {
+                    "purpose": "teacher_register", "email": "prof@mail.bjtu.edu.cn",
+                })
+                self.assertEqual(code, 200, sc1)
+                otp_t1 = read_codes()[-1]["code"]
+                # 60s 冷却期内重复发送 -> 429
+                code, cool = server.post("/api/tp/v1/auth/send-code", {
+                    "purpose": "teacher_register", "email": "prof@mail.bjtu.edu.cn",
+                })
+                self.assertEqual(code, 429, cool)
+
+                # 错误验证码会持久化 attempts 计数器并返回 400
+                code, bad_otp = server.post("/api/tp/v1/teacher/register", {
+                    "name": "陈教授", "title": "教授", "school": "北京交通大学",
+                    "email": "prof@mail.bjtu.edu.cn", "password": "pass1234", "emailCode": "000000",
+                })
+                self.assertEqual(code, 400, bad_otp)
+                with server.connect("main") as conn:
+                    att = conn.execute(
+                        "SELECT attempts FROM tp_email_otps WHERE email_norm = 'prof@mail.bjtu.edu.cn' "
+                        "AND purpose = 'teacher_register'"
+                    ).fetchone()[0]
+                self.assertEqual(att, 1)
+
+                code, reg_t1 = server.post("/api/tp/v1/teacher/register", {
+                    "name": "陈教授", "title": "教授", "school": "北京交通大学",
+                    "email": "prof@mail.bjtu.edu.cn", "password": "pass1234", "emailCode": otp_t1,
+                })
+                self.assertEqual(code, 201, reg_t1)
+                t1_tok = reg_t1["token"]
+                t1_id = reg_t1["teacher"]["id"]
+                boot1 = _assert_pool_invariants(self, server, t1_tok)
+                self.assertEqual(boot1["poolStats"]["grantedTotal"], 6000000)
+
+                code, sc2 = server.post("/api/tp/v1/auth/send-code", {
+                    "purpose": "teacher_register", "email": "vip@163.com",
+                })
+                self.assertEqual(code, 200, sc2)
+                otp_t2 = read_codes()[-1]["code"]
+                code, reg_t2 = server.post("/api/tp/v1/teacher/register", {
+                    "name": "特聘教授", "title": "教授", "school": "北京交通大学",
+                    "email": "vip@163.com", "password": "pass1234", "emailCode": otp_t2,
+                })
+                self.assertEqual(code, 201, reg_t2)
+                boot2 = _assert_pool_invariants(self, server, reg_t2["token"])
+                self.assertEqual(boot2["poolStats"]["grantedTotal"], 8000000)
+
+                # 教师建班并导入学生名单（202401001, 李明）
+                code, cls_res = server.post("/api/tp/v1/teacher/classes", {
+                    "courseName": "数据结构", "className": "DS-01",
+                    "suggestedPerStudent": 500000, "dailyLimitPerStudent": 200000,
+                }, token=t1_tok)
+                self.assertEqual(code, 201, cls_res)
+                cid = cls_res["cls"]["id"]
+                code, imp = server.post(f"/api/tp/v1/teacher/classes/{cid}/roster/import", {
+                    "rawText": "202401001,李明", "mode": "allocate", "perStudentQuota": 500000,
+                }, token=t1_tok)
+                self.assertEqual(code, 200, imp)
+
+                # 学生准入校验：不在名单 -> 403；姓名不符 -> 403；非教育邮箱 -> 403；全部满足 -> 201
+                code, s_deny1 = server.post("/api/tp/v1/auth/send-code", {
+                    "purpose": "student_register", "studentNo": "202499999",
+                    "name": "路人", "email": "202499999@bjtu.edu.cn",
+                })
+                self.assertEqual(code, 403, s_deny1)
+                code, s_deny2 = server.post("/api/tp/v1/auth/send-code", {
+                    "purpose": "student_register", "studentNo": "202401001",
+                    "name": "李华", "email": "202401001@bjtu.edu.cn",
+                })
+                self.assertEqual(code, 403, s_deny2)
+                code, s_deny3 = server.post("/api/tp/v1/auth/send-code", {
+                    "purpose": "student_register", "studentNo": "202401001",
+                    "name": "李明", "email": "202401001@qq.com",
+                })
+                self.assertEqual(code, 403, s_deny3)
+
+                code, s_sc = server.post("/api/tp/v1/auth/send-code", {
+                    "purpose": "student_register", "studentNo": "202401001",
+                    "name": "李明", "email": "202401001@bjtu.edu.cn",
+                })
+                self.assertEqual(code, 200, s_sc)
+                otp_s = read_codes()[-1]["code"]
+                code, s_reg = server.post("/api/tp/v1/student/register", {
+                    "studentNo": "202401001", "name": "李明", "school": "北京交通大学",
+                    "email": "202401001@bjtu.edu.cn", "password": "stud1234", "emailCode": otp_s,
+                })
+                self.assertEqual(code, 201, s_reg)
+
+                # 浣溪后台直接发放与调减额度（含超额调减 409 防护）
+                code, g1 = server.post(f"/api/tp/v1/admin/teachers/{t1_id}/grant-quota", {
+                    "deltaTokens": 2000000, "reason": "开学专项拨款", "requestId": "adm-g-1",
+                }, token=admin_tok)
+                self.assertEqual(code, 200, g1)
+                self.assertEqual(g1["poolStats"]["grantedTotal"], 8000000)
+
+                code, g_over = server.post(f"/api/tp/v1/admin/teachers/{t1_id}/grant-quota", {
+                    "deltaTokens": -99999999, "reason": "超额调减",
+                }, token=admin_tok)
+                self.assertEqual(code, 409, g_over)
+
+                code, g2 = server.post(f"/api/tp/v1/admin/teachers/{t1_id}/grant-quota", {
+                    "deltaTokens": -1000000, "reason": "回收冗余额度", "requestId": "adm-g-2",
+                }, token=admin_tok)
+                self.assertEqual(code, 200, g2)
+                boot1 = _assert_pool_invariants(self, server, t1_tok)
+                self.assertEqual(boot1["poolStats"]["grantedTotal"], 7000000)
+
+                # 教师提交扩容申请，管理员按自定义 approvedTokens 审批入账
+                code, app_res = server.post("/api/tp/v1/teacher/pool/applications", {
+                    "requestedTokens": 5000000, "reason": "扩展大模型实验课", "requestId": "app-custom-1",
+                }, token=t1_tok)
+                self.assertEqual(code, 201, app_res)
+                app_id = app_res["application"]["id"]
+                code, appr = server.post(f"/api/tp/v1/admin/applications/{app_id}/approve", {
+                    "approvedTokens": 3000000, "reviewNote": "按实际人数核准 300 万",
+                }, token=admin_tok)
+                self.assertEqual(code, 200, appr)
+                self.assertEqual(appr["application"]["approvedTokens"], 3000000)
+                boot1 = _assert_pool_invariants(self, server, t1_tok)
+                self.assertEqual(boot1["poolStats"]["grantedTotal"], 10000000)
+
+                # 管理员停用教师 -> 旧会话 403 & 登录 403；恢复 -> 正常登录
+                code, dis = server.post(f"/api/tp/v1/admin/teachers/{t1_id}/toggle-status", {}, token=admin_tok)
+                self.assertEqual(code, 200, dis)
+                self.assertEqual(dis["status"], "disabled")
+                code, me_dis = server.get("/api/tp/v1/teacher/bootstrap", token=t1_tok)
+                self.assertIn(code, (401, 403), me_dis)
+                code, login_dis = server.post("/api/tp/v1/teacher/login", {
+                    "email": "prof@mail.bjtu.edu.cn", "password": "pass1234",
+                })
+                self.assertEqual(code, 403, login_dis)
+
+                code, ena = server.post(f"/api/tp/v1/admin/teachers/{t1_id}/toggle-status", {}, token=admin_tok)
+                self.assertEqual(code, 200, ena)
+                self.assertEqual(ena["status"], "active")
+                code, login_ok = server.post("/api/tp/v1/teacher/login", {
+                    "email": "prof@mail.bjtu.edu.cn", "password": "pass1234",
+                })
+                self.assertEqual(code, 200, login_ok)
+                old_tok = login_ok["token"]
+
+                # 忘记密码 OTP 重置 -> 旧会话失效，新密码登录成功
+                code, rst_sc = server.post("/api/tp/v1/auth/send-code", {
+                    "purpose": "teacher_reset", "email": "prof@mail.bjtu.edu.cn",
+                })
+                self.assertEqual(code, 200, rst_sc)
+                otp_rst = read_codes()[-1]["code"]
+                code, rst_ok = server.post("/api/tp/v1/auth/reset-password", {
+                    "role": "teacher", "identity": "prof@mail.bjtu.edu.cn",
+                    "emailCode": otp_rst, "newPassword": "newpass999",
+                })
+                self.assertEqual(code, 200, rst_ok)
+                code, old_sess = server.get("/api/tp/v1/me", token=old_tok)
+                self.assertEqual(code, 401, old_sess)
+                code, new_login = server.post("/api/tp/v1/teacher/login", {
+                    "email": "prof@mail.bjtu.edu.cn", "password": "newpass999",
+                })
+                self.assertEqual(code, 200, new_login)
+
+                # 管理员 bootstrap & PUT/DELETE 校验
+                code, aboot = server.get("/api/tp/v1/admin/bootstrap", token=admin_tok)
+                self.assertEqual(code, 200, aboot)
+                self.assertEqual(aboot["overview"]["totalTeachers"], 2)
+                self.assertTrue(aboot["smtpStatus"]["configured"])
+                self.assertNotIn("SMTP_PASSWORD", json.dumps(aboot))
+
+                code, put_dom = server.put(f"/api/tp/v1/admin/edu-domains/{dom_id}", {
+                    "schoolName": "北京交通大学（新版）", "defaultTrialQuota": 5500000, "status": "active",
+                }, token=admin_tok)
+                self.assertEqual(code, 200, put_dom)
+                code, del_wl = server.delete(f"/api/tp/v1/admin/whitelist/{wl_id}", token=admin_tok)
+                self.assertEqual(code, 200, del_wl)
 
 
 if __name__ == "__main__":

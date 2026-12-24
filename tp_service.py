@@ -5,6 +5,7 @@
 """
 import contextlib
 import csv
+import email.message
 import hashlib
 import hmac
 import inspect
@@ -13,6 +14,7 @@ import json
 import os
 import re
 import secrets
+import smtplib
 import time
 
 import authz
@@ -33,7 +35,8 @@ LEGACY_MODEL_ALIASES = {
     "deepseek-chat": "deepseek-flash",
     "deepseek-reasoner": "deepseek-v4-pro",
 }
-MIN_TP_PASSWORD = 4
+MIN_TP_PASSWORD = 6
+MIN_TP_PASSWORD_LEGACY = 4
 MAX_TP_PASSWORD = 128
 MAX_APPLICATIONS_LIMIT = 500
 MAX_ROSTER_IMPORT = 5000
@@ -42,6 +45,17 @@ LOCK_SECONDS = 60
 TEACHER_SESSION_SECONDS = 7 * 86400
 STUDENT_SESSION_SECONDS = 7 * 86400
 REVEAL_RATE_LIMIT_PER_MIN = 10
+OTP_TTL_SECONDS = 600
+OTP_COOLDOWN_SECONDS = 60
+OTP_WINDOW_SECONDS = 900
+OTP_MAX_PER_EMAIL_WINDOW = 5
+OTP_MAX_PER_IP_WINDOW = 15
+OTP_MAX_ATTEMPTS = 5
+OTP_PURPOSES = ("teacher_register", "student_register", "teacher_reset", "student_reset")
+BARE_PUBLIC_SUFFIXES = frozenset({
+    "edu.cn", "ac.cn", "com.cn", "net.cn", "org.cn", "gov.cn", "mil.cn",
+    "co.uk", "ac.uk", "edu.au", "edu.hk", "edu.tw", "edu.sg",
+})
 
 
 def _default_trial_quota():
@@ -58,6 +72,18 @@ def _default_trial_quota():
 
 def _teacher_invite_code():
     return os.environ.get("TP_TEACHER_INVITE_CODE", "").strip()
+
+
+def _enforce_admission():
+    return os.environ.get("TP_ENFORCE_ADMISSION", "1").strip() == "1"
+
+
+def _require_email_otp():
+    return os.environ.get("TP_REQUIRE_EMAIL_OTP", "1").strip() == "1"
+
+
+def _min_password_len():
+    return MIN_TP_PASSWORD if (_enforce_admission() or _require_email_otp()) else MIN_TP_PASSWORD_LEGACY
 
 
 def _allow_demo_self_approve():
@@ -92,12 +118,67 @@ def _valid_email(email):
     return bool(re.match(r"^[^\s@]+@[^\s@]+\.[^\s@]+$", email))
 
 
-def _check_password_len(password):
-    if not isinstance(password, str) or len(password) < MIN_TP_PASSWORD:
-        return "密码至少 %d 位" % MIN_TP_PASSWORD
+def _check_password_len(password, minimum=None):
+    min_len = _min_password_len() if minimum is None else int(minimum)
+    if not isinstance(password, str) or len(password) < min_len:
+        return "密码至少 %d 位" % min_len
     if len(password) > MAX_TP_PASSWORD:
         return "密码不能超过 %d 位" % MAX_TP_PASSWORD
     return None
+
+
+def _normalize_domain_suffix(raw_suffix):
+    s = str(raw_suffix or "").strip().lower()
+    if not s:
+        raise ValueError("请输入教育邮箱后缀（例如 @bjtu.edu.cn）")
+    if not s.startswith("@"):
+        s = "@" + s
+    if len(s) > 100 or any(ch.isspace() for ch in s):
+        raise ValueError("教育邮箱后缀格式不正确")
+    host = s[1:]
+    if not host or "@" in host or "." not in host:
+        raise ValueError("教育邮箱后缀必须包含有效域名（例如 @bjtu.edu.cn）")
+    if not re.fullmatch(r"[a-z0-9-]+(\.[a-z0-9-]+)+", host):
+        raise ValueError("教育邮箱后缀仅支持字母、数字、连字符和点号")
+    if host in BARE_PUBLIC_SUFFIXES:
+        raise ValueError("不能将顶级公共后缀（如 %s）设为高校准入域名" % s)
+    return s
+
+
+def _email_matches_suffix(email_norm, domain_suffix):
+    if not email_norm or "@" not in email_norm or not domain_suffix or not domain_suffix.startswith("@"):
+        return False
+    host = email_norm.split("@", 1)[1]
+    suffix_host = domain_suffix[1:]
+    return ("@" + host == domain_suffix) or host.endswith("." + suffix_host)
+
+
+def _mask_email(email_str):
+    raw = str(email_str or "").strip()
+    if "@" not in raw:
+        return "***"
+    local, domain = raw.split("@", 1)
+    if len(local) <= 1:
+        masked_local = (local or "*") + "***"
+    elif len(local) == 2:
+        masked_local = local[0] + "***"
+    else:
+        masked_local = local[:2] + "***"
+    return masked_local + "@" + domain
+
+
+def _mask_host(host_str):
+    host = str(host_str or "").strip()
+    if not host:
+        return ""
+    parts = host.split(".")
+    if len(parts) >= 3:
+        head = parts[0][:2] + "***" if len(parts[0]) > 2 else "***"
+        return head + "." + ".".join(parts[1:])
+    if len(parts) == 2:
+        head = parts[0][:2] + "***" if len(parts[0]) > 2 else "***"
+        return head + "." + parts[1]
+    return host[:2] + "***" if len(host) > 2 else "***"
 
 
 def _parse_int(val, label, minimum=None, maximum=None):
@@ -166,6 +247,7 @@ _DDL_STATEMENTS = (
         pw_salt TEXT NOT NULL,
         pw_hash TEXT NOT NULL,
         wallet_granted_total INTEGER NOT NULL DEFAULT 0,
+        status TEXT NOT NULL DEFAULT 'active',
         created_at REAL NOT NULL,
         updated_at REAL NOT NULL
     )""",
@@ -194,6 +276,7 @@ _DDL_STATEMENTS = (
         id TEXT PRIMARY KEY,
         teacher_id TEXT NOT NULL,
         requested_tokens INTEGER NOT NULL,
+        approved_tokens INTEGER,
         reason TEXT NOT NULL,
         status TEXT NOT NULL DEFAULT 'pending',
         review_note TEXT,
@@ -284,13 +367,59 @@ _DDL_STATEMENTS = (
         response_json TEXT NOT NULL,
         created_at REAL NOT NULL
     )""",
+    """CREATE TABLE IF NOT EXISTS tp_edu_domains (
+        id TEXT PRIMARY KEY,
+        domain_suffix TEXT NOT NULL UNIQUE,
+        school_name TEXT NOT NULL,
+        default_trial_quota INTEGER NOT NULL DEFAULT 5000000,
+        status TEXT NOT NULL DEFAULT 'active',
+        note TEXT NOT NULL DEFAULT '',
+        created_at REAL NOT NULL,
+        updated_at REAL NOT NULL
+    )""",
+    """CREATE TABLE IF NOT EXISTS tp_email_whitelist (
+        id TEXT PRIMARY KEY,
+        email TEXT NOT NULL,
+        email_norm TEXT NOT NULL UNIQUE,
+        target_role TEXT NOT NULL DEFAULT 'teacher',
+        preset_name TEXT NOT NULL DEFAULT '',
+        preset_school TEXT NOT NULL DEFAULT '',
+        custom_trial_quota INTEGER,
+        status TEXT NOT NULL DEFAULT 'active',
+        activated_at REAL,
+        note TEXT NOT NULL DEFAULT '',
+        created_at REAL NOT NULL,
+        updated_at REAL NOT NULL
+    )""",
+    """CREATE TABLE IF NOT EXISTS tp_email_otps (
+        id TEXT PRIMARY KEY,
+        purpose TEXT NOT NULL,
+        email_norm TEXT NOT NULL,
+        code_hash TEXT NOT NULL,
+        attempts INTEGER NOT NULL DEFAULT 0,
+        max_attempts INTEGER NOT NULL DEFAULT 5,
+        client_ip TEXT NOT NULL DEFAULT '',
+        expires_at REAL NOT NULL,
+        consumed_at REAL,
+        created_at REAL NOT NULL
+    )""",
+    "CREATE INDEX IF NOT EXISTS idx_tp_otps_email_purpose ON tp_email_otps(email_norm, purpose, created_at)",
+    "CREATE INDEX IF NOT EXISTS idx_tp_otps_ip ON tp_email_otps(client_ip, created_at)",
 )
+
+
+def _ensure_column(conn, table, column, ddl_type):
+    cols = {row[1] for row in conn.execute("PRAGMA table_info(%s)" % table).fetchall()}
+    if column not in cols:
+        conn.execute("ALTER TABLE %s ADD COLUMN %s %s" % (table, column, ddl_type))
 
 
 def ensure_tables(conn):
     """逐条执行建表与索引语句，严格兼容 SQLite 与 PostgreSQL 16。"""
     for stmt in _DDL_STATEMENTS:
         conn.execute(stmt)
+    _ensure_column(conn, "tp_teachers", "status", "TEXT NOT NULL DEFAULT 'active'")
+    _ensure_column(conn, "tp_quota_applications", "approved_tokens", "INTEGER")
 
 
 # ==============================================================================
@@ -565,12 +694,19 @@ def _telemetry_get_class(relay_db, owner_refs, now=None):
 # ==============================================================================
 
 def _teacher_dict(row):
+    status = "active"
+    try:
+        if row["status"]:
+            status = row["status"]
+    except (KeyError, IndexError):
+        pass
     return {
         "id": row["id"],
         "name": row["name"],
         "title": row["title"],
         "school": row["school"],
         "email": row["email"],
+        "status": status,
         "walletGrantedTotal": int(row["wallet_granted_total"] or 0),
         "createdAt": _fmt_date(row["created_at"]),
     }
@@ -588,10 +724,22 @@ def _student_user_dict(row):
 
 
 def _application_dict(row):
+    approved_val = None
+    try:
+        approved_val = row["approved_tokens"]
+    except (KeyError, IndexError):
+        approved_val = None
+    if approved_val is not None:
+        approved_tokens = int(approved_val)
+    elif row["status"] == "approved":
+        approved_tokens = int(row["requested_tokens"] or 0)
+    else:
+        approved_tokens = None
     return {
         "id": row["id"],
         "teacherId": row["teacher_id"],
         "requestedTokens": int(row["requested_tokens"] or 0),
+        "approvedTokens": approved_tokens,
         "reason": row["reason"],
         "status": row["status"],
         "reviewNote": row["review_note"],
@@ -878,17 +1026,431 @@ def _save_idempotency(conn, scope_key, payload, now):
 
 
 # ==============================================================================
-# 公开配置与认证
+# 公开配置、准入校验、邮件 OTP 与认证
 # ==============================================================================
 
-def public_config(headers=None):
+def public_config(db_fn=None, headers=None):
+    edu_domains = []
+    if callable(db_fn):
+        conn = db_fn()
+        try:
+            rows = conn.execute(
+                "SELECT domain_suffix, school_name FROM tp_edu_domains WHERE status = 'active' "
+                "ORDER BY school_name ASC, domain_suffix ASC"
+            ).fetchall()
+            edu_domains = [
+                {"domainSuffix": r["domain_suffix"], "schoolName": r["school_name"]}
+                for r in rows
+            ]
+        finally:
+            conn.close()
     return {
         "relayBaseUrl": portal_service.relay_base_url(headers),
         "allowedModels": [m["id"] for m in config.V1_ALLOWED_MODELS],
         "defaultTrialQuota": _default_trial_quota(),
         "requireTeacherInviteCode": bool(_teacher_invite_code()),
         "allowDemoSelfApprove": _allow_demo_self_approve(),
+        "requireEmailOtp": _require_email_otp(),
+        "enforceAdmission": _enforce_admission(),
+        "eduDomains": edu_domains,
     }
+
+
+def _otp_code_hash(purpose, email_norm, code):
+    payload = ("tp:%s:%s:%s" % (purpose, email_norm, code)).encode("utf-8")
+    return hashlib.sha256(payload).hexdigest()
+
+
+def _smtp_config():
+    host = os.environ.get("SMTP_HOST", "").strip()
+    port_raw = os.environ.get("SMTP_PORT", "465").strip() or "465"
+    try:
+        port = int(port_raw)
+    except ValueError:
+        port = 465
+    tls_mode = os.environ.get("SMTP_TLS_MODE", "").strip().lower()
+    if tls_mode not in ("ssl", "starttls"):
+        tls_mode = "starttls" if port == 587 else "ssl"
+    user = os.environ.get("SMTP_USER", "").strip()
+    password = os.environ.get("SMTP_PASSWORD", "").strip()
+    sender = os.environ.get("SMTP_FROM", "").strip() or user
+    return host, port, tls_mode, user, password, sender
+
+
+def _smtp_sink_path():
+    if os.environ.get("DEMO_ALLOW_RESET") == "1":
+        return os.environ.get("TP_SMTP_SINK_FILE", "").strip()
+    return ""
+
+
+def _smtp_status():
+    host, port, tls_mode, user, password, sender = _smtp_config()
+    smtp_ready = bool(host and sender and (not user or password))
+    sink_ready = bool(_smtp_sink_path())
+    return {
+        "configured": smtp_ready or sink_ready,
+        "hostMasked": _mask_host(host),
+        "fromMasked": _mask_email(sender) if sender else "",
+        "userMasked": _mask_email(user) if user else "",
+        "port": port,
+        "tlsMode": tls_mode,
+    }
+
+
+def _send_tp_otp_email(recipient, purpose, code):
+    sink_path = _smtp_sink_path()
+    if sink_path:
+        parent = os.path.dirname(os.path.abspath(sink_path))
+        if parent:
+            os.makedirs(parent, exist_ok=True)
+        with open(sink_path, "a", encoding="utf-8") as fh:
+            fh.write(json.dumps({"to": recipient, "purpose": purpose, "code": code}, ensure_ascii=False) + "\n")
+        return None
+
+    host, port, tls_mode, user, password, sender = _smtp_config()
+    if not host or not sender or (user and not password):
+        return 503, {"error": "邮件验证码发信服务（SMTP）尚未配置，请联系浣溪管理员配置发信通道"}
+
+    purpose_labels = {
+        "teacher_register": "教师账号注册验证",
+        "student_register": "学生账号注册验证",
+        "teacher_reset": "教师密码重置验证",
+        "student_reset": "学生密码重置验证",
+        "smtp_test": "浣溪运营后台 SMTP 发信自检",
+    }
+    label = purpose_labels.get(purpose, "邮箱验证")
+    msg = email.message.EmailMessage()
+    msg["From"] = sender
+    msg["To"] = recipient
+    if purpose == "smtp_test":
+        msg["Subject"] = "[%s] %s" % (config.V1_PRODUCT_NAME, label)
+        msg.set_content(
+            "这是一封来自 %s（浣溪运营后台）的 SMTP 发信通道测试邮件。\n"
+            "如果您收到此邮件，说明邮件验证码发信通道已配置成功。\n" % config.V1_PRODUCT_NAME
+        )
+    else:
+        msg["Subject"] = "[%s] %s验证码" % (config.V1_PRODUCT_NAME, label)
+        msg.set_content(
+            "您正在进行「%s」。\n\n"
+            "本次邮箱验证码为：%s\n"
+            "有效期 10 分钟，请勿向他人泄露。\n" % (label, code)
+        )
+
+    try:
+        if tls_mode == "starttls":
+            with smtplib.SMTP(host, port, timeout=10) as client:
+                client.ehlo()
+                client.starttls()
+                client.ehlo()
+                if user and password:
+                    client.login(user, password)
+                client.send_message(msg)
+        else:
+            with smtplib.SMTP_SSL(host, port, timeout=10) as client:
+                if user and password:
+                    client.login(user, password)
+                client.send_message(msg)
+    except (smtplib.SMTPException, OSError, TimeoutError):
+        return 502, {"error": "验证码邮件发送失败，请稍后重试或联系管理员检查 SMTP 配置"}
+    return None
+
+
+def _match_active_edu_domain(conn, email_norm):
+    rows = conn.execute(
+        "SELECT * FROM tp_edu_domains WHERE status = 'active' ORDER BY LENGTH(domain_suffix) DESC"
+    ).fetchall()
+    for r in rows:
+        if _email_matches_suffix(email_norm, r["domain_suffix"]):
+            return r
+    return None
+
+
+def _match_active_whitelist(conn, email_norm, role):
+    roles = ("teacher", "both") if role == "teacher" else ("student", "both")
+    return conn.execute(
+        "SELECT * FROM tp_email_whitelist WHERE email_norm = ? AND status = 'active' AND target_role IN (?, ?)",
+        (email_norm, roles[0], roles[1]),
+    ).fetchone()
+
+
+def _verify_and_consume_otp(conn, purpose, email_norm, email_code, now):
+    code = str(email_code or "").strip()
+    if not code:
+        if conn.in_transaction:
+            conn.execute("ROLLBACK")
+        return 400, {"error": "请输入 6 位邮箱验证码"}
+    otp = conn.execute(
+        "SELECT * FROM tp_email_otps WHERE email_norm = ? AND purpose = ? AND consumed_at IS NULL "
+        "ORDER BY created_at DESC LIMIT 1",
+        (email_norm, purpose),
+    ).fetchone()
+    if not otp:
+        if conn.in_transaction:
+            conn.execute("ROLLBACK")
+        return 400, {"error": "请先获取邮箱验证码"}
+    if float(otp["expires_at"]) < now:
+        if conn.in_transaction:
+            conn.execute("ROLLBACK")
+        return 400, {"error": "邮箱验证码已过期，请重新获取"}
+    max_attempts = int(otp["max_attempts"] or OTP_MAX_ATTEMPTS)
+    attempts = int(otp["attempts"] or 0)
+    if attempts >= max_attempts:
+        if conn.in_transaction:
+            conn.execute("ROLLBACK")
+        return 429, {"error": "验证码错误次数过多，请重新获取验证码"}
+    expected_hash = _otp_code_hash(purpose, email_norm, code)
+    if not re.fullmatch(r"\d{6}", code) or not hmac.compare_digest(expected_hash, otp["code_hash"]):
+        conn.execute(
+            "UPDATE tp_email_otps SET attempts = ? WHERE id = ?",
+            (attempts + 1, otp["id"]),
+        )
+        conn.execute("COMMIT")
+        return 400, {"error": "邮箱验证码错误，请核对后重试"}
+    conn.execute("UPDATE tp_email_otps SET consumed_at = ? WHERE id = ?", (now, otp["id"]))
+    return None
+
+
+def auth_send_code(db_fn, lock, data, client_ip=""):
+    purpose = str((data or {}).get("purpose") or "").strip()
+    if purpose not in OTP_PURPOSES:
+        return 400, {"error": "不支持的验证码用途"}
+
+    email_raw = str((data or {}).get("email") or "").strip()
+    email_norm = email_raw.lower()
+    student_no = str((data or {}).get("studentNo") or "").strip()
+    student_no_norm = student_no.lower()
+    name = str((data or {}).get("name") or "").strip()
+    identity = str((data or {}).get("identity") or email_raw).strip().lower()
+    ip_str = str(client_ip or "").strip()[:64]
+
+    if purpose == "teacher_register":
+        if not _valid_email(email_norm):
+            return 400, {"error": "请输入有效的教学邮箱"}
+    elif purpose == "student_register":
+        if not student_no or len(student_no) > 40 or any(ch.isspace() for ch in student_no):
+            return 400, {"error": "请填写有效的学号（不含空格）"}
+        if not name or len(name) > 60:
+            return 400, {"error": "请填写真实姓名"}
+        if not _valid_email(email_norm):
+            return 400, {"error": "请输入有效的校园邮箱"}
+    elif purpose == "teacher_reset":
+        email_norm = identity
+        if not _valid_email(email_norm):
+            return 400, {"error": "请输入有效的注册教学邮箱"}
+    elif purpose == "student_reset":
+        if not identity:
+            return 400, {"error": "请输入注册学号或绑定邮箱"}
+
+    now = time.time()
+    otp_id = "tpo_" + secrets.token_hex(8)
+    code = "%06d" % secrets.randbelow(1_000_000)
+
+    with lock:
+        conn = db_fn()
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            if purpose == "teacher_register":
+                if conn.execute("SELECT 1 FROM tp_teachers WHERE email_norm = ?", (email_norm,)).fetchone():
+                    conn.execute("ROLLBACK")
+                    return 409, {"error": "该邮箱已注册，请直接切换登录"}
+                if _enforce_admission():
+                    wl = _match_active_whitelist(conn, email_norm, "teacher")
+                    dom = _match_active_edu_domain(conn, email_norm)
+                    if not wl and not dom:
+                        conn.execute("ROLLBACK")
+                        return 403, {"error": "当前仅向合作高校教育邮箱或白名单教师开放注册，请联系浣溪管理员添加准入名单"}
+                recipient = email_raw
+            elif purpose == "student_register":
+                if conn.execute(
+                    "SELECT 1 FROM tp_students WHERE student_no_norm = ? OR email_norm = ?",
+                    (student_no_norm, email_norm),
+                ).fetchone():
+                    conn.execute("ROLLBACK")
+                    return 409, {"error": "该学号或邮箱已被注册绑定，请直接登录"}
+                if _enforce_admission():
+                    roster_rows = conn.execute(
+                        "SELECT m.student_name FROM tp_class_members m "
+                        "JOIN tp_classes c ON c.id = m.class_id "
+                        "WHERE c.lifecycle = 'active' AND m.student_no_norm = ?",
+                        (student_no_norm,),
+                    ).fetchall()
+                    if not roster_rows:
+                        conn.execute("ROLLBACK")
+                        return 403, {"error": "未查询到该学号在任何开课班级名单中，请先联系任课教师将您导入班级名单后再注册"}
+                    if not any(r["student_name"].strip() == name for r in roster_rows):
+                        conn.execute("ROLLBACK")
+                        return 403, {"error": "学号与真实姓名同任课教师导入的班级名单不一致，请核对后重试"}
+                    wl = _match_active_whitelist(conn, email_norm, "student")
+                    dom = _match_active_edu_domain(conn, email_norm)
+                    if not wl and not dom:
+                        conn.execute("ROLLBACK")
+                        return 403, {"error": "学生注册仅限使用已开通的合作高校教育邮箱"}
+                recipient = email_raw
+            elif purpose == "teacher_reset":
+                trow = conn.execute("SELECT * FROM tp_teachers WHERE email_norm = ?", (email_norm,)).fetchone()
+                if not trow:
+                    conn.execute("ROLLBACK")
+                    return 404, {"error": "未找到该邮箱对应的教师账号"}
+                if trow["status"] == "disabled":
+                    conn.execute("ROLLBACK")
+                    return 403, {"error": "该教师账号已被停用，请联系浣溪管理员"}
+                recipient = trow["email"]
+                email_norm = trow["email_norm"]
+            else:
+                srow = conn.execute(
+                    "SELECT * FROM tp_students WHERE student_no_norm = ? OR email_norm = ?",
+                    (identity, identity),
+                ).fetchone()
+                if not srow:
+                    conn.execute("ROLLBACK")
+                    return 404, {"error": "未找到该学号或邮箱对应的学生账号"}
+                recipient = srow["email"]
+                email_norm = srow["email_norm"]
+
+            if not _smtp_status()["configured"]:
+                conn.execute("ROLLBACK")
+                return 503, {"error": "邮件验证码发信服务（SMTP）尚未配置，请联系浣溪管理员配置发信通道"}
+
+            latest = conn.execute(
+                "SELECT created_at FROM tp_email_otps WHERE email_norm = ? AND purpose = ? "
+                "ORDER BY created_at DESC LIMIT 1",
+                (email_norm, purpose),
+            ).fetchone()
+            if latest and (now - float(latest["created_at"])) < OTP_COOLDOWN_SECONDS:
+                wait_s = int(OTP_COOLDOWN_SECONDS - (now - float(latest["created_at"]))) + 1
+                conn.execute("ROLLBACK")
+                return 429, {"error": "发送过于频繁，请 %d 秒后再试" % wait_s, "cooldownSeconds": wait_s}
+
+            email_count = conn.execute(
+                "SELECT COUNT(*) FROM tp_email_otps WHERE email_norm = ? AND created_at >= ?",
+                (email_norm, now - OTP_WINDOW_SECONDS),
+            ).fetchone()[0]
+            if email_count >= OTP_MAX_PER_EMAIL_WINDOW:
+                conn.execute("ROLLBACK")
+                return 429, {"error": "15 分钟内请求验证码次数过多，请稍后再试"}
+
+            if ip_str:
+                ip_count = conn.execute(
+                    "SELECT COUNT(*) FROM tp_email_otps WHERE client_ip = ? AND created_at >= ?",
+                    (ip_str, now - OTP_WINDOW_SECONDS),
+                ).fetchone()[0]
+                if ip_count >= OTP_MAX_PER_IP_WINDOW:
+                    conn.execute("ROLLBACK")
+                    return 429, {"error": "当前网络请求验证码过于频繁，请稍后再试"}
+
+            conn.execute(
+                "INSERT INTO tp_email_otps (id, purpose, email_norm, code_hash, attempts, max_attempts, "
+                "client_ip, expires_at, consumed_at, created_at) VALUES (?, ?, ?, ?, 0, ?, ?, ?, NULL, ?)",
+                (otp_id, purpose, email_norm, _otp_code_hash(purpose, email_norm, code),
+                 OTP_MAX_ATTEMPTS, ip_str, now + OTP_TTL_SECONDS, now),
+            )
+            conn.execute("COMMIT")
+        except BaseException:
+            if conn.in_transaction:
+                conn.execute("ROLLBACK")
+            raise
+        finally:
+            conn.close()
+
+    send_err = _send_tp_otp_email(recipient, purpose, code)
+    if send_err:
+        with lock:
+            conn = db_fn()
+            try:
+                conn.execute("BEGIN IMMEDIATE")
+                conn.execute("DELETE FROM tp_email_otps WHERE id = ?", (otp_id,))
+                conn.execute("COMMIT")
+            except BaseException:
+                if conn.in_transaction:
+                    conn.execute("ROLLBACK")
+            finally:
+                conn.close()
+        return send_err
+
+    return 200, {
+        "ok": True,
+        "maskedEmail": _mask_email(recipient),
+        "cooldownSeconds": OTP_COOLDOWN_SECONDS,
+        "expiresInSeconds": OTP_TTL_SECONDS,
+    }
+
+
+def auth_reset_password(db_fn, lock, hash_password_fn, data):
+    role = str((data or {}).get("role") or "").strip().lower()
+    if role not in ("teacher", "student"):
+        return 400, {"error": "请指定账号角色（teacher 或 student）"}
+    ident = str((data or {}).get("identity") or "").strip().lower()
+    if not ident:
+        return 400, {"error": "请填写注册邮箱或学号"}
+    new_password = (data or {}).get("newPassword")
+    pw_err = _check_password_len(new_password, minimum=MIN_TP_PASSWORD)
+    if pw_err:
+        return 400, {"error": pw_err}
+    email_code = (data or {}).get("emailCode")
+
+    now = time.time()
+    salt = secrets.token_bytes(16)
+    pw_hash = hash_password_fn(new_password, salt)
+
+    with lock:
+        conn = db_fn()
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            if role == "teacher":
+                row = conn.execute("SELECT * FROM tp_teachers WHERE email_norm = ?", (ident,)).fetchone()
+                if not row:
+                    conn.execute("ROLLBACK")
+                    return 404, {"error": "未找到该邮箱对应的教师账号"}
+                if row["status"] == "disabled":
+                    conn.execute("ROLLBACK")
+                    return 403, {"error": "该教师账号已被停用，请联系浣溪管理员"}
+                purpose = "teacher_reset"
+                target_email_norm = row["email_norm"]
+                table = "tp_teachers"
+                fail_keys = ("tp_t:" + target_email_norm,)
+                audit_role = "tp_teacher"
+                audit_type = "tp_teacher"
+            else:
+                row = conn.execute(
+                    "SELECT * FROM tp_students WHERE student_no_norm = ? OR email_norm = ?",
+                    (ident, ident),
+                ).fetchone()
+                if not row:
+                    conn.execute("ROLLBACK")
+                    return 404, {"error": "未找到该学号或邮箱对应的学生账号"}
+                purpose = "student_reset"
+                target_email_norm = row["email_norm"]
+                table = "tp_students"
+                fail_keys = ("tp_s:" + row["student_no_norm"], "tp_s:" + target_email_norm)
+                audit_role = "tp_student"
+                audit_type = "tp_student"
+
+            otp_err = _verify_and_consume_otp(conn, purpose, target_email_norm, email_code, now)
+            if otp_err:
+                return otp_err
+
+            conn.execute(
+                "UPDATE %s SET pw_salt = ?, pw_hash = ?, updated_at = ? WHERE id = ?" % table,
+                (salt.hex(), pw_hash, now, row["id"]),
+            )
+            conn.execute(
+                "DELETE FROM tp_sessions WHERE role = ? AND principal_id = ?",
+                (role, row["id"]),
+            )
+            for fk in fail_keys:
+                conn.execute("DELETE FROM login_failures WHERE owner_ref = ?", (fk,))
+            org_service.audit(
+                conn, row["id"], audit_role, None,
+                "tp.password.reset", audit_type, row["id"],
+            )
+            conn.execute("COMMIT")
+            return 200, {"ok": True}
+        except BaseException:
+            if conn.in_transaction:
+                conn.execute("ROLLBACK")
+            raise
+        finally:
+            conn.close()
 
 
 def _new_tp_session(conn, role, principal_id, token_digest_fn, now, ttl):
@@ -944,6 +1506,8 @@ def require_tp_user(db_fn, token_digest_fn, token, expected_role=None):
             row = conn.execute("SELECT * FROM tp_teachers WHERE id = ?", (sess["principal_id"],)).fetchone()
             if not row:
                 raise authz.AuthzError(401, "教师账号不存在")
+            if row["status"] == "disabled":
+                raise authz.AuthzError(403, "该教师账号已被停用，请联系浣溪管理员")
             return {"role": "teacher", "id": row["id"], "row": row}
         if role == "student":
             row = conn.execute("SELECT * FROM tp_students WHERE id = ?", (sess["principal_id"],)).fetchone()
@@ -987,6 +1551,7 @@ def teacher_register(db_fn, lock, hash_password_fn, token_digest_fn, data):
     email_norm = email.lower()
     password = (data or {}).get("password")
     invite_code = str((data or {}).get("inviteCode") or "").strip()
+    email_code = (data or {}).get("emailCode")
 
     required_code = _teacher_invite_code()
     if required_code:
@@ -1004,7 +1569,6 @@ def teacher_register(db_fn, lock, hash_password_fn, token_digest_fn, data):
         return 400, {"error": pw_err}
 
     now = time.time()
-    trial_quota = _default_trial_quota()
     salt = secrets.token_bytes(16)
     pw_hash = hash_password_fn(password, salt)
     tid = "tpt_" + secrets.token_hex(8)
@@ -1016,9 +1580,31 @@ def teacher_register(db_fn, lock, hash_password_fn, token_digest_fn, data):
             if conn.execute("SELECT 1 FROM tp_teachers WHERE email_norm = ?", (email_norm,)).fetchone():
                 conn.execute("ROLLBACK")
                 return 409, {"error": "该邮箱已注册，请直接切换登录"}
+            wl = _match_active_whitelist(conn, email_norm, "teacher")
+            dom = _match_active_edu_domain(conn, email_norm)
+            if _enforce_admission() and not wl and not dom:
+                conn.execute("ROLLBACK")
+                return 403, {"error": "当前仅向合作高校教育邮箱或白名单教师开放注册，请联系浣溪管理员添加准入名单"}
+            if _require_email_otp():
+                otp_err = _verify_and_consume_otp(conn, "teacher_register", email_norm, email_code, now)
+                if otp_err:
+                    return otp_err
+
+            if wl and wl["custom_trial_quota"] is not None:
+                trial_quota = int(wl["custom_trial_quota"])
+            elif dom:
+                trial_quota = int(dom["default_trial_quota"])
+            else:
+                trial_quota = _default_trial_quota()
+
+            if wl:
+                conn.execute(
+                    "UPDATE tp_email_whitelist SET activated_at = COALESCE(activated_at, ?), updated_at = ? WHERE id = ?",
+                    (now, now, wl["id"]),
+                )
             conn.execute(
                 "INSERT INTO tp_teachers (id, name, title, school, email, email_norm, pw_salt, pw_hash, "
-                "wallet_granted_total, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "wallet_granted_total, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?)",
                 (tid, name, title[:40], school, email, email_norm, salt.hex(), pw_hash, trial_quota, now, now),
             )
             _append_pool_ledger(
@@ -1062,6 +1648,9 @@ def teacher_login(db_fn, lock, hash_password_fn, token_digest_fn, data):
                 _record_login_failure(conn, fail_key, now)
                 conn.execute("COMMIT")
                 return 401, {"error": "教师邮箱或密码错误"}
+            if row["status"] == "disabled":
+                conn.execute("ROLLBACK")
+                return 403, {"error": "该教师账号已被停用，请联系浣溪管理员"}
             conn.execute("DELETE FROM login_failures WHERE owner_ref = ?", (fail_key,))
             token = _new_tp_session(conn, "teacher", row["id"], token_digest_fn, now, TEACHER_SESSION_SECONDS)
             conn.execute("COMMIT")
@@ -1082,6 +1671,7 @@ def student_register(db_fn, lock, hash_password_fn, token_digest_fn, data):
     email = str((data or {}).get("email") or "").strip()
     email_norm = email.lower()
     password = (data or {}).get("password")
+    email_code = (data or {}).get("emailCode")
 
     if not student_no or len(student_no) > 40 or any(ch.isspace() for ch in student_no):
         return 400, {"error": "请填写有效的学号（不含空格）"}
@@ -1110,6 +1700,34 @@ def student_register(db_fn, lock, hash_password_fn, token_digest_fn, data):
             ).fetchone():
                 conn.execute("ROLLBACK")
                 return 409, {"error": "该学号或邮箱已被注册绑定，请直接登录"}
+            wl = _match_active_whitelist(conn, email_norm, "student")
+            dom = _match_active_edu_domain(conn, email_norm)
+            if _enforce_admission():
+                roster_rows = conn.execute(
+                    "SELECT m.student_name FROM tp_class_members m "
+                    "JOIN tp_classes c ON c.id = m.class_id "
+                    "WHERE c.lifecycle = 'active' AND m.student_no_norm = ?",
+                    (student_no_norm,),
+                ).fetchall()
+                if not roster_rows:
+                    conn.execute("ROLLBACK")
+                    return 403, {"error": "未查询到该学号在任何开课班级名单中，请先联系任课教师将您导入班级名单后再注册"}
+                if not any(r["student_name"].strip() == name for r in roster_rows):
+                    conn.execute("ROLLBACK")
+                    return 403, {"error": "学号与真实姓名同任课教师导入的班级名单不一致，请核对后重试"}
+                if not wl and not dom:
+                    conn.execute("ROLLBACK")
+                    return 403, {"error": "学生注册仅限使用已开通的合作高校教育邮箱"}
+            if _require_email_otp():
+                otp_err = _verify_and_consume_otp(conn, "student_register", email_norm, email_code, now)
+                if otp_err:
+                    return otp_err
+
+            if wl:
+                conn.execute(
+                    "UPDATE tp_email_whitelist SET activated_at = COALESCE(activated_at, ?), updated_at = ? WHERE id = ?",
+                    (now, now, wl["id"]),
+                )
             conn.execute(
                 "INSERT INTO tp_students (id, student_no, student_no_norm, name, school, email, email_norm, "
                 "pw_salt, pw_hash, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -1304,9 +1922,9 @@ def teacher_demo_approve_application(db_fn, lock, teacher_user, app_id):
                 return 409, {"error": "该申请已处理"}
             tokens = int(app["requested_tokens"])
             conn.execute(
-                "UPDATE tp_quota_applications SET status = 'approved', review_note = '演示模式自动审批通过', "
-                "reviewed_by = ?, reviewed_at = ? WHERE id = ?",
-                (tid, now, app_id),
+                "UPDATE tp_quota_applications SET status = 'approved', approved_tokens = ?, "
+                "review_note = '演示模式自动审批通过', reviewed_by = ?, reviewed_at = ? WHERE id = ?",
+                (tokens, tid, now, app_id),
             )
             conn.execute(
                 "UPDATE tp_teachers SET wallet_granted_total = wallet_granted_total + ?, updated_at = ? WHERE id = ?",
@@ -2871,7 +3489,702 @@ def student_rotate_key(db_fn, lock, relay_db, student_user, class_id, data=None)
 
 def _require_platform_admin(principal):
     if not principal or principal.get("role") != authz.PLATFORM_ADMIN:
-        raise authz.AuthzError(403, "仅平台管理员可处理课程教师算力扩容审批")
+        raise authz.AuthzError(403, "仅平台管理员可访问浣溪运营后台")
+
+
+def _edu_domain_dict(row, teachers=None, students=None):
+    suffix = row["domain_suffix"]
+    t_cnt = sum(1 for t in (teachers or ()) if _email_matches_suffix(t["email_norm"], suffix))
+    s_cnt = sum(1 for s in (students or ()) if _email_matches_suffix(s["email_norm"], suffix))
+    return {
+        "id": row["id"],
+        "domainSuffix": suffix,
+        "schoolName": row["school_name"],
+        "defaultTrialQuota": int(row["default_trial_quota"] or 0),
+        "status": row["status"],
+        "note": row["note"] or "",
+        "teacherCount": t_cnt,
+        "studentCount": s_cnt,
+        "createdAt": _fmt_date(row["created_at"]),
+    }
+
+
+def _whitelist_dict(row, teacher_emails=None, student_emails=None):
+    en = row["email_norm"]
+    tr = row["target_role"]
+    is_reg = bool(row["activated_at"])
+    if not is_reg:
+        if tr in ("teacher", "both") and teacher_emails and en in teacher_emails:
+            is_reg = True
+        elif tr in ("student", "both") and student_emails and en in student_emails:
+            is_reg = True
+    return {
+        "id": row["id"],
+        "email": row["email"],
+        "targetRole": tr,
+        "presetName": row["preset_name"] or "",
+        "presetSchool": row["preset_school"] or "",
+        "customTrialQuota": int(row["custom_trial_quota"]) if row["custom_trial_quota"] is not None else None,
+        "status": row["status"],
+        "isRegistered": is_reg,
+        "activatedAt": _fmt_minute(row["activated_at"]),
+        "note": row["note"] or "",
+        "createdAt": _fmt_date(row["created_at"]),
+    }
+
+
+def _teacher_admin_summary(row, classes, members_by_class):
+    class_count = len(classes)
+    active_class_count = 0
+    student_count = 0
+    active_allocated = 0
+    archived_consumed = 0
+    real_consumed = 0
+    today_consumed = 0
+    for c in classes:
+        is_active = c["lifecycle"] == "active"
+        if is_active:
+            active_class_count += 1
+        mlist = members_by_class.get(c["id"], ())
+        student_count += len(mlist)
+        for m in mlist:
+            tq = int(m["total_quota"] or 0)
+            if is_active:
+                active_allocated += tq
+                today_consumed += int(m["today_used_cached"] or 0)
+            else:
+                archived_consumed += tq
+            real_consumed += int(m["used_tokens_cached"] or 0)
+    granted_total = int(row["wallet_granted_total"] or 0)
+    status = row["status"] if row["status"] else "active"
+    return {
+        "id": row["id"],
+        "name": row["name"],
+        "title": row["title"],
+        "school": row["school"],
+        "email": row["email"],
+        "status": status,
+        "classCount": class_count,
+        "activeClassCount": active_class_count,
+        "studentCount": student_count,
+        "grantedTotal": granted_total,
+        "activeAllocated": active_allocated,
+        "archivedConsumed": archived_consumed,
+        "realConsumedTotal": real_consumed,
+        "todayConsumedTokens": today_consumed,
+        "poolAvailable": granted_total - active_allocated - archived_consumed,
+        "createdAt": _fmt_date(row["created_at"]),
+    }
+
+
+def _load_teacher_admin_summary(conn, teacher_row):
+    classes = conn.execute(
+        "SELECT * FROM tp_classes WHERE teacher_id = ?", (teacher_row["id"],)
+    ).fetchall()
+    members_by_class = {}
+    if classes:
+        cids = [c["id"] for c in classes]
+        ph = ",".join("?" for _ in cids)
+        mrows = conn.execute(
+            "SELECT * FROM tp_class_members WHERE class_id IN (%s)" % ph, tuple(cids)
+        ).fetchall()
+        for m in mrows:
+            members_by_class.setdefault(m["class_id"], []).append(m)
+    return _teacher_admin_summary(teacher_row, classes, members_by_class)
+
+
+def admin_bootstrap(db_fn, relay_db, principal):
+    _require_platform_admin(principal)
+    conn = db_fn()
+    try:
+        active_classes = conn.execute("SELECT * FROM tp_classes WHERE lifecycle = 'active'").fetchall()
+    finally:
+        conn.close()
+    try:
+        _sync_active_class_telemetry(db_fn, relay_db, active_classes)
+    except Exception:
+        pass
+
+    conn = db_fn()
+    try:
+        domain_rows = conn.execute("SELECT * FROM tp_edu_domains ORDER BY created_at DESC").fetchall()
+        wl_rows = conn.execute("SELECT * FROM tp_email_whitelist ORDER BY created_at DESC").fetchall()
+        teacher_rows = conn.execute("SELECT * FROM tp_teachers ORDER BY created_at DESC").fetchall()
+        student_rows = conn.execute("SELECT id, email_norm FROM tp_students").fetchall()
+        class_rows = conn.execute("SELECT * FROM tp_classes").fetchall()
+        member_rows = conn.execute("SELECT * FROM tp_class_members").fetchall()
+        app_rows = conn.execute(
+            "SELECT a.*, t.name AS teacher_name, t.title AS teacher_title, t.email AS teacher_email, "
+            "t.school AS teacher_school, t.wallet_granted_total AS current_granted_total "
+            "FROM tp_quota_applications a "
+            "JOIN tp_teachers t ON t.id = a.teacher_id "
+            "ORDER BY CASE a.status WHEN 'pending' THEN 0 ELSE 1 END, a.created_at DESC LIMIT ?",
+            (MAX_APPLICATIONS_LIMIT,),
+        ).fetchall()
+
+        classes_by_teacher = {}
+        active_classes_cnt = 0
+        archived_classes_cnt = 0
+        for c in class_rows:
+            classes_by_teacher.setdefault(c["teacher_id"], []).append(c)
+            if c["lifecycle"] == "active":
+                active_classes_cnt += 1
+            else:
+                archived_classes_cnt += 1
+
+        members_by_class = {}
+        claimed_student_ids = set()
+        for m in member_rows:
+            members_by_class.setdefault(m["class_id"], []).append(m)
+            if m["student_user_id"] and m["status"] != "pending_claim":
+                claimed_student_ids.add(m["student_user_id"])
+
+        teacher_emails = {t["email_norm"] for t in teacher_rows}
+        student_emails = {s["email_norm"] for s in student_rows}
+
+        teachers = []
+        teacher_map = {}
+        for t in teacher_rows:
+            summary = _teacher_admin_summary(t, classes_by_teacher.get(t["id"], ()), members_by_class)
+            teachers.append(summary)
+            teacher_map[t["id"]] = summary
+
+        edu_domains = [_edu_domain_dict(d, teachers=teacher_rows, students=student_rows) for d in domain_rows]
+        whitelist = [_whitelist_dict(w, teacher_emails=teacher_emails, student_emails=student_emails) for w in wl_rows]
+
+        applications = []
+        for r in app_rows:
+            tsum = teacher_map.get(r["teacher_id"]) or {}
+            approved_val = r["approved_tokens"]
+            if approved_val is not None:
+                approved_tokens = int(approved_val)
+            elif r["status"] == "approved":
+                approved_tokens = int(r["requested_tokens"] or 0)
+            else:
+                approved_tokens = None
+            applications.append({
+                "id": r["id"],
+                "teacherId": r["teacher_id"],
+                "teacherName": r["teacher_name"],
+                "teacherTitle": r["teacher_title"],
+                "teacherSchool": r["teacher_school"],
+                "teacherEmail": r["teacher_email"],
+                "currentGrantedTotal": int(r["current_granted_total"] or 0),
+                "currentPoolAvailable": int(tsum.get("poolAvailable") or 0),
+                "currentConsumedTotal": int(tsum.get("realConsumedTotal") or 0),
+                "requestedTokens": int(r["requested_tokens"] or 0),
+                "approvedTokens": approved_tokens,
+                "reason": r["reason"],
+                "status": r["status"],
+                "reviewNote": r["review_note"],
+                "createdAt": _fmt_minute(r["created_at"]),
+                "reviewedAt": _fmt_minute(r["reviewed_at"]),
+            })
+
+        overview = {
+            "totalEduDomains": len(edu_domains),
+            "activeEduDomains": sum(1 for d in edu_domains if d["status"] == "active"),
+            "totalWhitelist": len(whitelist),
+            "totalTeachers": len(teachers),
+            "activeTeachers": sum(1 for t in teachers if t["status"] == "active"),
+            "activeClasses": active_classes_cnt,
+            "archivedClasses": archived_classes_cnt,
+            "claimedStudents": len(claimed_student_ids),
+            "totalGrantedQuota": sum(t["grantedTotal"] for t in teachers),
+            "activeAllocatedQuota": sum(t["activeAllocated"] for t in teachers),
+            "totalConsumedTokens": sum(t["realConsumedTotal"] for t in teachers),
+            "todayConsumedTokens": sum(t["todayConsumedTokens"] for t in teachers),
+            "poolAvailableTotal": sum(t["poolAvailable"] for t in teachers),
+        }
+        return 200, {
+            "overview": overview,
+            "smtpStatus": _smtp_status(),
+            "eduDomains": edu_domains,
+            "whitelist": whitelist,
+            "teachers": teachers,
+            "applications": applications,
+        }
+    finally:
+        conn.close()
+
+
+def admin_create_edu_domain(db_fn, lock, principal, data):
+    _require_platform_admin(principal)
+    suffix = _normalize_domain_suffix((data or {}).get("domainSuffix"))
+    school_name = str((data or {}).get("schoolName") or "").strip()
+    if not school_name or len(school_name) > 100:
+        return 400, {"error": "请填写高校或学院名称（1~100 字符）"}
+    raw_quota = (data or {}).get("defaultTrialQuota")
+    if raw_quota is None or str(raw_quota).strip() == "":
+        default_quota = _default_trial_quota()
+    else:
+        default_quota = _parse_int(raw_quota, "新教师默认初始额度", minimum=0, maximum=10_000_000_000)
+    note = str((data or {}).get("note") or "").strip()[:300]
+    now = time.time()
+    did = "tpd_" + secrets.token_hex(8)
+
+    with lock:
+        conn = db_fn()
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            if conn.execute("SELECT 1 FROM tp_edu_domains WHERE domain_suffix = ?", (suffix,)).fetchone():
+                conn.execute("ROLLBACK")
+                return 409, {"error": "该高校教育邮箱后缀已存在"}
+            conn.execute(
+                "INSERT INTO tp_edu_domains (id, domain_suffix, school_name, default_trial_quota, status, note, created_at, updated_at) "
+                "VALUES (?, ?, ?, ?, 'active', ?, ?, ?)",
+                (did, suffix, school_name, default_quota, note, now, now),
+            )
+            org_service.audit(
+                conn, principal.get("user_id"), principal["role"], None,
+                "tp.edu_domain.create", "tp_edu_domain", did,
+                metadata={"domainSuffix": suffix, "schoolName": school_name, "defaultTrialQuota": default_quota},
+            )
+            row = conn.execute("SELECT * FROM tp_edu_domains WHERE id = ?", (did,)).fetchone()
+            conn.execute("COMMIT")
+            return 201, {"ok": True, "eduDomain": _edu_domain_dict(row)}
+        except BaseException:
+            if conn.in_transaction:
+                conn.execute("ROLLBACK")
+            raise
+        finally:
+            conn.close()
+
+
+def admin_update_edu_domain(db_fn, lock, principal, domain_id, data):
+    _require_platform_admin(principal)
+    data = data or {}
+    now = time.time()
+    with lock:
+        conn = db_fn()
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute("SELECT * FROM tp_edu_domains WHERE id = ?", (domain_id,)).fetchone()
+            if not row:
+                conn.execute("ROLLBACK")
+                return 404, {"error": "未找到该高校邮箱后缀配置"}
+            suffix = row["domain_suffix"]
+            if "domainSuffix" in data and data.get("domainSuffix") is not None and str(data.get("domainSuffix")).strip() != "":
+                suffix = _normalize_domain_suffix(data.get("domainSuffix"))
+                dup = conn.execute(
+                    "SELECT 1 FROM tp_edu_domains WHERE domain_suffix = ? AND id != ?", (suffix, domain_id)
+                ).fetchone()
+                if dup:
+                    conn.execute("ROLLBACK")
+                    return 409, {"error": "该高校教育邮箱后缀已存在"}
+            school_name = row["school_name"]
+            if "schoolName" in data and data.get("schoolName") is not None:
+                school_name = str(data.get("schoolName") or "").strip()
+                if not school_name or len(school_name) > 100:
+                    conn.execute("ROLLBACK")
+                    return 400, {"error": "请填写高校或学院名称（1~100 字符）"}
+            default_quota = int(row["default_trial_quota"] or 0)
+            if "defaultTrialQuota" in data and data.get("defaultTrialQuota") is not None and str(data.get("defaultTrialQuota")).strip() != "":
+                default_quota = _parse_int(data.get("defaultTrialQuota"), "新教师默认初始额度", minimum=0, maximum=10_000_000_000)
+            status = row["status"]
+            if "status" in data and data.get("status") is not None:
+                status = str(data.get("status") or "").strip()
+                if status not in ("active", "disabled"):
+                    conn.execute("ROLLBACK")
+                    return 400, {"error": "状态只能为 active 或 disabled"}
+            note = row["note"] or ""
+            if "note" in data and data.get("note") is not None:
+                note = str(data.get("note") or "").strip()[:300]
+
+            conn.execute(
+                "UPDATE tp_edu_domains SET domain_suffix = ?, school_name = ?, default_trial_quota = ?, "
+                "status = ?, note = ?, updated_at = ? WHERE id = ?",
+                (suffix, school_name, default_quota, status, note, now, domain_id),
+            )
+            org_service.audit(
+                conn, principal.get("user_id"), principal["role"], None,
+                "tp.edu_domain.update", "tp_edu_domain", domain_id,
+                metadata={"domainSuffix": suffix, "status": status, "defaultTrialQuota": default_quota},
+            )
+            updated = conn.execute("SELECT * FROM tp_edu_domains WHERE id = ?", (domain_id,)).fetchone()
+            conn.execute("COMMIT")
+            return 200, {"ok": True, "eduDomain": _edu_domain_dict(updated)}
+        except BaseException:
+            if conn.in_transaction:
+                conn.execute("ROLLBACK")
+            raise
+        finally:
+            conn.close()
+
+
+def admin_delete_edu_domain(db_fn, lock, principal, domain_id):
+    _require_platform_admin(principal)
+    with lock:
+        conn = db_fn()
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute("SELECT * FROM tp_edu_domains WHERE id = ?", (domain_id,)).fetchone()
+            if not row:
+                conn.execute("ROLLBACK")
+                return 404, {"error": "未找到该高校邮箱后缀配置"}
+            conn.execute("DELETE FROM tp_edu_domains WHERE id = ?", (domain_id,))
+            org_service.audit(
+                conn, principal.get("user_id"), principal["role"], None,
+                "tp.edu_domain.delete", "tp_edu_domain", domain_id,
+                metadata={"domainSuffix": row["domain_suffix"]},
+            )
+            conn.execute("COMMIT")
+            return 200, {"ok": True}
+        except BaseException:
+            if conn.in_transaction:
+                conn.execute("ROLLBACK")
+            raise
+        finally:
+            conn.close()
+
+
+def _parse_whitelist_custom_quota(raw_val):
+    if raw_val is None or str(raw_val).strip() == "":
+        return None
+    return _parse_int(raw_val, "预设教师初始额度", minimum=0, maximum=10_000_000_000)
+
+
+def admin_add_whitelist(db_fn, lock, principal, data):
+    _require_platform_admin(principal)
+    data = data or {}
+    target_role = str(data.get("targetRole") or "teacher").strip().lower()
+    if target_role not in ("teacher", "student", "both"):
+        return 400, {"error": "适用角色只能为 teacher、student 或 both"}
+    custom_quota = _parse_whitelist_custom_quota(data.get("customTrialQuota"))
+    note = str(data.get("note") or "").strip()[:300]
+    raw_text = str(data.get("rawText") or "").strip()
+    now = time.time()
+
+    if raw_text:
+        entries = []
+        seen_norms = set()
+        for idx, raw_line in enumerate(raw_text.splitlines(), start=1):
+            line = raw_line.strip()
+            if not line or line.startswith("#"):
+                continue
+            parts = [p.strip() for p in re.split(r"[,，\t]+", line)]
+            em = parts[0] if parts else ""
+            em_norm = em.lower()
+            if not _valid_email(em_norm):
+                return 400, {"error": "第 %d 行邮箱格式无效：%s" % (idx, em)}
+            if em_norm in seen_norms:
+                continue
+            seen_norms.add(em_norm)
+            pname = (parts[1] if len(parts) > 1 else "")[:60]
+            pschool = (parts[2] if len(parts) > 2 else "")[:100]
+            entries.append((em, em_norm, pname, pschool))
+        if not entries:
+            return 400, {"error": "未解析到有效邮箱条目"}
+        if len(entries) > 1000:
+            return 400, {"error": "单次批量导入最多支持 1000 条邮箱"}
+
+        with lock:
+            conn = db_fn()
+            try:
+                conn.execute("BEGIN IMMEDIATE")
+                existing = {
+                    r["email_norm"]
+                    for r in conn.execute("SELECT email_norm FROM tp_email_whitelist").fetchall()
+                }
+                created_items = []
+                skipped_count = 0
+                for em, em_norm, pname, pschool in entries:
+                    if em_norm in existing:
+                        skipped_count += 1
+                        continue
+                    wid = "tpw_" + secrets.token_hex(8)
+                    conn.execute(
+                        "INSERT INTO tp_email_whitelist "
+                        "(id, email, email_norm, target_role, preset_name, preset_school, "
+                        "custom_trial_quota, status, activated_at, note, created_at, updated_at) "
+                        "VALUES (?, ?, ?, ?, ?, ?, ?, 'active', NULL, ?, ?, ?)",
+                        (wid, em, em_norm, target_role, pname, pschool, custom_quota, note, now, now),
+                    )
+                    existing.add(em_norm)
+                    row = conn.execute("SELECT * FROM tp_email_whitelist WHERE id = ?", (wid,)).fetchone()
+                    created_items.append(_whitelist_dict(row))
+                org_service.audit(
+                    conn, principal.get("user_id"), principal["role"], None,
+                    "tp.whitelist.batch_add", "tp_email_whitelist", "batch",
+                    metadata={"created": len(created_items), "skipped": skipped_count, "targetRole": target_role},
+                )
+                conn.execute("COMMIT")
+                return 201, {
+                    "ok": True,
+                    "createdCount": len(created_items),
+                    "skippedCount": skipped_count,
+                    "items": created_items,
+                }
+            except BaseException:
+                if conn.in_transaction:
+                    conn.execute("ROLLBACK")
+                raise
+            finally:
+                conn.close()
+
+    em = str(data.get("email") or "").strip()
+    em_norm = em.lower()
+    if not _valid_email(em_norm):
+        return 400, {"error": "请输入有效的邮箱地址"}
+    pname = str(data.get("presetName") or "").strip()[:60]
+    pschool = str(data.get("presetSchool") or "").strip()[:100]
+    wid = "tpw_" + secrets.token_hex(8)
+
+    with lock:
+        conn = db_fn()
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            if conn.execute("SELECT 1 FROM tp_email_whitelist WHERE email_norm = ?", (em_norm,)).fetchone():
+                conn.execute("ROLLBACK")
+                return 409, {"error": "该邮箱已在白名单中"}
+            conn.execute(
+                "INSERT INTO tp_email_whitelist "
+                "(id, email, email_norm, target_role, preset_name, preset_school, "
+                "custom_trial_quota, status, activated_at, note, created_at, updated_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, 'active', NULL, ?, ?, ?)",
+                (wid, em, em_norm, target_role, pname, pschool, custom_quota, note, now, now),
+            )
+            org_service.audit(
+                conn, principal.get("user_id"), principal["role"], None,
+                "tp.whitelist.add", "tp_email_whitelist", wid,
+                metadata={"email": em_norm, "targetRole": target_role, "customTrialQuota": custom_quota},
+            )
+            row = conn.execute("SELECT * FROM tp_email_whitelist WHERE id = ?", (wid,)).fetchone()
+            conn.execute("COMMIT")
+            return 201, {"ok": True, "whitelist": _whitelist_dict(row)}
+        except BaseException:
+            if conn.in_transaction:
+                conn.execute("ROLLBACK")
+            raise
+        finally:
+            conn.close()
+
+
+def admin_update_whitelist(db_fn, lock, principal, wl_id, data):
+    _require_platform_admin(principal)
+    data = data or {}
+    now = time.time()
+    with lock:
+        conn = db_fn()
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute("SELECT * FROM tp_email_whitelist WHERE id = ?", (wl_id,)).fetchone()
+            if not row:
+                conn.execute("ROLLBACK")
+                return 404, {"error": "未找到该白名单记录"}
+            em = row["email"]
+            em_norm = row["email_norm"]
+            if "email" in data and data.get("email") is not None and str(data.get("email")).strip() != "":
+                em = str(data.get("email")).strip()
+                em_norm = em.lower()
+                if not _valid_email(em_norm):
+                    conn.execute("ROLLBACK")
+                    return 400, {"error": "请输入有效的邮箱地址"}
+                if conn.execute(
+                    "SELECT 1 FROM tp_email_whitelist WHERE email_norm = ? AND id != ?", (em_norm, wl_id)
+                ).fetchone():
+                    conn.execute("ROLLBACK")
+                    return 409, {"error": "该邮箱已在白名单中"}
+            target_role = row["target_role"]
+            if "targetRole" in data and data.get("targetRole") is not None:
+                target_role = str(data.get("targetRole")).strip().lower()
+                if target_role not in ("teacher", "student", "both"):
+                    conn.execute("ROLLBACK")
+                    return 400, {"error": "适用角色只能为 teacher、student 或 both"}
+            preset_name = row["preset_name"] or ""
+            if "presetName" in data and data.get("presetName") is not None:
+                preset_name = str(data.get("presetName") or "").strip()[:60]
+            preset_school = row["preset_school"] or ""
+            if "presetSchool" in data and data.get("presetSchool") is not None:
+                preset_school = str(data.get("presetSchool") or "").strip()[:100]
+            custom_quota = row["custom_trial_quota"]
+            if "customTrialQuota" in data:
+                custom_quota = _parse_whitelist_custom_quota(data.get("customTrialQuota"))
+            status = row["status"]
+            if "status" in data and data.get("status") is not None:
+                status = str(data.get("status")).strip()
+                if status not in ("active", "disabled"):
+                    conn.execute("ROLLBACK")
+                    return 400, {"error": "状态只能为 active 或 disabled"}
+            note = row["note"] or ""
+            if "note" in data and data.get("note") is not None:
+                note = str(data.get("note") or "").strip()[:300]
+
+            conn.execute(
+                "UPDATE tp_email_whitelist SET email = ?, email_norm = ?, target_role = ?, preset_name = ?, "
+                "preset_school = ?, custom_trial_quota = ?, status = ?, note = ?, updated_at = ? WHERE id = ?",
+                (em, em_norm, target_role, preset_name, preset_school, custom_quota, status, note, now, wl_id),
+            )
+            org_service.audit(
+                conn, principal.get("user_id"), principal["role"], None,
+                "tp.whitelist.update", "tp_email_whitelist", wl_id,
+                metadata={"email": em_norm, "targetRole": target_role, "status": status},
+            )
+            updated = conn.execute("SELECT * FROM tp_email_whitelist WHERE id = ?", (wl_id,)).fetchone()
+            conn.execute("COMMIT")
+            return 200, {"ok": True, "whitelist": _whitelist_dict(updated)}
+        except BaseException:
+            if conn.in_transaction:
+                conn.execute("ROLLBACK")
+            raise
+        finally:
+            conn.close()
+
+
+def admin_delete_whitelist(db_fn, lock, principal, wl_id):
+    _require_platform_admin(principal)
+    with lock:
+        conn = db_fn()
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute("SELECT * FROM tp_email_whitelist WHERE id = ?", (wl_id,)).fetchone()
+            if not row:
+                conn.execute("ROLLBACK")
+                return 404, {"error": "未找到该白名单记录"}
+            conn.execute("DELETE FROM tp_email_whitelist WHERE id = ?", (wl_id,))
+            org_service.audit(
+                conn, principal.get("user_id"), principal["role"], None,
+                "tp.whitelist.delete", "tp_email_whitelist", wl_id,
+                metadata={"email": row["email_norm"]},
+            )
+            conn.execute("COMMIT")
+            return 200, {"ok": True}
+        except BaseException:
+            if conn.in_transaction:
+                conn.execute("ROLLBACK")
+            raise
+        finally:
+            conn.close()
+
+
+def admin_grant_teacher_quota(db_fn, lock, principal, teacher_id, data):
+    _require_platform_admin(principal)
+    data = data or {}
+    delta = _parse_int(data.get("deltaTokens"), "调整额度", minimum=-10_000_000_000, maximum=10_000_000_000)
+    if delta == 0:
+        return 400, {"error": "调整额度不能为 0"}
+    reason = str(data.get("reason") or "").strip()
+    if not reason or len(reason) > 300:
+        return 400, {"error": "请填写 1~300 字的拨款或调减说明"}
+    req_id = str(data.get("requestId") or "").strip()[:64] or None
+    now = time.time()
+
+    with lock:
+        conn = db_fn()
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            scope_key = ("tp_admin_grant:%s:%s" % (teacher_id, req_id)) if req_id else None
+            if scope_key:
+                cached = _check_idempotency(conn, scope_key)
+                if cached is not None:
+                    conn.execute("COMMIT")
+                    return 200, cached
+            trow = conn.execute("SELECT * FROM tp_teachers WHERE id = ?", (teacher_id,)).fetchone()
+            if not trow:
+                conn.execute("ROLLBACK")
+                return 404, {"error": "未找到该教师账号"}
+            pool_stats = _compute_pool_stats(conn, teacher_id)
+            if delta < 0 and abs(delta) > pool_stats["poolAvailable"]:
+                conn.execute("ROLLBACK")
+                return 409, {
+                    "error": "调减额度超过该教师当前总池可用余额（可用 %s Token）" % f"{pool_stats['poolAvailable']:,}"
+                }
+            conn.execute(
+                "UPDATE tp_teachers SET wallet_granted_total = wallet_granted_total + ?, updated_at = ? WHERE id = ?",
+                (delta, now, teacher_id),
+            )
+            entry_type = "admin_grant" if delta > 0 else "admin_deduct"
+            target_summary = "平台专项拨款" if delta > 0 else "平台额度调减"
+            _append_pool_ledger(
+                conn, teacher_id, entry_type, target_summary, delta, "浣溪后台",
+                note=reason, request_id=req_id, now=now,
+            )
+            org_service.audit(
+                conn, principal.get("user_id"), principal["role"], None,
+                "tp.teacher.grant_quota", "tp_teacher", teacher_id,
+                request_id=req_id, metadata={"deltaTokens": delta, "reason": reason},
+            )
+            updated_row = conn.execute("SELECT * FROM tp_teachers WHERE id = ?", (teacher_id,)).fetchone()
+            new_pool_stats = _compute_pool_stats(conn, teacher_id)
+            resp = {
+                "ok": True,
+                "teacher": _load_teacher_admin_summary(conn, updated_row),
+                "poolStats": new_pool_stats,
+            }
+            if scope_key:
+                _save_idempotency(conn, scope_key, resp, now)
+            conn.execute("COMMIT")
+            return 200, resp
+        except BaseException:
+            if conn.in_transaction:
+                conn.execute("ROLLBACK")
+            raise
+        finally:
+            conn.close()
+
+
+def admin_toggle_teacher_status(db_fn, lock, principal, teacher_id):
+    _require_platform_admin(principal)
+    now = time.time()
+    with lock:
+        conn = db_fn()
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            trow = conn.execute("SELECT * FROM tp_teachers WHERE id = ?", (teacher_id,)).fetchone()
+            if not trow:
+                conn.execute("ROLLBACK")
+                return 404, {"error": "未找到该教师账号"}
+            new_status = "disabled" if trow["status"] == "active" else "active"
+            conn.execute(
+                "UPDATE tp_teachers SET status = ?, updated_at = ? WHERE id = ?",
+                (new_status, now, teacher_id),
+            )
+            if new_status == "disabled":
+                conn.execute(
+                    "DELETE FROM tp_sessions WHERE role = 'teacher' AND principal_id = ?",
+                    (teacher_id,),
+                )
+            org_service.audit(
+                conn, principal.get("user_id"), principal["role"], None,
+                "tp.teacher.toggle_status", "tp_teacher", teacher_id,
+                metadata={"status": new_status},
+            )
+            updated_row = conn.execute("SELECT * FROM tp_teachers WHERE id = ?", (teacher_id,)).fetchone()
+            summary = _load_teacher_admin_summary(conn, updated_row)
+            conn.execute("COMMIT")
+            return 200, {"ok": True, "status": new_status, "teacher": summary}
+        except BaseException:
+            if conn.in_transaction:
+                conn.execute("ROLLBACK")
+            raise
+        finally:
+            conn.close()
+
+
+def admin_smtp_test(db_fn, lock, principal, data):
+    _require_platform_admin(principal)
+    to_email = str((data or {}).get("toEmail") or "").strip()
+    if not _valid_email(to_email.lower()):
+        return 400, {"error": "请输入有效的测试收件邮箱地址"}
+    err = _send_tp_otp_email(to_email, "smtp_test", "TEST00")
+    if err:
+        return err
+    with lock:
+        conn = db_fn()
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            org_service.audit(
+                conn, principal.get("user_id"), principal["role"], None,
+                "tp.smtp.test", "smtp", _mask_email(to_email),
+            )
+            conn.execute("COMMIT")
+        except BaseException:
+            if conn.in_transaction:
+                conn.execute("ROLLBACK")
+            raise
+        finally:
+            conn.close()
+    return 200, {"ok": True, "message": "测试邮件已发送至 %s" % to_email}
 
 
 def admin_list_applications(db_fn, principal):
@@ -2886,8 +4199,16 @@ def admin_list_applications(db_fn, principal):
             "ORDER BY CASE a.status WHEN 'pending' THEN 0 ELSE 1 END, a.created_at DESC LIMIT ?",
             (MAX_APPLICATIONS_LIMIT,),
         ).fetchall()
-        apps = [
-            {
+        apps = []
+        for r in rows:
+            approved_val = r["approved_tokens"]
+            if approved_val is not None:
+                approved_tokens = int(approved_val)
+            elif r["status"] == "approved":
+                approved_tokens = int(r["requested_tokens"] or 0)
+            else:
+                approved_tokens = None
+            apps.append({
                 "id": r["id"],
                 "teacherId": r["teacher_id"],
                 "teacherName": r["teacher_name"],
@@ -2895,14 +4216,13 @@ def admin_list_applications(db_fn, principal):
                 "teacherSchool": r["teacher_school"],
                 "currentGrantedTotal": int(r["current_granted_total"] or 0),
                 "requestedTokens": int(r["requested_tokens"] or 0),
+                "approvedTokens": approved_tokens,
                 "reason": r["reason"],
                 "status": r["status"],
                 "reviewNote": r["review_note"],
                 "createdAt": float(r["created_at"]),
                 "reviewedAt": float(r["reviewed_at"]) if r["reviewed_at"] is not None else None,
-            }
-            for r in rows
-        ]
+            })
         return 200, {"applications": apps}
     finally:
         conn.close()
@@ -2910,7 +4230,12 @@ def admin_list_applications(db_fn, principal):
 
 def admin_approve_application(db_fn, lock, principal, app_id, data=None):
     _require_platform_admin(principal)
-    note = str((data or {}).get("reviewNote") or "平台管理员审批通过").strip()[:300]
+    data = data or {}
+    note = str(data.get("reviewNote") or "平台管理员审批通过").strip()[:300]
+    raw_approved = data.get("approvedTokens")
+    custom_approved = None
+    if raw_approved is not None and str(raw_approved).strip() != "":
+        custom_approved = _parse_int(raw_approved, "核准额度", minimum=1, maximum=10_000_000_000)
     reviewer = principal.get("user_id") or authz.PLATFORM_ADMIN
     now = time.time()
 
@@ -2929,11 +4254,11 @@ def admin_approve_application(db_fn, lock, principal, app_id, data=None):
                 conn.execute("ROLLBACK")
                 return 409, {"error": "该申请已被驳回，无法审批通过"}
 
-            tokens = int(app["requested_tokens"] or 0)
+            tokens = custom_approved if custom_approved is not None else int(app["requested_tokens"] or 0)
             conn.execute(
-                "UPDATE tp_quota_applications SET status = 'approved', review_note = ?, "
+                "UPDATE tp_quota_applications SET status = 'approved', approved_tokens = ?, review_note = ?, "
                 "reviewed_by = ?, reviewed_at = ? WHERE id = ?",
-                (note, reviewer, now, app_id),
+                (tokens, note, reviewer, now, app_id),
             )
             conn.execute(
                 "UPDATE tp_teachers SET wallet_granted_total = wallet_granted_total + ?, updated_at = ? WHERE id = ?",
@@ -2949,7 +4274,12 @@ def admin_approve_application(db_fn, lock, principal, app_id, data=None):
             org_service.audit(
                 conn, principal.get("user_id"), principal["role"], None,
                 "tp.application_approved", "tp_quota_application", app_id,
-                metadata={"teacherId": app["teacher_id"], "requestedTokens": tokens, "reviewNote": note},
+                metadata={
+                    "teacherId": app["teacher_id"],
+                    "requestedTokens": int(app["requested_tokens"] or 0),
+                    "approvedTokens": tokens,
+                    "reviewNote": note,
+                },
             )
             updated = conn.execute("SELECT * FROM tp_quota_applications WHERE id = ?", (app_id,)).fetchone()
             conn.execute("COMMIT")

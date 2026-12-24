@@ -36,7 +36,10 @@
       allowedModels: ["deepseek-flash", "deepseek-v4-pro"],
       defaultTrialQuota: 5000000,
       requireTeacherInviteCode: false,
-      allowDemoSelfApprove: false
+      allowDemoSelfApprove: false,
+      requireEmailOtp: true,
+      enforceAdmission: true,
+      eduDomains: []
     },
     teacher: null,
     teacherRelayBaseUrl: "",
@@ -90,8 +93,12 @@
       regTitle: "讲师",
       regSchool: "",
       regEmail: "",
+      regEmailCode: "",
       regPassword: "",
       regInviteCode: "",
+      resetEmail: "",
+      resetCode: "",
+      resetPassword: "",
       error: ""
     },
     currentTeacherId: IS_PROTO_DEBUG ? "t_zhou" : null,
@@ -114,7 +121,11 @@
         regName: "",
         regSchool: "",
         regEmail: "",
+        regEmailCode: "",
         regPassword: "",
+        resetIdentity: "",
+        resetCode: "",
+        resetPassword: "",
         error: ""
       },
       currentStudentUserId: IS_PROTO_DEBUG ? "suser_202401001" : null,
@@ -682,7 +693,10 @@
         allowedModels: Array.isArray(res.allowedModels) && res.allowedModels.length ? res.allowedModels : ["deepseek-flash", "deepseek-v4-pro"],
         defaultTrialQuota: res.defaultTrialQuota !== undefined ? Number(res.defaultTrialQuota) : 5000000,
         requireTeacherInviteCode: !!res.requireTeacherInviteCode,
-        allowDemoSelfApprove: !!res.allowDemoSelfApprove
+        allowDemoSelfApprove: !!res.allowDemoSelfApprove,
+        requireEmailOtp: res.requireEmailOtp !== undefined ? !!res.requireEmailOtp : true,
+        enforceAdmission: res.enforceAdmission !== undefined ? !!res.enforceAdmission : true,
+        eduDomains: Array.isArray(res.eduDomains) ? res.eduDomains : []
       };
       realState.configLoaded = true;
       realState.configError = "";
@@ -1471,19 +1485,169 @@
   }
 
   /* ========================================================================
+     邮箱验证码倒计时 & 表单状态同步工具
+     ======================================================================== */
+  var otpStateByPurpose = {};
+
+  function getOtpState(purpose) {
+    if (!otpStateByPurpose[purpose]) {
+      otpStateByPurpose[purpose] = { secondsLeft: 0, sending: false, timerId: null };
+    }
+    return otpStateByPurpose[purpose];
+  }
+
+  function formatOtpBtnLabel(st) {
+    if (st.sending) return "发送中...";
+    if (st.secondsLeft > 0) return st.secondsLeft + "s 后重发";
+    return "获取验证码";
+  }
+
+  function updateOtpButtonDom(purpose) {
+    var st = getOtpState(purpose);
+    var btn = document.querySelector('[data-otp-btn="' + purpose + '"]');
+    if (!btn) return;
+    btn.disabled = !!(st.sending || st.secondsLeft > 0);
+    btn.textContent = formatOtpBtnLabel(st);
+  }
+
+  function startOtpCountdown(purpose, seconds) {
+    var st = getOtpState(purpose);
+    if (st.timerId) {
+      clearInterval(st.timerId);
+      st.timerId = null;
+    }
+    var sec = Math.max(1, Number(seconds) || 60);
+    st.secondsLeft = sec;
+    updateOtpButtonDom(purpose);
+    st.timerId = setInterval(function () {
+      st.secondsLeft = Math.max(0, st.secondsLeft - 1);
+      if (st.secondsLeft <= 0) {
+        clearInterval(st.timerId);
+        st.timerId = null;
+      }
+      updateOtpButtonDom(purpose);
+    }, 1000);
+  }
+
+  function shouldRequireEmailOtp() {
+    return !IS_PROTO_DEBUG && realState.config.requireEmailOtp !== false;
+  }
+
+  function renderEduDomainHintHtml() {
+    if (IS_PROTO_DEBUG) return "";
+    var list = Array.isArray(realState.config.eduDomains) ? realState.config.eduDomains : [];
+    var suffixes = list
+      .map(function (d) { return d && d.domainSuffix ? String(d.domainSuffix).trim() : ""; })
+      .filter(function (s) { return !!s; });
+    if (suffixes.length === 0) return "";
+    var shown = suffixes.slice(0, 3).join("、");
+    return '<div class="auth-callout-hint">已开通：' + escapeHtml(shown) + ' 等，或联系管理员加白名单</div>';
+  }
+
+  function renderOtpFieldHtml(inputId, value, purpose) {
+    var st = getOtpState(purpose);
+    var disabledAttr = (st.sending || st.secondsLeft > 0) ? " disabled" : "";
+    return (
+      '<div class="form-field">' +
+        '<label class="form-label">邮箱验证码<span class="required-mark">*</span></label>' +
+        '<div class="otp-input-row">' +
+          '<input type="text" inputmode="numeric" maxlength="6" class="form-input mono" id="' + escapeHtml(inputId) + '" value="' + escapeHtml(value || "") + '" placeholder="6 位数字验证码" required>' +
+          '<button type="button" class="btn btn-secondary otp-send-btn" data-action="send-otp-code" data-purpose="' + escapeHtml(purpose) + '" data-otp-btn="' + escapeHtml(purpose) + '"' + disabledAttr + '>' + escapeHtml(formatOtpBtnLabel(st)) + '</button>' +
+        '</div>' +
+      '</div>'
+    );
+  }
+
+  function syncTeacherAuthInputs() {
+    var el;
+    el = document.getElementById("auth-login-email");
+    if (el) state.authForm.email = el.value.trim();
+    el = document.getElementById("auth-login-password");
+    if (el) state.authForm.password = el.value;
+    el = document.getElementById("auth-reg-name");
+    if (el) state.authForm.regName = el.value.trim();
+    el = document.getElementById("auth-reg-title");
+    if (el) state.authForm.regTitle = el.value.trim();
+    el = document.getElementById("auth-reg-school");
+    if (el) state.authForm.regSchool = el.value.trim();
+    el = document.getElementById("auth-reg-email");
+    if (el) state.authForm.regEmail = el.value.trim();
+    el = document.getElementById("auth-reg-email-code");
+    if (el) state.authForm.regEmailCode = el.value.trim();
+    el = document.getElementById("auth-reg-password");
+    if (el) state.authForm.regPassword = el.value;
+    el = document.getElementById("auth-reg-invite-code");
+    if (el) state.authForm.regInviteCode = el.value.trim();
+    el = document.getElementById("auth-reset-email");
+    if (el) state.authForm.resetEmail = el.value.trim();
+    el = document.getElementById("auth-reset-code");
+    if (el) state.authForm.resetCode = el.value.trim();
+    el = document.getElementById("auth-reset-password");
+    if (el) state.authForm.resetPassword = el.value;
+  }
+
+  function syncStudentAuthInputs() {
+    var el;
+    var sForm = state.studentState.authForm;
+    el = document.getElementById("stu-login-identity");
+    if (el) sForm.identity = el.value.trim();
+    el = document.getElementById("stu-login-password");
+    if (el) sForm.password = el.value;
+    el = document.getElementById("stu-reg-no");
+    if (el) sForm.regNo = el.value.trim();
+    el = document.getElementById("stu-reg-name");
+    if (el) sForm.regName = el.value.trim();
+    el = document.getElementById("stu-reg-school");
+    if (el) sForm.regSchool = el.value.trim();
+    el = document.getElementById("stu-reg-email");
+    if (el) sForm.regEmail = el.value.trim();
+    el = document.getElementById("stu-reg-email-code");
+    if (el) sForm.regEmailCode = el.value.trim();
+    el = document.getElementById("stu-reg-password");
+    if (el) sForm.regPassword = el.value;
+    el = document.getElementById("stu-reset-identity");
+    if (el) sForm.resetIdentity = el.value.trim();
+    el = document.getElementById("stu-reset-code");
+    if (el) sForm.resetCode = el.value.trim();
+    el = document.getElementById("stu-reset-password");
+    if (el) sForm.resetPassword = el.value;
+  }
+
+  /* ========================================================================
      教师端登录与注册页
      ======================================================================== */
   function renderTeacherAuthPage() {
     var cfg = getPlatformConfig();
+    var isReset = !IS_PROTO_DEBUG && state.authTab === "reset";
     var isReg = state.authTab === "register";
     var trialNum = Number(cfg.defaultTrialQuota) || 5000000;
     var trialCompact = fmtCompact(trialNum);
+    var needOtp = shouldRequireEmailOtp();
     var errBanner = state.authForm.error
       ? '<div class="form-error" style="margin-bottom:10px;">' + escapeHtml(state.authForm.error) + '</div>'
       : "";
 
     var formHtml = "";
-    if (!isReg) {
+    if (isReset) {
+      formHtml =
+        '<div class="auth-reset-header">' +
+          '<button type="button" class="auth-back-link" data-action="back-teacher-login">← 返回登录</button>' +
+          '<span class="auth-reset-title">重置教师登录密码</span>' +
+        '</div>' +
+        '<form data-action="submit-teacher-reset">' +
+          '<div class="form-field">' +
+            '<label class="form-label">注册教学邮箱<span class="required-mark">*</span></label>' +
+            '<input type="email" class="form-input" id="auth-reset-email" value="' + escapeHtml(state.authForm.resetEmail || "") + '" placeholder="请输入注册时使用的教学邮箱" required>' +
+          '</div>' +
+          renderOtpFieldHtml("auth-reset-code", state.authForm.resetCode || "", "teacher_reset") +
+          '<div class="form-field">' +
+            '<label class="form-label">设置新密码<span class="required-mark">*</span></label>' +
+            '<input type="password" class="form-input" id="auth-reset-password" value="' + escapeHtml(state.authForm.resetPassword || "") + '" placeholder="至少 6 位字符" required>' +
+          '</div>' +
+          errBanner +
+          '<button type="submit" class="btn btn-primary btn-lg btn-block" id="auth-reset-submit-btn" style="margin-top:6px;">确认重置密码</button>' +
+        '</form>';
+    } else if (!isReg) {
       var quickDemoHtml = IS_PROTO_DEBUG
         ? '<div class="auth-demo-quick">' +
             '<span class="auth-demo-label">演示教师账号直达：</span>' +
@@ -1492,6 +1656,9 @@
               '<button type="button" class="btn btn-secondary btn-sm" data-action="quick-login-teacher" data-teacher-id="t_new">林凯文 讲师（500 万试用池）</button>' +
             '</div>' +
           '</div>'
+        : "";
+      var forgotRowHtml = !IS_PROTO_DEBUG
+        ? '<div class="auth-forgot-row"><button type="button" class="auth-forgot-link" data-action="open-teacher-reset">忘记密码？</button></div>'
         : "";
 
       formHtml =
@@ -1504,6 +1671,7 @@
             '<label class="form-label">登录密码<span class="required-mark">*</span></label>' +
             '<input type="password" class="form-input" id="auth-login-password" value="' + escapeHtml(state.authForm.password) + '" placeholder="请输入登录密码" required>' +
           '</div>' +
+          forgotRowHtml +
           errBanner +
           '<button type="submit" class="btn btn-primary btn-lg btn-block" id="auth-login-submit-btn" style="margin-top:6px;">登录进入教师工作台</button>' +
         '</form>' +
@@ -1515,11 +1683,17 @@
             '<input type="text" class="form-input mono" id="auth-reg-invite-code" value="' + escapeHtml(state.authForm.regInviteCode || "") + '" placeholder="请输入平台下发的教师邀请码" required>' +
           '</div>'
         : "";
+      var teacherOtpHtml = needOtp
+        ? renderOtpFieldHtml("auth-reg-email-code", state.authForm.regEmailCode || "", "teacher_register")
+        : "";
 
       formHtml =
         '<div class="auth-trial-callout">' +
           '<span>🎁</span>' +
-          '<div>新教师完成注册<strong>免审批直接入账 ' + escapeHtml(fmtNum(trialNum)) + ' Token 至算力总池</strong>，可随时建班、导名单、发配额，结课后未用余量 100% 回收。</div>' +
+          '<div>' +
+            '<div>仅限已开通高校教育邮箱或浣溪白名单教师注册；验证邮箱后自动入账试用算力总池（<strong>' + escapeHtml(fmtNum(trialNum)) + ' Token</strong>）。</div>' +
+            renderEduDomainHintHtml() +
+          '</div>' +
         '</div>' +
         '<form data-action="submit-teacher-register">' +
           '<div class="form-row-2">' +
@@ -1545,6 +1719,7 @@
             '<label class="form-label">教学邮箱<span class="required-mark">*</span></label>' +
             '<input type="email" class="form-input" id="auth-reg-email" value="' + escapeHtml(state.authForm.regEmail) + '" placeholder="例如：my.chen@hust.edu.cn" required>' +
           '</div>' +
+          teacherOtpHtml +
           '<div class="form-field">' +
             '<label class="form-label">设置密码<span class="required-mark">*</span></label>' +
             '<input type="password" class="form-input" id="auth-reg-password" value="' + escapeHtml(state.authForm.regPassword) + '" placeholder="至少 6 位字符" required>' +
@@ -1554,6 +1729,13 @@
           '<button type="submit" class="btn btn-primary btn-lg btn-block" id="auth-reg-submit-btn" style="margin-top:6px;">立即注册并领取 ' + formatHintHtml(trialCompact) + ' 试用池</button>' +
         '</form>';
     }
+
+    var authTabsHtml = isReset
+      ? ""
+      : '<div class="auth-tabs">' +
+          '<button type="button" class="auth-tab ' + (!isReg ? "active" : "") + '" data-action="switch-auth-tab" data-tab="login">教师登录</button>' +
+          '<button type="button" class="auth-tab ' + (isReg ? "active" : "") + '" data-action="switch-auth-tab" data-tab="register">新教师注册（送 ' + escapeHtml(trialCompact) + '）</button>' +
+        '</div>';
 
     return (
       '<div class="auth-shell">' +
@@ -1567,10 +1749,7 @@
               '</div>' +
             '</div>' +
             renderAuthRoleSwitch() +
-            '<div class="auth-tabs">' +
-              '<button type="button" class="auth-tab ' + (!isReg ? "active" : "") + '" data-action="switch-auth-tab" data-tab="login">教师登录</button>' +
-              '<button type="button" class="auth-tab ' + (isReg ? "active" : "") + '" data-action="switch-auth-tab" data-tab="register">新教师注册（送 ' + escapeHtml(trialCompact) + '）</button>' +
-            '</div>' +
+            authTabsHtml +
             formHtml +
           '</div>' +
         '</div>' +
@@ -2365,6 +2544,8 @@
         { key: "all", label: "全部" },
         { key: "trial_grant", label: "初始赠送" },
         { key: "wallet_approved", label: "扩容入账" },
+        { key: "admin_grant", label: "平台专项拨款" },
+        { key: "admin_deduct", label: "平台额度调减" },
         { key: "alloc", label: "班级拨款" },
         { key: "lab_reward", label: "实验奖励" },
         { key: "quota_refund", label: "撤回/调减退回" },
@@ -2374,6 +2555,8 @@
       var typeLabelMap = {
         trial_grant: "初始赠送",
         wallet_approved: "扩容入账",
+        admin_grant: "平台专项拨款",
+        admin_deduct: "平台额度调减",
         batch_alloc: "班级拨款",
         single_adjust: "单人增拨",
         lab_reward: "实验奖励",
@@ -2404,8 +2587,8 @@
             var badgeCls = "is-info";
             if (l.type === "lab_reward") badgeCls = "is-active";
             else if (l.type === "guardrail_pause") badgeCls = "is-paused";
-            else if (l.type === "wallet_approved" || l.type === "trial_grant" || l.type === "quota_refund" || l.type === "class_settle_reclaim") badgeCls = "is-approved";
-            else if (l.type === "single_adjust" || l.type === "batch_alloc") badgeCls = "is-warn";
+            else if (l.type === "wallet_approved" || l.type === "admin_grant" || l.type === "trial_grant" || l.type === "quota_refund" || l.type === "class_settle_reclaim") badgeCls = "is-approved";
+            else if (l.type === "single_adjust" || l.type === "batch_alloc" || l.type === "admin_deduct") badgeCls = "is-warn";
 
             var lDelta = Number(l.deltaTokens) || 0;
             var deltaStr = (l.type === "guardrail_pause" || lDelta === 0)
@@ -2502,13 +2685,34 @@
   function renderStudentAuthPage() {
     var cfg = getPlatformConfig();
     var sAuth = state.studentState;
+    var isReset = !IS_PROTO_DEBUG && sAuth.authTab === "reset";
     var isReg = sAuth.authTab === "register";
+    var needOtp = shouldRequireEmailOtp();
     var errBanner = sAuth.authForm.error
       ? '<div class="form-error" style="margin-bottom:10px;">' + escapeHtml(sAuth.authForm.error) + '</div>'
       : "";
     var formHtml = "";
 
-    if (!isReg) {
+    if (isReset) {
+      formHtml =
+        '<div class="auth-reset-header">' +
+          '<button type="button" class="auth-back-link" data-action="back-student-login">← 返回登录</button>' +
+          '<span class="auth-reset-title">重置学生账号密码</span>' +
+        '</div>' +
+        '<form data-action="submit-student-reset">' +
+          '<div class="form-field">' +
+            '<label class="form-label">学号或注册邮箱<span class="required-mark">*</span></label>' +
+            '<input type="text" class="form-input mono" id="stu-reset-identity" value="' + escapeHtml(sAuth.authForm.resetIdentity || "") + '" placeholder="例如：202401001 或 202401001@bjtu.edu.cn" required>' +
+          '</div>' +
+          renderOtpFieldHtml("stu-reset-code", sAuth.authForm.resetCode || "", "student_reset") +
+          '<div class="form-field">' +
+            '<label class="form-label">设置新密码<span class="required-mark">*</span></label>' +
+            '<input type="password" class="form-input" id="stu-reset-password" value="' + escapeHtml(sAuth.authForm.resetPassword || "") + '" placeholder="至少 6 位字符" required>' +
+          '</div>' +
+          errBanner +
+          '<button type="submit" class="btn btn-primary btn-lg btn-block" id="stu-reset-submit-btn" style="margin-top:6px;">确认重置密码</button>' +
+        '</form>';
+    } else if (!isReg) {
       var quickDemoHtml = IS_PROTO_DEBUG
         ? '<div class="auth-demo-quick">' +
             '<span class="auth-demo-label">演示实名学生账号直达：</span>' +
@@ -2517,6 +2721,9 @@
               '<button type="button" class="btn btn-secondary btn-sm" data-action="quick-login-student" data-student-user-id="suser_202401009">陈俊杰 (202401009 · 有待认领课程)</button>' +
             '</div>' +
           '</div>'
+        : "";
+      var stuForgotRowHtml = !IS_PROTO_DEBUG
+        ? '<div class="auth-forgot-row"><button type="button" class="auth-forgot-link" data-action="open-student-reset">忘记密码？</button></div>'
         : "";
 
       formHtml =
@@ -2533,20 +2740,28 @@
             '<label class="form-label">登录密码<span class="required-mark">*</span></label>' +
             '<input type="password" class="form-input" id="stu-login-password" value="' + escapeHtml(sAuth.authForm.password) + '" placeholder="请输入登录密码" required>' +
           '</div>' +
+          stuForgotRowHtml +
           errBanner +
           '<button type="submit" class="btn btn-primary btn-lg btn-block" id="stu-login-submit-btn" style="margin-top:6px;">登录进入学生算力工作台</button>' +
         '</form>' +
         quickDemoHtml;
     } else {
+      var stuOtpHtml = needOtp
+        ? renderOtpFieldHtml("stu-reg-email-code", sAuth.authForm.regEmailCode || "", "student_register")
+        : "";
+
       formHtml =
         '<div class="auth-student-callout">' +
           '<span>🎓</span>' +
-          '<div>注册即绑定本人<strong>实名学号 + 姓名</strong>；若任课教师已在班级名单录入您的学号姓名，登录后将自动发现待认领课程。</div>' +
+          '<div>' +
+            '<div>注册须满足：① 任课教师已将您的「学号 + 姓名」导入开课班级名单；② 使用已开通的合作高校教育邮箱接收验证码。</div>' +
+            renderEduDomainHintHtml() +
+          '</div>' +
         '</div>' +
         '<form data-action="submit-student-register">' +
           '<div class="form-row-2">' +
             '<div class="form-field">' +
-              '<label class="form-label">本人学号<span class="required-mark">*</span></label>' +
+              '<label class="form-label">学号<span class="required-mark">*</span></label>' +
               '<input type="text" class="form-input mono" id="stu-reg-no" value="' + escapeHtml(sAuth.authForm.regNo) + '" placeholder="例如：202401088" required>' +
             '</div>' +
             '<div class="form-field">' +
@@ -2559,9 +2774,10 @@
             '<input type="text" class="form-input" id="stu-reg-school" value="' + escapeHtml(sAuth.authForm.regSchool) + '" placeholder="例如：华中科技大学 · 计算机学院" required>' +
           '</div>' +
           '<div class="form-field">' +
-            '<label class="form-label">校园邮箱<span class="required-mark">*</span></label>' +
-            '<input type="email" class="form-input" id="stu-reg-email" value="' + escapeHtml(sAuth.authForm.regEmail) + '" placeholder="例如：student@hust.edu.cn" required>' +
+            '<label class="form-label">高校教育邮箱<span class="required-mark">*</span></label>' +
+            '<input type="email" class="form-input" id="stu-reg-email" value="' + escapeHtml(sAuth.authForm.regEmail) + '" placeholder="例如：202401001@bjtu.edu.cn" required>' +
           '</div>' +
+          stuOtpHtml +
           '<div class="form-field">' +
             '<label class="form-label">设置密码<span class="required-mark">*</span></label>' +
             '<input type="password" class="form-input" id="stu-reg-password" value="' + escapeHtml(sAuth.authForm.regPassword) + '" placeholder="至少 6 位字符" required>' +
@@ -2570,6 +2786,13 @@
           '<button type="submit" class="btn btn-primary btn-lg btn-block" id="stu-reg-submit-btn" style="margin-top:6px;">完成实名注册并进入工作台</button>' +
         '</form>';
     }
+
+    var stuTabsHtml = isReset
+      ? ""
+      : '<div class="auth-tabs">' +
+          '<button type="button" class="auth-tab ' + (!isReg ? "active" : "") + '" data-action="switch-student-auth-tab" data-tab="login">学生实名登录</button>' +
+          '<button type="button" class="auth-tab ' + (isReg ? "active" : "") + '" data-action="switch-student-auth-tab" data-tab="register">新学生注册（绑定学号姓名）</button>' +
+        '</div>';
 
     return (
       '<div class="auth-shell">' +
@@ -2583,10 +2806,7 @@
               '</div>' +
             '</div>' +
             renderAuthRoleSwitch() +
-            '<div class="auth-tabs">' +
-              '<button type="button" class="auth-tab ' + (!isReg ? "active" : "") + '" data-action="switch-student-auth-tab" data-tab="login">学生实名登录</button>' +
-              '<button type="button" class="auth-tab ' + (isReg ? "active" : "") + '" data-action="switch-student-auth-tab" data-tab="register">新学生注册（绑定学号姓名）</button>' +
-            '</div>' +
+            stuTabsHtml +
             formHtml +
           '</div>' +
         '</div>' +
@@ -4250,8 +4470,109 @@
     }
 
     /* 教师端交互 */
+    if (action === "send-otp-code") {
+      if (IS_PROTO_DEBUG) return;
+      var otpPurpose = actionEl.getAttribute("data-purpose") || "";
+      if (!otpPurpose) return;
+      var isStuOtp = otpPurpose.indexOf("student_") === 0;
+      if (isStuOtp) syncStudentAuthInputs();
+      else syncTeacherAuthInputs();
+
+      var otpSt = getOtpState(otpPurpose);
+      if (otpSt.sending || otpSt.secondsLeft > 0) return;
+
+      var otpPayload = { purpose: otpPurpose };
+      var otpErrMsg = "";
+
+      if (otpPurpose === "teacher_register") {
+        if (!state.authForm.regEmail) otpErrMsg = "请先填写教学邮箱";
+        else otpPayload.email = state.authForm.regEmail;
+      } else if (otpPurpose === "teacher_reset") {
+        if (!state.authForm.resetEmail) otpErrMsg = "请先填写注册教学邮箱";
+        else otpPayload.email = state.authForm.resetEmail;
+      } else if (otpPurpose === "student_register") {
+        var sf = state.studentState.authForm;
+        if (!sf.regNo || !sf.regName || !sf.regEmail) {
+          otpErrMsg = "请先填写学号、真实姓名和高校教育邮箱";
+        } else {
+          otpPayload.studentNo = sf.regNo;
+          otpPayload.name = sf.regName;
+          otpPayload.email = sf.regEmail;
+        }
+      } else if (otpPurpose === "student_reset") {
+        if (!state.studentState.authForm.resetIdentity) otpErrMsg = "请先填写学号或注册邮箱";
+        else otpPayload.identity = state.studentState.authForm.resetIdentity;
+      } else {
+        return;
+      }
+
+      if (otpErrMsg) {
+        if (isStuOtp) state.studentState.authForm.error = otpErrMsg;
+        else state.authForm.error = otpErrMsg;
+        showToast(otpErrMsg, "warn");
+        renderApp();
+        return;
+      }
+
+      if (isStuOtp) state.studentState.authForm.error = "";
+      else state.authForm.error = "";
+      var existingAuthErr = document.querySelector(".auth-card .form-error");
+      if (existingAuthErr) existingAuthErr.remove();
+
+      otpSt.sending = true;
+      updateOtpButtonDom(otpPurpose);
+      tpRequest("/api/tp/v1/auth/send-code", {
+        method: "POST",
+        auth: false,
+        role: isStuOtp ? "student" : "teacher",
+        body: otpPayload
+      }).then(function (res) {
+        otpSt.sending = false;
+        startOtpCountdown(otpPurpose, (res && res.cooldownSeconds) || 60);
+        var masked = (res && res.maskedEmail) || otpPayload.email || "";
+        var toastMsg = (otpPurpose === "teacher_reset" || otpPurpose === "student_reset")
+          ? "验证码已发送至绑定邮箱 " + masked
+          : "验证码已发送至 " + masked;
+        showToast(toastMsg, "success");
+      }).catch(function (err) {
+        otpSt.sending = false;
+        if (err && err.data && Number(err.data.cooldownSeconds) > 0) {
+          startOtpCountdown(otpPurpose, Number(err.data.cooldownSeconds));
+        } else {
+          updateOtpButtonDom(otpPurpose);
+        }
+        var errMsg = (err && err.message) || "发送验证码失败";
+        if (isStuOtp) state.studentState.authForm.error = errMsg;
+        else state.authForm.error = errMsg;
+        showToast(errMsg, "error");
+        renderApp();
+      });
+      return;
+    }
+
     if (action === "switch-auth-tab") {
+      syncTeacherAuthInputs();
       state.authTab = actionEl.getAttribute("data-tab");
+      state.authForm.error = "";
+      renderApp();
+      return;
+    }
+
+    if (action === "open-teacher-reset") {
+      if (IS_PROTO_DEBUG) return;
+      syncTeacherAuthInputs();
+      if (state.authForm.email && !state.authForm.resetEmail) {
+        state.authForm.resetEmail = state.authForm.email;
+      }
+      state.authTab = "reset";
+      state.authForm.error = "";
+      renderApp();
+      return;
+    }
+
+    if (action === "back-teacher-login") {
+      syncTeacherAuthInputs();
+      state.authTab = "login";
       state.authForm.error = "";
       renderApp();
       return;
@@ -4799,7 +5120,28 @@
 
     /* 学生端交互 */
     if (action === "switch-student-auth-tab") {
+      syncStudentAuthInputs();
       state.studentState.authTab = actionEl.getAttribute("data-tab");
+      state.studentState.authForm.error = "";
+      renderApp();
+      return;
+    }
+
+    if (action === "open-student-reset") {
+      if (IS_PROTO_DEBUG) return;
+      syncStudentAuthInputs();
+      if (state.studentState.authForm.identity && !state.studentState.authForm.resetIdentity) {
+        state.studentState.authForm.resetIdentity = state.studentState.authForm.identity;
+      }
+      state.studentState.authTab = "reset";
+      state.studentState.authForm.error = "";
+      renderApp();
+      return;
+    }
+
+    if (action === "back-student-login") {
+      syncStudentAuthInputs();
+      state.studentState.authTab = "login";
       state.studentState.authForm.error = "";
       renderApp();
       return;
@@ -5244,6 +5586,8 @@
       var rSchool = (document.getElementById("auth-reg-school").value || "").trim();
       var rEmail = (document.getElementById("auth-reg-email").value || "").trim();
       var rPass = (document.getElementById("auth-reg-password").value || "").trim();
+      var rCodeEl = document.getElementById("auth-reg-email-code");
+      var rEmailCode = rCodeEl ? (rCodeEl.value || "").trim() : "";
       var inviteEl = document.getElementById("auth-reg-invite-code");
       var rInvite = inviteEl ? (inviteEl.value || "").trim() : "";
 
@@ -5251,6 +5595,7 @@
       state.authForm.regTitle = rTitle;
       state.authForm.regSchool = rSchool;
       state.authForm.regEmail = rEmail;
+      state.authForm.regEmailCode = rEmailCode;
       state.authForm.regPassword = rPass;
       state.authForm.regInviteCode = rInvite;
       state.authForm.error = "";
@@ -5259,6 +5604,12 @@
         state.authForm.error = "请完整填写姓名、院系、邮箱与密码";
         showToast(state.authForm.error, "error");
         if (!IS_PROTO_DEBUG) renderApp();
+        return;
+      }
+      if (shouldRequireEmailOtp() && !rEmailCode) {
+        state.authForm.error = "请填写邮箱验证码";
+        showToast(state.authForm.error, "error");
+        renderApp();
         return;
       }
       if (!IS_PROTO_DEBUG && getPlatformConfig().requireTeacherInviteCode && !rInvite) {
@@ -5271,22 +5622,25 @@
       if (!IS_PROTO_DEBUG) {
         var btnR = document.getElementById("auth-reg-submit-btn");
         if (btnR) { btnR.disabled = true; btnR.textContent = "注册中..."; }
+        var teacherRegBody = {
+          name: rName,
+          title: rTitle,
+          school: rSchool,
+          email: rEmail,
+          password: rPass,
+          inviteCode: rInvite
+        };
+        if (shouldRequireEmailOtp()) teacherRegBody.emailCode = rEmailCode;
         tpRequest("/api/tp/v1/teacher/register", {
           method: "POST",
           auth: false,
           role: "teacher",
-          body: {
-            name: rName,
-            title: rTitle,
-            school: rSchool,
-            email: rEmail,
-            password: rPass,
-            inviteCode: rInvite
-          }
+          body: teacherRegBody
         }).then(function (res) {
           setStoredToken("teacher", res.token);
           saveActiveRole("teacher");
           state.authForm.regPassword = "";
+          state.authForm.regEmailCode = "";
           state.authView = false;
           state.teacherNav = "classes";
           state.openedClassId = null;
@@ -6060,17 +6414,71 @@
       return;
     }
 
+    if (action === "submit-teacher-reset") {
+      if (IS_PROTO_DEBUG) return;
+      var tResetEmail = (document.getElementById("auth-reset-email").value || "").trim();
+      var tResetCode = (document.getElementById("auth-reset-code").value || "").trim();
+      var tResetPass = document.getElementById("auth-reset-password").value || "";
+      state.authForm.resetEmail = tResetEmail;
+      state.authForm.resetCode = tResetCode;
+      state.authForm.resetPassword = tResetPass;
+      state.authForm.error = "";
+
+      if (!tResetEmail || !tResetCode || !tResetPass) {
+        state.authForm.error = "请完整填写注册邮箱、验证码与新密码";
+        showToast(state.authForm.error, "error");
+        renderApp();
+        return;
+      }
+      if (tResetPass.length < 6) {
+        state.authForm.error = "新密码至少 6 位字符";
+        showToast(state.authForm.error, "error");
+        renderApp();
+        return;
+      }
+      var btnTR = document.getElementById("auth-reset-submit-btn");
+      if (btnTR) { btnTR.disabled = true; btnTR.textContent = "重置中..."; }
+      tpRequest("/api/tp/v1/auth/reset-password", {
+        method: "POST",
+        auth: false,
+        role: "teacher",
+        body: {
+          role: "teacher",
+          identity: tResetEmail,
+          emailCode: tResetCode,
+          newPassword: tResetPass
+        }
+      }).then(function () {
+        state.authForm.email = tResetEmail;
+        state.authForm.password = "";
+        state.authForm.resetCode = "";
+        state.authForm.resetPassword = "";
+        state.authForm.error = "";
+        state.authTab = "login";
+        showToast("密码已重置，请使用新密码登录", "success");
+        renderApp();
+      }).catch(function (err) {
+        state.authForm.error = err.message || "重置密码失败";
+        showToast(state.authForm.error, "error");
+        renderApp();
+      });
+      return;
+    }
+
     if (action === "submit-student-register") {
       var sNo = (document.getElementById("stu-reg-no").value || "").trim();
       var sName = (document.getElementById("stu-reg-name").value || "").trim();
       var sSchool = (document.getElementById("stu-reg-school").value || "").trim();
       var sEmail = (document.getElementById("stu-reg-email").value || "").trim();
+      var sCodeEl = document.getElementById("stu-reg-email-code");
+      var sEmailCode = sCodeEl ? (sCodeEl.value || "").trim() : "";
       var sPass = (document.getElementById("stu-reg-password").value || "").trim();
 
       state.studentState.authForm.regNo = sNo;
       state.studentState.authForm.regName = sName;
       state.studentState.authForm.regSchool = sSchool;
       state.studentState.authForm.regEmail = sEmail;
+      state.studentState.authForm.regEmailCode = sEmailCode;
       state.studentState.authForm.regPassword = sPass;
       state.studentState.authForm.error = "";
 
@@ -6080,25 +6488,34 @@
         if (!IS_PROTO_DEBUG) renderApp();
         return;
       }
+      if (shouldRequireEmailOtp() && !sEmailCode) {
+        state.studentState.authForm.error = "请填写邮箱验证码";
+        showToast(state.studentState.authForm.error, "error");
+        renderApp();
+        return;
+      }
 
       if (!IS_PROTO_DEBUG) {
         var btnSR = document.getElementById("stu-reg-submit-btn");
         if (btnSR) { btnSR.disabled = true; btnSR.textContent = "注册中..."; }
+        var stuRegBody = {
+          studentNo: sNo,
+          name: sName,
+          school: sSchool,
+          email: sEmail,
+          password: sPass
+        };
+        if (shouldRequireEmailOtp()) stuRegBody.emailCode = sEmailCode;
         tpRequest("/api/tp/v1/student/register", {
           method: "POST",
           auth: false,
           role: "student",
-          body: {
-            studentNo: sNo,
-            name: sName,
-            school: sSchool,
-            email: sEmail,
-            password: sPass
-          }
+          body: stuRegBody
         }).then(function (res) {
           setStoredToken("student", res.token);
           saveActiveRole("student");
           state.studentState.authForm.regPassword = "";
+          state.studentState.authForm.regEmailCode = "";
           state.studentState.authView = false;
           state.studentState.viewMode = "course";
           state.studentState.courseTab = "logs";
@@ -6141,6 +6558,57 @@
       state.studentState.revealedKeyClassIds = {};
       showToast("实名注册成功！已绑定学号 " + sNo + "（" + sName + "）", "success");
       renderApp();
+      return;
+    }
+
+    if (action === "submit-student-reset") {
+      if (IS_PROTO_DEBUG) return;
+      var sResetId = (document.getElementById("stu-reset-identity").value || "").trim();
+      var sResetCode = (document.getElementById("stu-reset-code").value || "").trim();
+      var sResetPass = document.getElementById("stu-reset-password").value || "";
+      state.studentState.authForm.resetIdentity = sResetId;
+      state.studentState.authForm.resetCode = sResetCode;
+      state.studentState.authForm.resetPassword = sResetPass;
+      state.studentState.authForm.error = "";
+
+      if (!sResetId || !sResetCode || !sResetPass) {
+        state.studentState.authForm.error = "请完整填写学号或注册邮箱、验证码与新密码";
+        showToast(state.studentState.authForm.error, "error");
+        renderApp();
+        return;
+      }
+      if (sResetPass.length < 6) {
+        state.studentState.authForm.error = "新密码至少 6 位字符";
+        showToast(state.studentState.authForm.error, "error");
+        renderApp();
+        return;
+      }
+      var btnSRst = document.getElementById("stu-reset-submit-btn");
+      if (btnSRst) { btnSRst.disabled = true; btnSRst.textContent = "重置中..."; }
+      tpRequest("/api/tp/v1/auth/reset-password", {
+        method: "POST",
+        auth: false,
+        role: "student",
+        body: {
+          role: "student",
+          identity: sResetId,
+          emailCode: sResetCode,
+          newPassword: sResetPass
+        }
+      }).then(function () {
+        state.studentState.authForm.identity = sResetId;
+        state.studentState.authForm.password = "";
+        state.studentState.authForm.resetCode = "";
+        state.studentState.authForm.resetPassword = "";
+        state.studentState.authForm.error = "";
+        state.studentState.authTab = "login";
+        showToast("密码已重置，请使用新密码登录", "success");
+        renderApp();
+      }).catch(function (err) {
+        state.studentState.authForm.error = err.message || "重置密码失败";
+        showToast(state.studentState.authForm.error, "error");
+        renderApp();
+      });
       return;
     }
 

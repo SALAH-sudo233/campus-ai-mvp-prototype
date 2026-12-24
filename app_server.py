@@ -69,6 +69,8 @@ STATIC_FILES = {"/", "/index.html", "/overview.html", "/student-portal.html",
                 "/coursework/materials.js", "/coursework/materials.css",
                 "/token-platform", "/token-platform/", "/token-platform/index.html",
                 "/token-platform/styles.css", "/token-platform/data.js", "/token-platform/app.js",
+                "/token-platform/admin", "/token-platform/admin/",
+                "/token-platform/admin.html", "/token-platform/admin.js",
                 "/tailwindcss.min.js",
                 "/admin", "/admin.html", "/teacher", "/teacher.html",
                 "/import", "/import.html", "/gallery", "/gallery.html", "/app.js", "/admin.js",
@@ -1245,7 +1247,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
     def _handle_tp_get(self, path):
         if path == "/api/tp/v1/config":
-            self._send(200, tp_service.public_config(self.headers))
+            self._send(200, tp_service.public_config(db, self.headers))
             return True
         if path == "/api/tp/v1/me":
             self._send(*tp_service.get_me(db, token_digest, _bearer(self.headers)))
@@ -1288,6 +1290,10 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 db, RELAY_DB, student, urllib.parse.unquote(match.group(1)), self.headers
             ))
             return True
+        if path == "/api/tp/v1/admin/bootstrap":
+            principal = self._require_admin()
+            self._send(*tp_service.admin_bootstrap(db, RELAY_DB, principal))
+            return True
         if path == "/api/tp/v1/admin/applications":
             principal = self._require_admin()
             self._send(*tp_service.admin_list_applications(db, principal))
@@ -1295,6 +1301,12 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         return False
 
     def _handle_tp_post(self, path):
+        if path == "/api/tp/v1/auth/send-code":
+            self._send(*tp_service.auth_send_code(db, LOCK, self._body(), client_ip=self._client_ip()))
+            return True
+        if path == "/api/tp/v1/auth/reset-password":
+            self._send(*tp_service.auth_reset_password(db, LOCK, hash_password, self._body()))
+            return True
         if path == "/api/tp/v1/teacher/register":
             self._send(*tp_service.teacher_register(db, LOCK, hash_password, token_digest, self._body()))
             return True
@@ -1406,6 +1418,73 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 self._send(*tp_service.admin_reject_application(
                     db, LOCK, principal, urllib.parse.unquote(match.group(1)), self._body()
                 ))
+            return True
+        if path == "/api/tp/v1/admin/edu-domains":
+            principal = self._require_admin()
+            self._send(*tp_service.admin_create_edu_domain(db, LOCK, principal, self._body()))
+            return True
+        if path == "/api/tp/v1/admin/whitelist":
+            principal = self._require_admin()
+            self._send(*tp_service.admin_add_whitelist(db, LOCK, principal, self._body(limit=512 * 1024)))
+            return True
+        match = re.match(r"^/api/tp/v1/admin/teachers/([^/]+)/grant-quota$", path)
+        if match:
+            principal = self._require_admin()
+            self._send(*tp_service.admin_grant_teacher_quota(
+                db, LOCK, principal, urllib.parse.unquote(match.group(1)), self._body()
+            ))
+            return True
+        match = re.match(r"^/api/tp/v1/admin/teachers/([^/]+)/toggle-status$", path)
+        if match:
+            principal = self._require_admin()
+            self._send(*tp_service.admin_toggle_teacher_status(
+                db, LOCK, principal, urllib.parse.unquote(match.group(1))
+            ))
+            return True
+        if path == "/api/tp/v1/admin/smtp/test":
+            principal = self._require_admin()
+            self._send(*tp_service.admin_smtp_test(db, LOCK, principal, self._body()))
+            return True
+        return False
+
+    def _handle_tp_put(self, path):
+        match = re.match(r"^/api/tp/v1/teacher/classes/([^/]+)/guardrails$", path)
+        if match:
+            teacher = self._tp_user("teacher")
+            self._send(*tp_service.teacher_update_guardrails(
+                db, LOCK, RELAY_DB, teacher, urllib.parse.unquote(match.group(1)), self._body()
+            ))
+            return True
+        match = re.match(r"^/api/tp/v1/admin/edu-domains/([^/]+)$", path)
+        if match:
+            principal = self._require_admin()
+            self._send(*tp_service.admin_update_edu_domain(
+                db, LOCK, principal, urllib.parse.unquote(match.group(1)), self._body()
+            ))
+            return True
+        match = re.match(r"^/api/tp/v1/admin/whitelist/([^/]+)$", path)
+        if match:
+            principal = self._require_admin()
+            self._send(*tp_service.admin_update_whitelist(
+                db, LOCK, principal, urllib.parse.unquote(match.group(1)), self._body()
+            ))
+            return True
+        return False
+
+    def _handle_tp_delete(self, path):
+        match = re.match(r"^/api/tp/v1/admin/edu-domains/([^/]+)$", path)
+        if match:
+            principal = self._require_admin()
+            self._send(*tp_service.admin_delete_edu_domain(
+                db, LOCK, principal, urllib.parse.unquote(match.group(1))
+            ))
+            return True
+        match = re.match(r"^/api/tp/v1/admin/whitelist/([^/]+)$", path)
+        if match:
+            principal = self._require_admin()
+            self._send(*tp_service.admin_delete_whitelist(
+                db, LOCK, principal, urllib.parse.unquote(match.group(1))
+            ))
             return True
         return False
 
@@ -1976,6 +2055,13 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 return
             if path == "/token-platform/":
                 self.path = "/token-platform/index.html"
+            if path == "/token-platform/admin/":
+                self.send_response(302)
+                self.send_header("Location", "../admin")
+                self.end_headers()
+                return
+            if path == "/token-platform/admin":
+                self.path = "/token-platform/admin.html"
             if path == "/admin":
                 self.path = "/admin.html"
             if path == "/teacher":
@@ -1993,6 +2079,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
     def do_DELETE(self):
         path = urllib.parse.urlparse(self.path).path
         try:
+            if path.startswith("/api/tp/v1/") and self._handle_tp_delete(path):
+                return
             match = re.fullmatch(r"/api/me/tokens/([^/]+)", path)
             if not match:
                 return self._send(404, {"error": "未知接口"})
@@ -2010,13 +2098,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         parsed = urllib.parse.urlparse(self.path)
         path = parsed.path
         try:
-            match = re.match(r"^/api/tp/v1/teacher/classes/([^/]+)/guardrails$", path)
-            if match:
-                teacher = self._tp_user("teacher")
-                data = self._body()
-                return self._send(*tp_service.teacher_update_guardrails(
-                    db, LOCK, RELAY_DB, teacher, urllib.parse.unquote(match.group(1)), data
-                ))
+            if path.startswith("/api/tp/v1/") and self._handle_tp_put(path):
+                return
             match = re.match(r"^/api/v1/admin/colleges/([^/]+)/policy$", path)
             if match:
                 principal = self._require_admin()
@@ -2125,6 +2208,24 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     db, LOCK, data.get("username"), data.get("password"),
                     hash_password, token_digest, ADMIN_USERNAME, ADMIN_PASSWORD, ADMIN_SESSION_SECONDS,
                 ))
+            if path == "/api/v1/auth/logout":
+                token = _bearer(self.headers)
+                if token:
+                    digest = token_digest(token)
+                    with LOCK:
+                        conn = db()
+                        try:
+                            conn.execute("BEGIN IMMEDIATE")
+                            conn.execute("DELETE FROM admin_sessions WHERE token_hash = ?", (digest,))
+                            conn.execute("DELETE FROM sessions WHERE token_hash = ?", (digest,))
+                            conn.execute("COMMIT")
+                        except BaseException:
+                            if conn.in_transaction:
+                                conn.execute("ROLLBACK")
+                            raise
+                        finally:
+                            conn.close()
+                return self._send(200, {"ok": True})
             if path == "/api/v1/key/reveal":
                 principal = self._require_user()
                 return self._send(*portal_service.key_reveal(db, LOCK, RELAY_DB, principal))

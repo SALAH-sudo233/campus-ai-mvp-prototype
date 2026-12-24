@@ -26,6 +26,8 @@ def hard_quota_env(fake, **extra):
         "NEW_API_TIMEOUT": "2",
         "NEW_API_HARD_QUOTA": "1",
         "NEW_API_ALLOWED_MODELS": "deepseek-flash,deepseek-v4-pro",
+        "TP_ENFORCE_ADMISSION": "0",
+        "TP_REQUIRE_EMAIL_OTP": "0",
     }
     values.update(extra)
     with mock.patch.dict(os.environ, values, clear=False):

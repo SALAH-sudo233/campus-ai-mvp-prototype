@@ -129,6 +129,8 @@ class DemoServer:
             "ADMIN_PASSWORD": self.admin_value,
             "DEMO_ALLOW_RESET": "1",
             "DEMO_ALLOW_LOGIN": "0",
+            "TP_ENFORCE_ADMISSION": "0",
+            "TP_REQUIRE_EMAIL_OTP": "0",
             "NEW_API_ENABLED": "1" if self.new_api_enabled else "0",
             "NEW_API_BASE_URL": self.new_api.base_url,
             "NEW_API_TOKEN": self.new_api.token,
@@ -218,6 +220,12 @@ class DemoServer:
 
     def patch(self, path, body, token=None):
         return self.request("PATCH", path, body=body, token=token)
+
+    def put(self, path, body=None, token=None):
+        return self.request("PUT", path, body=body if body is not None else {}, token=token)
+
+    def delete(self, path, token=None):
+        return self.request("DELETE", path, token=token)
 
     def admin_token(self):
         code, data = self.post("/api/admin/login", {"username": self.admin_user, "password": self.admin_value})

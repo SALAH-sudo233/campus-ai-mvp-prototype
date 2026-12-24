@@ -4416,6 +4416,93 @@ body.is-immersive .student-sidebar {
   gap: 6px;
 }
 
+/* ==========================================================================
+   邮箱验证码与找回密码控件
+   ========================================================================== */
+.otp-input-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.otp-input-row .form-input {
+  flex: 1;
+  min-width: 0;
+  letter-spacing: 0.08em;
+}
+
+.otp-send-btn {
+  flex-shrink: 0;
+  height: 34px;
+  min-width: 108px;
+  padding: 0 12px;
+  white-space: nowrap;
+}
+
+.auth-callout-hint {
+  margin-top: 4px;
+  font-size: 11.5px;
+  line-height: 1.45;
+  opacity: 0.85;
+}
+
+.auth-forgot-row {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: -6px;
+  margin-bottom: 10px;
+}
+
+.auth-forgot-link {
+  background: none;
+  border: none;
+  padding: 2px 0;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--primary);
+  cursor: pointer;
+  transition: color 0.15s ease;
+}
+
+.auth-forgot-link:hover {
+  color: var(--primary-hover);
+  text-decoration: underline;
+}
+
+.auth-reset-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-bottom: 12px;
+  margin-bottom: 14px;
+  border-bottom: 1px solid var(--border);
+}
+
+.auth-reset-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.auth-back-link {
+  background: none;
+  border: none;
+  padding: 4px 8px;
+  margin-left: -8px;
+  border-radius: 6px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--muted);
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.auth-back-link:hover {
+  background-color: var(--bg-subtle);
+  color: var(--ink);
+}
+
 @media (max-width: 640px) {
   .toast-container,
   body.is-immersive .toast-container {
