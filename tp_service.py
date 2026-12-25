@@ -3319,11 +3319,28 @@ def student_claim(db_fn, lock, relay_db, student_user, data):
             finally:
                 conn.close()
 
+    if plain:
+        key_status = "active"
+    else:
+        try:
+            relay_state = relay.status_for_owner(relay_db, owner_ref)
+        except Exception:
+            relay_state = None
+        if relay_state == "active":
+            key_status = "active"
+        elif relay_state in ("creating", "pending"):
+            key_status = "provisioning"
+        else:
+            key_status = "failed"
+
     return 200, {
         "ok": True,
         "classId": class_id,
         "initialPlainKey": plain,
         "apiKeyMasked": masked,
+        # provisioning 表示配额发放中（上游建钥未就绪），前端据此显示「算力发放中，
+        # 稍后在课程页取钥」并轮询，而不是把 null 当作失败直接报错。
+        "keyStatus": key_status,
     }
 
 
@@ -3368,6 +3385,19 @@ def student_get_course(db_fn, relay_db, student_user, class_id, headers=None):
         if not row["api_key_masked"] and not backfill_hint:
             try:
                 backfill_hint = relay.active_hint(relay_db, owner_ref)
+            except Exception:
+                pass
+        if row["status"] == "active":
+            # 惰性补发（ADR 0008）：学生打开课程时，若建钥卡在
+            # creating/pending/failed，就地重置退避并重试，避免长期取不到钥。
+            try:
+                if relay.status_for_owner(relay_db, owner_ref) not in ("active", "none"):
+                    relay.manual_reissue(
+                        relay_db, owner_ref,
+                        quota_lookup=lambda _ref, _q=int(row["total_quota"] or 0): _q,
+                    )
+                    if not row["api_key_masked"] and not backfill_hint:
+                        backfill_hint = relay.active_hint(relay_db, owner_ref)
             except Exception:
                 pass
     tel = _telemetry_get_course_member(relay_db, owner_ref, recent_limit=30)
@@ -3482,10 +3512,20 @@ def student_reveal_key(db_fn, lock, relay_db, student_user, class_id):
     except relay.RelayUnavailable as exc:
         try:
             _relay_sync_owner_quota(relay_db, owner_ref, total_quota, desired_enabled=True)
-            if relay.status_for_owner(relay_db, owner_ref) == "none":
+            state = relay.status_for_owner(relay_db, owner_ref)
+            if state == "none":
                 _relay_issue_key(
                     relay_db, owner_ref, "tp-heal:%s:%s" % (class_id, member_id),
                     quota=total_quota, allowed_models=allowed_models,
+                )
+            elif state != "active":
+                # 认领时建钥失败会把影子记录卡在 creating/pending/failed，旧逻辑只在
+                # state=="none" 时重建，导致学生取钥长期 503。这里按成员主动取钥即时补发：
+                # manual_reissue 会把 pending/failed 行重置为 pending 并绕过退避立刻重试，
+                # 符合「惰性补发、无后台任务」的 ADR 0008 口径。
+                relay.manual_reissue(
+                    relay_db, owner_ref,
+                    quota_lookup=lambda _ref, _q=total_quota: _q,
                 )
             revealed = _relay_reveal_active_key(relay_db, owner_ref)
         except relay.RelayUnavailable as retry_exc:

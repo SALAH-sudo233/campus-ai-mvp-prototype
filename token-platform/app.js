@@ -431,11 +431,54 @@
       if (tok) headers.Authorization = "Bearer " + tok;
     }
 
-    return fetch(url, {
-      method: opts.method || "GET",
-      headers: headers,
-      body: body
-    }).then(function (resp) {
+    var method = (opts.method || "GET").toUpperCase();
+    // 只对只读 GET 做 429 自动退避重试；写操作不自动重试，避免重复提交。
+    var maxRetries = method === "GET" && opts.noRetry !== true ? 3 : 0;
+
+    function attempt(retriesLeft) {
+      return fetchOnce().then(function (result) {
+        if (result && result.retry429 && retriesLeft > 0) {
+          var waitMs = result.retryAfterMs != null
+            ? result.retryAfterMs
+            : Math.min(2000, 200 * Math.pow(2, 3 - retriesLeft));
+          return new Promise(function (resolve) {
+            setTimeout(resolve, waitMs);
+          }).then(function () {
+            return attempt(retriesLeft - 1);
+          });
+        }
+        if (result && result.retry429) {
+          return result.proceed();
+        }
+        return result;
+      });
+    }
+
+    function parseRetryAfter(resp) {
+      var ra = resp.headers && resp.headers.get ? resp.headers.get("Retry-After") : null;
+      if (!ra) return null;
+      var secs = parseInt(ra, 10);
+      return isNaN(secs) ? null : Math.max(0, secs) * 1000;
+    }
+
+    function fetchOnce() {
+      return fetch(url, {
+        method: opts.method || "GET",
+        headers: headers,
+        body: body
+      }).then(function (resp) {
+        if (resp.status === 429 && maxRetries > 0) {
+          return {
+            retry429: true,
+            retryAfterMs: parseRetryAfter(resp),
+            proceed: function () { return handleResponse(resp); }
+          };
+        }
+        return handleResponse(resp);
+      });
+    }
+
+    function handleResponse(resp) {
       return resp.json().catch(function () {
         return {};
       }).then(function (data) {
@@ -470,7 +513,9 @@
         }
         return data;
       });
-    });
+    }
+
+    return attempt(maxRetries);
   }
 
   /* ========================================================================
@@ -4183,9 +4228,18 @@
         }
         state.studentState.viewMode = "course";
         state.studentState.courseTab = "logs";
+        state.studentState.lastClaimKeyStatus = res.keyStatus || (res.initialPlainKey ? "active" : "provisioning");
         return loadStudentBootstrap();
       }).then(function () {
-        showToast("核验通过！已为您激活课程专属 API Key", "success");
+        var ks = state.studentState.lastClaimKeyStatus;
+        if (ks === "active") {
+          showToast("核验通过！已为您激活课程专属 API Key", "success");
+        } else if (ks === "provisioning") {
+          // 上游建钥未就绪：认领已成功，钥匙稍后在课程页按需补发，不报错。
+          showToast("核验通过！算力正在发放中，稍后在课程页获取 API Key 即可", "warn");
+        } else {
+          showToast("核验通过，但算力发放暂时未就绪，请稍后在课程页重试获取 API Key", "error");
+        }
         renderApp();
       }).catch(function (err) {
         var msg = err.message || "认领失败，请核对班级认领码";
