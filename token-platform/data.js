@@ -1708,30 +1708,6 @@
         note: "实验 3：微服务幂等测试覆盖率达标奖励，每人 +200,000"
       },
       {
-        id: "led_12",
-        time: "2026-12-15 21:31",
-        teacherId: "t_zhou",
-        type: "guardrail_pause",
-        classId: "cls_cl2504",
-        className: "电类 2504 班",
-        targetSummary: "韩子轩（202504008）",
-        deltaTokens: 0,
-        operator: "防刷护栏",
-        note: "单日调用触发 100,000 上限并出现连续异常重试，已自动暂停本课 Key"
-      },
-      {
-        id: "led_13",
-        time: "2026-12-16 22:15",
-        teacherId: "t_zhou",
-        type: "guardrail_pause",
-        classId: "cls_se2401",
-        className: "软工 2401 班",
-        targetSummary: "赵一鸣（202401011）",
-        deltaTokens: 0,
-        operator: "防刷护栏",
-        note: "脚本死循环单日触发 500,000 上限，已暂停本课 Key 待教师核实恢复"
-      },
-      {
         id: "led_14",
         time: "2026-12-17 09:30",
         teacherId: "t_new",

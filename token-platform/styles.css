@@ -1825,6 +1825,49 @@ body.is-immersive .teacher-sidebar {
   color: var(--sky);
 }
 
+.status-pill.is-income-grant {
+  background-color: var(--emerald-soft);
+  border-color: var(--emerald-border);
+  color: var(--emerald);
+}
+
+.status-pill.is-income-refund {
+  background-color: #ECFEFF;
+  border-color: #A5F3FC;
+  color: #0E7490;
+}
+
+.status-pill.is-expense {
+  background-color: var(--orange-soft);
+  border-color: var(--orange-border);
+  color: var(--orange);
+}
+
+.flow-dir-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: var(--radius-pill);
+  font-size: 11.5px;
+  font-weight: 700;
+  white-space: nowrap;
+  border: 1px solid transparent;
+}
+
+.flow-dir-pill.is-in {
+  background-color: var(--emerald-soft);
+  border-color: var(--emerald-border);
+  color: var(--emerald);
+}
+
+.flow-dir-pill.is-out {
+  background-color: var(--orange-soft);
+  border-color: var(--orange-border);
+  color: var(--orange);
+}
+
 .table-empty {
   padding: 36px 20px;
   text-align: center;
@@ -3162,8 +3205,199 @@ body.is-immersive .toast-container {
 }
 
 .delta-minus {
-  color: var(--amber);
+  color: var(--orange);
   font-weight: 600;
+}
+
+/* ==========================================================================
+   算力总池 · 双层收支筛选器与当前筛选汇总条
+   ========================================================================== */
+.pool-ledger-toolbar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.pool-ledger-toolbar-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.pool-ledger-toolbar-sub {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.pool-flow-dir-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 3px;
+  flex-wrap: wrap;
+}
+
+.pool-flow-dir-btn {
+  height: 28px;
+  padding: 0 12px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  transition: background-color 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+}
+
+.pool-flow-dir-btn:hover {
+  background-color: var(--bg-subtle);
+  color: var(--ink);
+}
+
+.pool-flow-dir-btn.active {
+  background-color: var(--primary-soft);
+  border-color: var(--primary-border);
+  color: var(--primary);
+  font-weight: 600;
+}
+
+.pool-flow-dir-btn.is-in .pool-dir-sign {
+  color: var(--emerald);
+  font-weight: 700;
+}
+
+.pool-flow-dir-btn.is-out .pool-dir-sign {
+  color: var(--orange);
+  font-weight: 700;
+}
+
+.pool-flow-dir-btn.is-in.active {
+  background-color: var(--emerald-soft);
+  border-color: var(--emerald-border);
+  color: var(--emerald);
+}
+
+.pool-flow-dir-btn.is-out.active {
+  background-color: var(--orange-soft);
+  border-color: var(--orange-border);
+  color: var(--orange);
+}
+
+.pool-flow-dir-count {
+  font-size: 11.5px;
+  opacity: 0.85;
+}
+
+.pool-type-pills {
+  max-width: 100%;
+}
+
+.filter-divider {
+  display: inline-block;
+  width: 1px;
+  height: 16px;
+  margin: 0 4px;
+  background-color: var(--border-strong);
+  flex-shrink: 0;
+}
+
+.filter-pill-sign {
+  font-weight: 700;
+  font-size: 12px;
+  line-height: 1;
+}
+
+.filter-pill-sign.is-in {
+  color: var(--emerald);
+}
+
+.filter-pill-sign.is-out {
+  color: var(--orange);
+}
+
+.filter-pill.is-in.active {
+  background-color: var(--emerald-soft);
+  color: var(--emerald);
+}
+
+.filter-pill.is-out.active {
+  background-color: var(--orange-soft);
+  color: var(--orange);
+}
+
+.pool-ledger-summary-bar {
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 10px 14px;
+  margin-bottom: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  font-size: 12.5px;
+  box-shadow: var(--shadow-xs);
+}
+
+.pool-summary-metrics {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.pool-summary-item,
+.pool-summary-net {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex-wrap: wrap;
+}
+
+.pool-summary-label {
+  color: var(--muted);
+  font-weight: 500;
+}
+
+.pool-summary-count {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.pool-summary-sep {
+  color: var(--border-strong);
+  user-select: none;
+}
+
+.pool-summary-item.is-in .pool-summary-val,
+.pool-summary-net.is-in .pool-summary-val {
+  color: var(--emerald);
+  font-weight: 700;
+}
+
+.pool-summary-item.is-out .pool-summary-val,
+.pool-summary-net.is-out .pool-summary-val {
+  color: var(--orange);
+  font-weight: 700;
+}
+
+.pool-summary-net.is-zero .pool-summary-val {
+  color: var(--ink-2);
+  font-weight: 700;
 }
 
 /* ==========================================================================

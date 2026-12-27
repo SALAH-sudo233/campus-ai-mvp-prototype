@@ -1867,7 +1867,10 @@ def teacher_bootstrap(db_fn, relay_db, teacher_user, headers=None):
             classes.append(_class_dict(cls_row, stats=_class_stats_from_members(cls_row, members)))
 
         ledger_rows = conn.execute(
-            "SELECT * FROM tp_pool_ledger WHERE teacher_id = ? ORDER BY created_at DESC LIMIT 300",
+            "SELECT * FROM tp_pool_ledger WHERE teacher_id = ? "
+            "AND entry_type NOT IN ('admin_grant', 'admin_deduct', 'guardrail_pause') "
+            "AND delta_tokens != 0 "
+            "ORDER BY created_at DESC LIMIT 300",
             (tid,),
         ).fetchall()
         ledger_logs = [
@@ -3077,21 +3080,40 @@ def teacher_export_class_csv(db_fn, teacher_user, class_id):
     return _make_csv(rows), filename
 
 
+_LEDGER_TYPE_LABELS = {
+    "trial_grant": "初始赠送",
+    "wallet_approved": "扩容入账",
+    "batch_alloc": "班级拨款",
+    "single_adjust": "单人增拨",
+    "lab_reward": "批量追加",
+    "quota_refund": "撤回/调减退回",
+    "class_settle_reclaim": "结课余量回收",
+}
+
+
 def teacher_export_ledger_csv(db_fn, teacher_user):
     tid = teacher_user["id"]
     conn = db_fn()
     try:
         logs = conn.execute(
-            "SELECT * FROM tp_pool_ledger WHERE teacher_id = ? ORDER BY created_at DESC", (tid,)
+            "SELECT * FROM tp_pool_ledger WHERE teacher_id = ? "
+            "AND entry_type NOT IN ('admin_grant', 'admin_deduct', 'guardrail_pause') "
+            "AND delta_tokens != 0 "
+            "ORDER BY created_at DESC",
+            (tid,),
         ).fetchall()
     finally:
         conn.close()
 
-    rows = [["时间", "类型", "所属班级/总池", "涉及对象", "总池变动", "操作人", "备注"]]
+    rows = [["时间", "收支方向", "流水类型", "所属班级/总池", "涉及对象", "总池变动(Token)", "操作人", "备注"]]
     for r in logs:
+        delta = int(r["delta_tokens"] or 0)
+        direction = "总池收入" if delta > 0 else "总池支出"
+        etype = r["entry_type"] or ""
+        type_label = _LEDGER_TYPE_LABELS.get(etype, etype)
         rows.append([
-            _fmt_minute(r["created_at"]), r["entry_type"], r["class_name"],
-            r["target_summary"], int(r["delta_tokens"] or 0), r["operator_name"], r["note"],
+            _fmt_minute(r["created_at"]), direction, type_label, r["class_name"],
+            r["target_summary"], delta, r["operator_name"], r["note"],
         ])
     return _make_csv(rows), "tp-pool-ledger.csv"
 
@@ -4131,72 +4153,6 @@ def admin_delete_whitelist(db_fn, lock, principal, wl_id):
             )
             conn.execute("COMMIT")
             return 200, {"ok": True}
-        except BaseException:
-            if conn.in_transaction:
-                conn.execute("ROLLBACK")
-            raise
-        finally:
-            conn.close()
-
-
-def admin_grant_teacher_quota(db_fn, lock, principal, teacher_id, data):
-    _require_platform_admin(principal)
-    data = data or {}
-    delta = _parse_int(data.get("deltaTokens"), "调整额度", minimum=-10_000_000_000, maximum=10_000_000_000)
-    if delta == 0:
-        return 400, {"error": "调整额度不能为 0"}
-    reason = str(data.get("reason") or "").strip()
-    if not reason or len(reason) > 300:
-        return 400, {"error": "请填写 1~300 字的拨款或调减说明"}
-    req_id = str(data.get("requestId") or "").strip()[:64] or None
-    now = time.time()
-
-    with lock:
-        conn = db_fn()
-        try:
-            conn.execute("BEGIN IMMEDIATE")
-            scope_key = ("tp_admin_grant:%s:%s" % (teacher_id, req_id)) if req_id else None
-            if scope_key:
-                cached = _check_idempotency(conn, scope_key)
-                if cached is not None:
-                    conn.execute("COMMIT")
-                    return 200, cached
-            trow = conn.execute("SELECT * FROM tp_teachers WHERE id = ?", (teacher_id,)).fetchone()
-            if not trow:
-                conn.execute("ROLLBACK")
-                return 404, {"error": "未找到该教师账号"}
-            pool_stats = _compute_pool_stats(conn, teacher_id)
-            if delta < 0 and abs(delta) > pool_stats["poolAvailable"]:
-                conn.execute("ROLLBACK")
-                return 409, {
-                    "error": "调减额度超过该教师当前总池可用余额（可用 %s Token）" % f"{pool_stats['poolAvailable']:,}"
-                }
-            conn.execute(
-                "UPDATE tp_teachers SET wallet_granted_total = wallet_granted_total + ?, updated_at = ? WHERE id = ?",
-                (delta, now, teacher_id),
-            )
-            entry_type = "admin_grant" if delta > 0 else "admin_deduct"
-            target_summary = "平台专项拨款" if delta > 0 else "平台额度调减"
-            _append_pool_ledger(
-                conn, teacher_id, entry_type, target_summary, delta, "浣溪后台",
-                note=reason, request_id=req_id, now=now,
-            )
-            org_service.audit(
-                conn, principal.get("user_id"), principal["role"], None,
-                "tp.teacher.grant_quota", "tp_teacher", teacher_id,
-                request_id=req_id, metadata={"deltaTokens": delta, "reason": reason},
-            )
-            updated_row = conn.execute("SELECT * FROM tp_teachers WHERE id = ?", (teacher_id,)).fetchone()
-            new_pool_stats = _compute_pool_stats(conn, teacher_id)
-            resp = {
-                "ok": True,
-                "teacher": _load_teacher_admin_summary(conn, updated_row),
-                "poolStats": new_pool_stats,
-            }
-            if scope_key:
-                _save_idempotency(conn, scope_key, resp, now)
-            conn.execute("COMMIT")
-            return 200, resp
         except BaseException:
             if conn.in_transaction:
                 conn.execute("ROLLBACK")

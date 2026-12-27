@@ -259,7 +259,17 @@ class TpPlatformTests(unittest.TestCase):
             self.assertNotIn("pending_claim", csv_cls_text)
             code, csv_led = server.get("/api/tp/v1/teacher/pool/ledger.csv", token=tok_a)
             self.assertEqual(code, 200)
-            self.assertIn("class_settle_reclaim", csv_led.decode("utf-8"))
+            csv_led_text = csv_led.decode("utf-8")
+            self.assertIn("时间,收支方向,流水类型,所属班级/总池,涉及对象,总池变动(Token),操作人,备注", csv_led_text)
+            self.assertIn("总池收入", csv_led_text)
+            self.assertIn("总池支出", csv_led_text)
+            self.assertIn("初始赠送", csv_led_text)
+            self.assertIn("扩容入账", csv_led_text)
+            self.assertIn("班级拨款", csv_led_text)
+            self.assertIn("批量追加", csv_led_text)
+            self.assertIn("撤回/调减退回", csv_led_text)
+            self.assertIn("结课余量回收", csv_led_text)
+            self.assertNotIn("class_settle_reclaim", csv_led_text)
 
             # 已结课 Key 不可 reveal / rotate (403)
             code, rev_arch = server.post(f"/api/tp/v1/student/courses/{cid}/key/reveal", {}, token=s1_tok)
@@ -891,24 +901,13 @@ class TpPlatformTests(unittest.TestCase):
                 })
                 self.assertEqual(code, 200, s_new_login)
 
-                # 浣溪后台直接发放与调减额度（含超额调减 409 防护）
+                # 平台专项拨款 / 调减接口已全链路下线（404），教师额度仅通过初始赠送与扩容申请审批入账变动
                 code, g1 = server.post(f"/api/tp/v1/admin/teachers/{t1_id}/grant-quota", {
-                    "deltaTokens": 2000000, "reason": "开学专项拨款", "requestId": "adm-g-1",
+                    "deltaTokens": 2000000, "reason": "已下线接口测试", "requestId": "adm-g-1",
                 }, token=admin_tok)
-                self.assertEqual(code, 200, g1)
-                self.assertEqual(g1["poolStats"]["grantedTotal"], 8000000)
-
-                code, g_over = server.post(f"/api/tp/v1/admin/teachers/{t1_id}/grant-quota", {
-                    "deltaTokens": -99999999, "reason": "超额调减",
-                }, token=admin_tok)
-                self.assertEqual(code, 409, g_over)
-
-                code, g2 = server.post(f"/api/tp/v1/admin/teachers/{t1_id}/grant-quota", {
-                    "deltaTokens": -1000000, "reason": "回收冗余额度", "requestId": "adm-g-2",
-                }, token=admin_tok)
-                self.assertEqual(code, 200, g2)
+                self.assertEqual(code, 404, g1)
                 boot1 = _assert_pool_invariants(self, server, t1_tok)
-                self.assertEqual(boot1["poolStats"]["grantedTotal"], 7000000)
+                self.assertEqual(boot1["poolStats"]["grantedTotal"], 6000000)
 
                 # 教师提交扩容申请，管理员按自定义 approvedTokens 审批入账
                 code, app_res = server.post("/api/tp/v1/teacher/pool/applications", {
@@ -922,7 +921,42 @@ class TpPlatformTests(unittest.TestCase):
                 self.assertEqual(code, 200, appr)
                 self.assertEqual(appr["application"]["approvedTokens"], 3000000)
                 boot1 = _assert_pool_invariants(self, server, t1_tok)
-                self.assertEqual(boot1["poolStats"]["grantedTotal"], 10000000)
+                self.assertEqual(boot1["poolStats"]["grantedTotal"], 9000000)
+
+                # 总池流水查询与 CSV 导出净化及中文映射校验（含注入历史非收支/已下线记录的过滤）
+                with server.connect("main") as conn:
+                    tp_service._append_pool_ledger(
+                        conn, t1_id, "admin_grant", "历史专项拨款", 100000, "浣溪后台", note="legacy",
+                    )
+                    tp_service._append_pool_ledger(
+                        conn, t1_id, "admin_deduct", "历史额度调减", -100000, "浣溪后台", note="legacy",
+                    )
+                    tp_service._append_pool_ledger(
+                        conn, t1_id, "guardrail_pause", "风控暂停", 0, "陈教授", note="zero-delta",
+                    )
+                    tp_service._append_pool_ledger(
+                        conn, t1_id, "class_settle_reclaim", "零回收结课", 0, "陈教授", note="zero-reclaim",
+                    )
+                    conn.commit()
+                boot_clean = _assert_pool_invariants(self, server, t1_tok)
+                ledger_types = {item["type"] for item in boot_clean["ledgerLogs"]}
+                self.assertTrue({"trial_grant", "wallet_approved", "batch_alloc"}.issubset(ledger_types))
+                self.assertNotIn("admin_grant", ledger_types)
+                self.assertNotIn("admin_deduct", ledger_types)
+                self.assertNotIn("guardrail_pause", ledger_types)
+                self.assertTrue(all(item["deltaTokens"] != 0 for item in boot_clean["ledgerLogs"]))
+
+                code, csv_clean = server.get("/api/tp/v1/teacher/pool/ledger.csv", token=t1_tok)
+                self.assertEqual(code, 200)
+                csv_clean_text = csv_clean.decode("utf-8")
+                self.assertIn("时间,收支方向,流水类型,所属班级/总池,涉及对象,总池变动(Token),操作人,备注", csv_clean_text)
+                self.assertIn("总池收入", csv_clean_text)
+                self.assertIn("总池支出", csv_clean_text)
+                self.assertIn("初始赠送", csv_clean_text)
+                self.assertIn("扩容入账", csv_clean_text)
+                self.assertIn("班级拨款", csv_clean_text)
+                for forbidden in ("admin_grant", "admin_deduct", "guardrail_pause", "历史专项拨款", "历史额度调减", "风控暂停", "零回收结课"):
+                    self.assertNotIn(forbidden, csv_clean_text)
 
                 # 管理员停用教师 -> 旧会话 403 & 登录 403；恢复 -> 正常登录
                 code, dis = server.post(f"/api/tp/v1/admin/teachers/{t1_id}/toggle-status", {}, token=admin_tok)
@@ -1084,6 +1118,13 @@ class TpPlatformTests(unittest.TestCase):
             self.assertNotIn("基础配额", csv_text)
             self.assertNotIn("实验奖励", csv_text)
             self.assertIn("编译01班,王一,wy@hust.edu.cn,已认领活跃,650000,150000,0,500000,0,0", csv_text)
+
+            code, csv_led = server.get("/api/tp/v1/teacher/pool/ledger.csv", token=t_tok)
+            self.assertEqual(code, 200)
+            csv_led_text = csv_led.decode("utf-8")
+            self.assertIn("时间,收支方向,流水类型,所属班级/总池,涉及对象,总池变动(Token),操作人,备注", csv_led_text)
+            for label in ("总池收入", "总池支出", "初始赠送", "班级拨款", "批量追加", "撤回/调减退回", "单人增拨"):
+                self.assertIn(label, csv_led_text)
 
     def test_pure_email_import_claim_flow_and_legacy_db_backfill(self):
         with tempfile.TemporaryDirectory() as tmp:

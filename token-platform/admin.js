@@ -162,13 +162,6 @@
     return String(val);
   }
 
-  function makeRequestId() {
-    if (window.crypto && typeof window.crypto.randomUUID === "function") {
-      return window.crypto.randomUUID();
-    }
-    return "hx-" + Date.now().toString(36) + "-" + Math.random().toString(16).slice(2, 10);
-  }
-
   function getWorkbenchUrl() {
     return (API_PREFIX || "") + "/token-platform/";
   }
@@ -817,7 +810,6 @@
           "</td>" +
           '<td class="col-actions">' +
             '<div class="row-actions">' +
-              '<button type="button" class="btn btn-soft-primary btn-xs" data-action="open-grant-quota" data-id="' + escapeHtml(t.id) + '">发放 / 调减 Token</button>' +
               '<button type="button" class="btn ' + toggleCls + ' btn-xs" data-action="open-toggle-teacher" data-id="' + escapeHtml(t.id) + '">' + toggleLabel + "</button>" +
             "</div>" +
           "</td>" +
@@ -1202,108 +1194,6 @@
     );
   }
 
-  function buildGrantQuotaModal(m) {
-    var t = m.teacher;
-    var mode = m.mode || "grant"; // "grant" | "deduct"
-    var isGrant = mode === "grant";
-    var poolAvail = Number(t.poolAvailable || 0);
-    var amount = m.amount !== undefined ? m.amount : (isGrant ? 5000000 : Math.min(1000000, poolAvail));
-
-    var chipsHtml = isGrant
-      ? (
-        '<button type="button" class="preset-chip" data-grant-chip="1000000">+100 万</button>' +
-        '<button type="button" class="preset-chip" data-grant-chip="5000000">+500 万</button>' +
-        '<button type="button" class="preset-chip" data-grant-chip="10000000">+1,000 万</button>' +
-        '<button type="button" class="preset-chip" data-grant-chip="50000000">+5,000 万</button>'
-      )
-      : (
-        '<button type="button" class="preset-chip" data-grant-chip="500000" ' + (poolAvail < 500000 ? "disabled" : "") + ">-50 万</button>" +
-        '<button type="button" class="preset-chip" data-grant-chip="1000000" ' + (poolAvail < 1000000 ? "disabled" : "") + ">-100 万</button>" +
-        '<button type="button" class="preset-chip" data-grant-chip="5000000" ' + (poolAvail < 5000000 ? "disabled" : "") + ">-500 万</button>" +
-        '<button type="button" class="preset-chip" data-grant-chip="' + poolAvail + '" ' + (poolAvail <= 0 ? "disabled" : "") + '>全部退回 (' + escapeHtml(fmtCompact(poolAvail)) + ")</button>"
-      );
-
-    return (
-      '<div class="modal-panel modal-md">' +
-        '<div class="modal-header">' +
-          '<h3 class="modal-title">发放 / 调减教师算力 · ' + escapeHtml(t.name) + "</h3>" +
-          '<button type="button" class="modal-close" data-action="close-modal" aria-label="关闭">×</button>' +
-        "</div>" +
-        '<form id="grant-quota-form">' +
-          '<div class="modal-body">' +
-            '<div class="student-detail-grid">' +
-              '<div class="detail-stat-box">' +
-                '<div class="detail-stat-label">当前累计获批总额</div>' +
-                '<div class="detail-stat-val mono">' + escapeHtml(fmtCompact(t.grantedTotal)) + "</div>" +
-              "</div>" +
-              '<div class="detail-stat-box">' +
-                '<div class="detail-stat-label">在开班级占用</div>' +
-                '<div class="detail-stat-val mono text-primary">' + escapeHtml(fmtCompact(t.activeAllocated)) + "</div>" +
-              "</div>" +
-              '<div class="detail-stat-box">' +
-                '<div class="detail-stat-label">当前总池可用余额</div>' +
-                '<div class="detail-stat-val mono text-emerald">' + escapeHtml(fmtCompact(poolAvail)) + "</div>" +
-              "</div>" +
-            "</div>" +
-
-            '<div class="mode-switch-tabs">' +
-              '<button type="button" class="mode-switch-btn ' + (isGrant ? "active" : "") + '" data-grant-mode="grant">直接增发算力额度 (+)</button>' +
-              '<button type="button" class="mode-switch-btn is-deduct ' + (!isGrant ? "active" : "") + '" data-grant-mode="deduct">调减未占用可用余额 (−)</button>' +
-            "</div>" +
-
-            '<div class="form-field">' +
-              '<label class="form-label" for="grant-amount">' +
-                (isGrant ? "增发 Token 数量" : "调减 Token 数量（不可超过可用余额 " + escapeHtml(fmtNum(poolAvail)) + "）") +
-                ' <span class="required-mark">*</span>' +
-              "</label>" +
-              '<input type="number" id="grant-amount" class="form-input mono" min="1" ' + (!isGrant ? ('max="' + poolAvail + '"') : "") + ' step="10000" value="' + escapeHtml(String(amount || "")) + '" required>' +
-              '<div class="preset-chips">' + chipsHtml + "</div>" +
-            "</div>" +
-
-            '<div class="form-field">' +
-              '<label class="form-label" for="grant-reason">操作说明 / 备注 <span class="required-mark">*</span></label>' +
-              '<input type="text" id="grant-reason" class="form-input" placeholder="' + (isGrant ? "例如：教务立项追加课程算力额度" : "例如：学期末回收未使用总池余量") + '" value="' + escapeHtml(m.reason || "") + '" required>' +
-            "</div>" +
-
-            '<div class="preview-summary-box" id="grant-preview-box">' +
-              renderGrantPreviewInner(t, mode, amount) +
-            "</div>" +
-            '<div id="grant-inline-err"></div>' +
-          "</div>" +
-          '<div class="modal-footer">' +
-            '<button type="button" class="btn btn-secondary" data-action="close-modal">取消</button>' +
-            '<button type="submit" id="grant-submit-btn" class="btn ' + (isGrant ? "btn-primary" : "btn-danger") + '" ' + (state.modalBusy ? "disabled" : "") + '>' +
-              (state.modalBusy ? "提交中..." : (isGrant ? "确认增发额度" : "确认调减余额")) +
-            "</button>" +
-          "</div>" +
-        "</form>" +
-      "</div>"
-    );
-  }
-
-  function renderGrantPreviewInner(t, mode, rawAmount) {
-    var amt = Math.max(0, toInt(rawAmount, 0));
-    var delta = mode === "grant" ? amt : -amt;
-    var nextGranted = Number(t.grantedTotal || 0) + delta;
-    var nextPool = Number(t.poolAvailable || 0) + delta;
-    var invalid = amt <= 0 || (mode === "deduct" && amt > Number(t.poolAvailable || 0));
-
-    return (
-      "<div>" +
-        '<div class="preview-summary-label">调整后累计获批总额</div>' +
-        '<div class="preview-summary-val mono ' + (invalid ? "text-rose" : "") + '">' +
-          (invalid ? "—" : escapeHtml(fmtCompact(nextGranted)) + ' <span class="text-xs fw-500 text-muted">(' + escapeHtml(fmtNum(nextGranted)) + ")</span>") +
-        "</div>" +
-      "</div>" +
-      "<div>" +
-        '<div class="preview-summary-label">调整后总池可用余额</div>' +
-        '<div class="preview-summary-val mono ' + (invalid ? "text-rose" : "text-emerald") + '">' +
-          (invalid ? "超出可调减范围" : escapeHtml(fmtCompact(nextPool)) + ' <span class="text-xs fw-500 text-muted">(' + escapeHtml(fmtNum(nextPool)) + ")</span>") +
-        "</div>" +
-      "</div>"
-    );
-  }
-
   function buildToggleTeacherModal(m) {
     var t = m.teacher;
     var isDisabling = t.status !== "disabled";
@@ -1427,7 +1317,6 @@
     if (m.type === "whitelist") panelHtml = buildWhitelistModal(m);
     else if (m.type === "batch-whitelist") panelHtml = buildBatchWhitelistModal(m);
     else if (m.type === "delete-whitelist") panelHtml = buildDeleteWhitelistModal(m);
-    else if (m.type === "grant-quota") panelHtml = buildGrantQuotaModal(m);
     else if (m.type === "toggle-teacher") panelHtml = buildToggleTeacherModal(m);
     else if (m.type === "approve-app") panelHtml = buildApproveAppModal(m);
     else if (m.type === "reject-app") panelHtml = buildRejectAppModal(m);
@@ -1538,28 +1427,6 @@
     });
   }
 
-  function refreshGrantModalPreview() {
-    var m = state.modal;
-    if (!m || m.type !== "grant-quota") return;
-    var amountEl = document.getElementById("grant-amount");
-    var previewEl = document.getElementById("grant-preview-box");
-    var errEl = document.getElementById("grant-inline-err");
-    if (!amountEl || !previewEl) return;
-
-    m.amount = amountEl.value;
-    previewEl.innerHTML = renderGrantPreviewInner(m.teacher, m.mode, amountEl.value);
-
-    var amt = toInt(amountEl.value, 0);
-    var poolAvail = Number(m.teacher.poolAvailable || 0);
-    if (errEl) {
-      if (m.mode === "deduct" && amt > poolAvail) {
-        errEl.innerHTML = '<div class="inline-error-box">调减额度不可超过教师当前总池可用余额（' + escapeHtml(fmtNum(poolAvail)) + " Token）。</div>";
-      } else {
-        errEl.innerHTML = "";
-      }
-    }
-  }
-
   /* ========================================================================
      全局事件委托
      ======================================================================== */
@@ -1576,31 +1443,6 @@
       var val = fillBtn.getAttribute("data-val");
       var el = document.getElementById(inputId);
       if (el) el.value = val;
-      return;
-    }
-
-    var grantModeBtn = target.closest ? target.closest("[data-grant-mode]") : null;
-    if (grantModeBtn && state.modal && state.modal.type === "grant-quota") {
-      var nextMode = grantModeBtn.getAttribute("data-grant-mode");
-      if (nextMode !== state.modal.mode) {
-        var reasonInput = document.getElementById("grant-reason");
-        state.modal.reason = reasonInput ? reasonInput.value : state.modal.reason;
-        state.modal.mode = nextMode;
-        var avail = Number(state.modal.teacher.poolAvailable || 0);
-        state.modal.amount = nextMode === "grant" ? 5000000 : Math.min(1000000, avail);
-        renderModal();
-      }
-      return;
-    }
-
-    var grantChipBtn = target.closest ? target.closest("[data-grant-chip]") : null;
-    if (grantChipBtn && state.modal && state.modal.type === "grant-quota") {
-      var chipVal = grantChipBtn.getAttribute("data-grant-chip");
-      var amtInput = document.getElementById("grant-amount");
-      if (amtInput) {
-        amtInput.value = chipVal;
-        refreshGrantModalPreview();
-      }
       return;
     }
 
@@ -1670,18 +1512,6 @@
     } else if (action === "teacher-filter") {
       state.teacherStatusFilter = actEl.getAttribute("data-val") || "all";
       render();
-    } else if (action === "open-grant-quota") {
-      var teacher = findTeacherById(id);
-      if (teacher) {
-        openModal({
-          type: "grant-quota",
-          teacher: teacher,
-          mode: "grant",
-          amount: 5000000,
-          reason: "",
-          requestId: makeRequestId()
-        });
-      }
     } else if (action === "open-toggle-teacher") {
       var tToggle = findTeacherById(id);
       if (tToggle) openModal({ type: "toggle-teacher", teacher: tToggle });
@@ -1756,8 +1586,6 @@
       state.appSearch = el.value;
       var aWrap = document.getElementById("apps-table-wrap");
       if (aWrap) aWrap.innerHTML = renderApplicationsTableBody();
-    } else if (el.id === "grant-amount") {
-      refreshGrantModalPreview();
     }
   });
 
@@ -1945,52 +1773,6 @@
         state.modalBusy = false;
         renderModal();
         showToast(err.message || "批量导入失败", "error");
-      });
-      return;
-    }
-
-    if (form.id === "grant-quota-form" && state.modal && state.modal.type === "grant-quota") {
-      if (state.modalBusy) return;
-      var gm = state.modal;
-      var amountVal = toInt(document.getElementById("grant-amount").value, 0);
-      var reasonVal = (document.getElementById("grant-reason").value || "").trim();
-      var poolAvail = Number(gm.teacher.poolAvailable || 0);
-
-      if (amountVal <= 0) {
-        showToast("请输入大于 0 的 Token 数量", "warn");
-        return;
-      }
-      if (gm.mode === "deduct" && amountVal > poolAvail) {
-        showToast("调减额度不能超过当前总池可用余额（" + fmtNum(poolAvail) + "）", "error");
-        return;
-      }
-      if (!reasonVal) {
-        showToast("请填写额度变更说明", "warn");
-        return;
-      }
-
-      var deltaTokens = gm.mode === "grant" ? amountVal : -amountVal;
-      gm.amount = amountVal;
-      gm.reason = reasonVal;
-      state.modalBusy = true;
-      renderModal();
-
-      adminRequest("/api/tp/v1/admin/teachers/" + encodeURIComponent(gm.teacher.id) + "/grant-quota", {
-        method: "POST",
-        body: {
-          deltaTokens: deltaTokens,
-          reason: reasonVal,
-          requestId: gm.requestId
-        }
-      }).then(function () {
-        state.modalBusy = false;
-        state.modal = null;
-        showToast((deltaTokens > 0 ? "已为 " : "已调减 ") + gm.teacher.name + " " + fmtCompact(Math.abs(deltaTokens)) + " Token", "success");
-        return loadBootstrap(false);
-      }).catch(function (err) {
-        state.modalBusy = false;
-        renderModal();
-        showToast(err.message || "额度调整失败", "error");
       });
       return;
     }

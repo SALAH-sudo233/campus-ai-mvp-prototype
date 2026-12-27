@@ -110,6 +110,7 @@
     rosterSearch: "",
     selectedStudentIds: {},
     poolTab: "logs",
+    poolFlowDir: "all",
     poolLogFilter: "all",
     studentState: {
       authView: !IS_PROTO_DEBUG,
@@ -2466,6 +2467,56 @@
   }
 
   /* 板块 2：算力总池 */
+  var POOL_LEDGER_INCOME_DEFS = [
+    { key: "trial_grant", label: "初始赠送" },
+    { key: "wallet_approved", label: "扩容入账" },
+    { key: "quota_refund", label: "撤回/调减退回" },
+    { key: "class_settle_reclaim", label: "结课余量回收" }
+  ];
+
+  var POOL_LEDGER_EXPENSE_DEFS = [
+    { key: "batch_alloc", label: "班级拨款" },
+    { key: "single_adjust", label: "单人增拨" },
+    { key: "lab_reward", label: "批量追加" }
+  ];
+
+  var POOL_LEDGER_TYPE_LABELS = {
+    trial_grant: "初始赠送",
+    wallet_approved: "扩容入账",
+    quota_refund: "撤回/调减退回",
+    class_settle_reclaim: "结课余量回收",
+    batch_alloc: "班级拨款",
+    single_adjust: "单人增拨",
+    lab_reward: "批量追加"
+  };
+
+  function isPoolLogAllowedForDir(flowDir, logFilter) {
+    if (!logFilter || logFilter === "all") return true;
+    if (flowDir === "in") {
+      return POOL_LEDGER_INCOME_DEFS.some(function (d) { return d.key === logFilter; });
+    }
+    if (flowDir === "out") {
+      return POOL_LEDGER_EXPENSE_DEFS.some(function (d) { return d.key === logFilter; });
+    }
+    return !!POOL_LEDGER_TYPE_LABELS[logFilter];
+  }
+
+  function getCleanPoolLedgerLogs(rawLogs) {
+    return (rawLogs || [])
+      .filter(function (l) {
+        if (!l) return false;
+        if (l.type === "guardrail_pause" || l.type === "admin_grant" || l.type === "admin_deduct") return false;
+        if ((Number(l.deltaTokens) || 0) === 0) return false;
+        return true;
+      })
+      .map(function (l, idx) { return { item: l, idx: idx }; })
+      .sort(function (a, b) {
+        var cmp = String(b.item.time || "").localeCompare(String(a.item.time || ""));
+        return cmp !== 0 ? cmp : (a.idx - b.idx);
+      })
+      .map(function (x) { return x.item; });
+  }
+
   function renderTeacherPoolPage(stats) {
     var cfg = getPlatformConfig();
     var allowSelfApprove = IS_PROTO_DEBUG ? true : !!cfg.allowDemoSelfApprove;
@@ -2485,13 +2536,7 @@
       ? db.ledgerLogs.filter(function (l) { return l.teacherId === stats.teacher.id; })
       : (realState.ledgerLogs || []);
 
-    var logs = rawLogs
-      .map(function (l, idx) { return { item: l, idx: idx }; })
-      .sort(function (a, b) {
-        var cmp = String(b.item.time || "").localeCompare(String(a.item.time || ""));
-        return cmp !== 0 ? cmp : (a.idx - b.idx);
-      })
-      .map(function (x) { return x.item; });
+    var logs = getCleanPoolLedgerLogs(rawLogs);
 
     var contentHtml = "";
     if (state.poolTab === "applications") {
@@ -2547,67 +2592,129 @@
           '</div>' +
         '</div>';
     } else {
-      var filterDefs = [
-        { key: "all", label: "全部" },
-        { key: "trial_grant", label: "初始赠送" },
-        { key: "wallet_approved", label: "扩容入账" },
-        { key: "admin_grant", label: "平台专项拨款" },
-        { key: "admin_deduct", label: "平台额度调减" },
-        { key: "alloc", label: "班级拨款" },
-        { key: "lab_reward", label: "批量追加" },
-        { key: "quota_refund", label: "撤回/调减退回" },
-        { key: "class_settle_reclaim", label: "结课余量回收" }
-      ];
+      var flowDir = state.poolFlowDir || "all";
+      var logFilter = isPoolLogAllowedForDir(flowDir, state.poolLogFilter) ? (state.poolLogFilter || "all") : "all";
 
-      var typeLabelMap = {
-        trial_grant: "初始赠送",
-        wallet_approved: "扩容入账",
-        admin_grant: "平台专项拨款",
-        admin_deduct: "平台额度调减",
-        batch_alloc: "班级拨款",
-        single_adjust: "单人增拨",
-        lab_reward: "批量追加",
-        quota_refund: "撤回/调减退回",
-        class_settle_reclaim: "结课余量回收",
-        guardrail_pause: "护栏风控"
-      };
-
-      var filterPills = filterDefs.map(function (f) {
-        return (
-          '<button type="button" class="filter-pill ' + (state.poolLogFilter === f.key ? "active" : "") + '" data-action="filter-pool-logs" data-filter="' + escapeHtml(f.key) + '">' +
-            escapeHtml(f.label) +
-          '</button>'
-        );
-      }).join("");
-
-      var filteredLogs = logs.filter(function (l) {
-        if (state.poolLogFilter === "all") return true;
-        if (state.poolLogFilter === "alloc") {
-          return l.type === "batch_alloc" || l.type === "single_adjust";
-        }
-        return l.type === state.poolLogFilter;
+      var inTotalCount = 0;
+      var outTotalCount = 0;
+      logs.forEach(function (l) {
+        if ((Number(l.deltaTokens) || 0) > 0) inTotalCount += 1;
+        else outTotalCount += 1;
       });
 
-      var logRows = filteredLogs.length === 0
-        ? '<tr><td colspan="7"><div class="table-empty">当前筛选下暂无流水记录</div></td></tr>'
-        : filteredLogs.map(function (l) {
-            var badgeCls = "is-info";
-            if (l.type === "lab_reward") badgeCls = "is-active";
-            else if (l.type === "guardrail_pause") badgeCls = "is-paused";
-            else if (l.type === "wallet_approved" || l.type === "admin_grant" || l.type === "trial_grant" || l.type === "quota_refund" || l.type === "class_settle_reclaim") badgeCls = "is-approved";
-            else if (l.type === "single_adjust" || l.type === "batch_alloc" || l.type === "admin_deduct") badgeCls = "is-warn";
+      var dirTabsHtml =
+        '<div class="pool-flow-dir-tabs" role="tablist" aria-label="收支方向筛选">' +
+          '<button type="button" class="pool-flow-dir-btn ' + (flowDir === "all" ? "active" : "") + '" data-action="filter-pool-dir" data-dir="all">' +
+            '全部收支 <span class="pool-flow-dir-count mono">(' + logs.length + ')</span>' +
+          '</button>' +
+          '<button type="button" class="pool-flow-dir-btn is-in ' + (flowDir === "in" ? "active" : "") + '" data-action="filter-pool-dir" data-dir="in">' +
+            '总池收入 <span class="pool-dir-sign">+</span> <span class="pool-flow-dir-count mono">(' + inTotalCount + ')</span>' +
+          '</button>' +
+          '<button type="button" class="pool-flow-dir-btn is-out ' + (flowDir === "out" ? "active" : "") + '" data-action="filter-pool-dir" data-dir="out">' +
+            '总池支出 <span class="pool-dir-sign">−</span> <span class="pool-flow-dir-count mono">(' + outTotalCount + ')</span>' +
+          '</button>' +
+        '</div>';
 
+      function buildSubTypePill(def, dirCls, showSign) {
+        var signHtml = showSign
+          ? '<span class="filter-pill-sign ' + dirCls + '">' + (dirCls === "is-in" ? "+" : "−") + '</span>'
+          : "";
+        return (
+          '<button type="button" class="filter-pill ' + dirCls + (logFilter === def.key ? " active" : "") + '" data-action="filter-pool-logs" data-filter="' + escapeHtml(def.key) + '">' +
+            signHtml + escapeHtml(def.label) +
+          '</button>'
+        );
+      }
+
+      var allTypeLabel = flowDir === "in" ? "全部收入" : (flowDir === "out" ? "全部支出" : "全部类型");
+      var subPillsHtml =
+        '<button type="button" class="filter-pill ' + (flowDir === "in" ? "is-in " : (flowDir === "out" ? "is-out " : "")) + (logFilter === "all" ? "active" : "") + '" data-action="filter-pool-logs" data-filter="all">' +
+          escapeHtml(allTypeLabel) +
+        '</button>';
+
+      if (flowDir === "in") {
+        subPillsHtml += POOL_LEDGER_INCOME_DEFS.map(function (d) { return buildSubTypePill(d, "is-in", false); }).join("");
+      } else if (flowDir === "out") {
+        subPillsHtml += POOL_LEDGER_EXPENSE_DEFS.map(function (d) { return buildSubTypePill(d, "is-out", false); }).join("");
+      } else {
+        subPillsHtml +=
+          POOL_LEDGER_INCOME_DEFS.map(function (d) { return buildSubTypePill(d, "is-in", true); }).join("") +
+          '<span class="filter-divider" aria-hidden="true"></span>' +
+          POOL_LEDGER_EXPENSE_DEFS.map(function (d) { return buildSubTypePill(d, "is-out", true); }).join("");
+      }
+
+      var filteredLogs = logs.filter(function (l) {
+        var d = Number(l.deltaTokens) || 0;
+        if (flowDir === "in" && d <= 0) return false;
+        if (flowDir === "out" && d >= 0) return false;
+        if (logFilter !== "all" && l.type !== logFilter) return false;
+        return true;
+      });
+
+      var filteredInSum = 0;
+      var filteredInCount = 0;
+      var filteredOutSum = 0;
+      var filteredOutCount = 0;
+      filteredLogs.forEach(function (l) {
+        var d = Number(l.deltaTokens) || 0;
+        if (d > 0) {
+          filteredInSum += d;
+          filteredInCount += 1;
+        } else if (d < 0) {
+          filteredOutSum += Math.abs(d);
+          filteredOutCount += 1;
+        }
+      });
+      var filteredNet = filteredInSum - filteredOutSum;
+      var netCls = filteredNet > 0 ? "is-in" : (filteredNet < 0 ? "is-out" : "is-zero");
+      var netText = filteredNet > 0
+        ? ("+" + fmtNum(filteredNet))
+        : (filteredNet < 0 ? ("−" + fmtNum(Math.abs(filteredNet))) : "0");
+
+      var summaryBarHtml =
+        '<div class="pool-ledger-summary-bar">' +
+          '<div class="pool-summary-metrics">' +
+            '<div class="pool-summary-item is-in">' +
+              '<span class="pool-summary-label">当前筛选收入合计：</span>' +
+              '<span class="pool-summary-val mono">' + (filteredInSum > 0 ? ("+" + escapeHtml(fmtNum(filteredInSum))) : "0") + ' Token</span>' +
+              '<span class="pool-summary-count">（' + filteredInCount + ' 笔）</span>' +
+            '</div>' +
+            '<span class="pool-summary-sep" aria-hidden="true">|</span>' +
+            '<div class="pool-summary-item is-out">' +
+              '<span class="pool-summary-label">当前筛选支出合计：</span>' +
+              '<span class="pool-summary-val mono">' + (filteredOutSum > 0 ? ("−" + escapeHtml(fmtNum(filteredOutSum))) : "0") + ' Token</span>' +
+              '<span class="pool-summary-count">（' + filteredOutCount + ' 笔）</span>' +
+            '</div>' +
+          '</div>' +
+          '<div class="pool-summary-net ' + netCls + '">' +
+            '<span class="pool-summary-label">收支净变动：</span>' +
+            '<span class="pool-summary-val mono">' + escapeHtml(netText) + ' Token</span>' +
+            '<span class="pool-summary-count">（共 ' + filteredLogs.length + ' 笔）</span>' +
+          '</div>' +
+        '</div>';
+
+      var logRows = filteredLogs.length === 0
+        ? '<tr><td colspan="8"><div class="table-empty">当前筛选下暂无流水记录</div></td></tr>'
+        : filteredLogs.map(function (l) {
             var lDelta = Number(l.deltaTokens) || 0;
-            var deltaStr = (l.type === "guardrail_pause" || lDelta === 0)
-              ? '<span class="mono text-muted">—</span>'
-              : (lDelta > 0
-                ? '<span class="mono delta-plus">+' + escapeHtml(fmtNum(lDelta)) + '</span>'
-                : '<span class="mono delta-minus">' + escapeHtml(fmtNum(lDelta)) + '</span>');
+            var isIncome = lDelta > 0;
+            var dirBadgeHtml = isIncome
+              ? '<span class="flow-dir-pill is-in">↑ 收入</span>'
+              : '<span class="flow-dir-pill is-out">↓ 支出</span>';
+
+            var badgeCls = isIncome
+              ? ((l.type === "quota_refund" || l.type === "class_settle_reclaim") ? "is-income-refund" : "is-income-grant")
+              : "is-expense";
+
+            var deltaStr = isIncome
+              ? '<span class="mono fw-700 delta-plus">+' + escapeHtml(fmtNum(lDelta)) + '</span>'
+              : '<span class="mono fw-700 delta-minus">' + escapeHtml(fmtNum(lDelta)) + '</span>';
 
             return (
               '<tr>' +
                 '<td class="col-nowrap mono text-xs">' + escapeHtml(l.time) + '</td>' +
-                '<td class="col-status"><span class="status-pill ' + badgeCls + '">' + escapeHtml(typeLabelMap[l.type] || l.type) + '</span></td>' +
+                '<td class="col-status">' + dirBadgeHtml + '</td>' +
+                '<td class="col-status"><span class="status-pill ' + badgeCls + '">' + escapeHtml(POOL_LEDGER_TYPE_LABELS[l.type] || l.type) + '</span></td>' +
                 '<td class="col-nowrap">' + escapeHtml(l.className || "算力总池") + '</td>' +
                 '<td class="col-nowrap fw-500">' + escapeHtml(l.targetSummary) + '</td>' +
                 '<td class="col-nowrap">' + deltaStr + '</td>' +
@@ -2618,16 +2725,23 @@
           }).join("");
 
       contentHtml =
-        '<div class="toolbar-row">' +
-          '<div class="filter-pills">' + filterPills + '</div>' +
-          '<button type="button" class="btn btn-secondary btn-sm" data-action="export-ledger-csv">导出流水 CSV</button>' +
+        '<div class="pool-ledger-toolbar">' +
+          '<div class="pool-ledger-toolbar-top">' +
+            dirTabsHtml +
+            '<button type="button" class="btn btn-secondary btn-sm" data-action="export-ledger-csv">导出流水 CSV</button>' +
+          '</div>' +
+          '<div class="pool-ledger-toolbar-sub">' +
+            '<div class="filter-pills pool-type-pills">' + subPillsHtml + '</div>' +
+          '</div>' +
         '</div>' +
+        summaryBarHtml +
         '<div class="table-card">' +
           '<div class="table-scroll">' +
-            '<table class="data-table">' +
+            '<table class="data-table pool-ledger-table">' +
               '<thead>' +
                 '<tr>' +
                   '<th>时间</th>' +
+                  '<th>收支方向</th>' +
                   '<th>流水类型</th>' +
                   '<th>所属班级 / 总池</th>' +
                   '<th>涉及对象</th>' +
@@ -5052,29 +5166,9 @@
 
       if (pStu.status === "active") {
         pStu.status = "paused";
-        appendLedgerLog({
-          teacherId: pCls.teacherId,
-          type: "guardrail_pause",
-          classId: pCls.id,
-          className: pCls.className,
-          targetSummary: getMemberDisplayName(pStu) + "（" + (pStu.email || "") + "）",
-          deltaTokens: 0,
-          operator: getCurrentTeacher().name,
-          note: "教师手动暂停该生本课专属 API Key"
-        });
         showToast("已暂停 " + getMemberDisplayName(pStu) + " 的本课 Key", "warn");
       } else {
         pStu.status = "active";
-        appendLedgerLog({
-          teacherId: pCls.teacherId,
-          type: "guardrail_pause",
-          classId: pCls.id,
-          className: pCls.className,
-          targetSummary: getMemberDisplayName(pStu) + "（" + (pStu.email || "") + "）",
-          deltaTokens: 0,
-          operator: getCurrentTeacher().name,
-          note: "教师核实后恢复该生本课专属 API Key"
-        });
         showToast("已恢复 " + pStu.name + " 的本课 Key 正常使用", "success");
       }
       if (isConfirmPause) state.modal = null;
@@ -5121,8 +5215,18 @@
       return;
     }
 
+    if (action === "filter-pool-dir") {
+      var nextDir = actionEl.getAttribute("data-dir") || "all";
+      state.poolFlowDir = nextDir;
+      if (!isPoolLogAllowedForDir(nextDir, state.poolLogFilter)) {
+        state.poolLogFilter = "all";
+      }
+      renderApp();
+      return;
+    }
+
     if (action === "filter-pool-logs") {
-      state.poolLogFilter = actionEl.getAttribute("data-filter");
+      state.poolLogFilter = actionEl.getAttribute("data-filter") || "all";
       renderApp();
       return;
     }
@@ -5133,12 +5237,25 @@
     }
 
     if (action === "export-ledger-csv") {
-      var tLogs = IS_PROTO_DEBUG
+      var tLogsRaw = IS_PROTO_DEBUG
         ? db.ledgerLogs.filter(function (l) { return l.teacherId === state.currentTeacherId; })
         : (realState.ledgerLogs || []);
-      var lRows = [["时间", "类型", "所属班级/总池", "涉及对象", "总池变动", "操作人", "备注"]];
+      var tLogs = getCleanPoolLedgerLogs(tLogsRaw);
+      var lRows = [["时间", "收支方向", "流水类型", "所属班级/总池", "涉及对象", "总池变动(Token)", "操作人", "备注"]];
       tLogs.forEach(function (l) {
-        lRows.push([l.time, l.type, l.className, l.targetSummary, l.deltaTokens, l.operator, l.note]);
+        var deltaVal = Number(l.deltaTokens) || 0;
+        var dirLabel = deltaVal > 0 ? "总池收入" : "总池支出";
+        var typeLabel = POOL_LEDGER_TYPE_LABELS[l.type] || l.type;
+        lRows.push([
+          l.time,
+          dirLabel,
+          typeLabel,
+          l.className || "算力总池",
+          l.targetSummary || "",
+          deltaVal,
+          l.operator || "",
+          l.note || ""
+        ]);
       });
       downloadCsv("算力总池收支流水.csv", lRows);
       showToast("已导出总池收支流水 CSV", "success");
