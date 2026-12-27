@@ -622,13 +622,17 @@ class NewApiClient:
             if isinstance(data, dict) and data.get("id"):
                 provider_id = data.get("id")
             if not provider_id:
-                for _ in range(3):
+                # New-API 写入后列表/搜索可见性有延迟，并发建钥时尤为明显。按指数退避
+                # 多轮回查，降低「created token not visible」导致的首次发钥失败率。
+                for delay in (0.05, 0.1, 0.2, 0.4, 0.8):
                     existing = self.find_token(name)
                     if existing:
                         provider_id = existing.get("id")
                         break
-                    time.sleep(0.05)
+                    time.sleep(delay)
         if not provider_id:
+            # 归为可重试类别（finish_issue 会落 pending 而非终态 failed），
+            # 保证后续读路径补发能把它救回来。
             raise NewApiError("upstream_5xx", "created token not visible")
         if not existing:
             existing = self.find_token(name) or {}
