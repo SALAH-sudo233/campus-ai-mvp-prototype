@@ -2690,6 +2690,7 @@ body.is-immersive .student-shell {
   gap: 4px;
   border-bottom: 1px solid var(--border);
   margin-bottom: 10px;
+  flex-wrap: wrap;
 }
 
 .snippet-tab {
@@ -4101,6 +4102,24 @@ body.is-immersive .student-sidebar {
   justify-content: space-between;
   gap: 10px;
   flex-wrap: wrap;
+}
+
+.inline-snippet-url-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.inline-snippet-mask-hint {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--amber);
+  background-color: var(--amber-soft);
+  border: 1px solid var(--amber-border);
+  border-radius: 6px;
+  padding: 2px 8px;
+  white-space: nowrap;
 }
 
 .unified-card-footer {

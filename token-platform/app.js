@@ -3223,36 +3223,72 @@
     );
   }
 
+  function resolveCourseGatewayUrls(baseUrl) {
+    var openAiBaseUrl = String(baseUrl || "").replace(/\/+$/, "");
+    var rootBaseUrl = openAiBaseUrl.replace(/\/v1$/i, "");
+    return {
+      openAiBaseUrl: openAiBaseUrl,
+      rootBaseUrl: rootBaseUrl
+    };
+  }
+
   function buildCourseSnippets(cls, baseUrl, keyStr) {
     var models = (cls.allowedModels && cls.allowedModels.length) ? cls.allowedModels : ["deepseek-flash"];
-    var primaryModel = models[0] || "deepseek-flash";
-    var claudeBaseUrl = String(baseUrl || "").replace(/\/v1\/?$/, "");
+    var primaryModel = models.indexOf("deepseek-flash") >= 0 ? "deepseek-flash" : models[0];
+    var reasoningModel = models.indexOf("deepseek-v4-pro") >= 0 ? "deepseek-v4-pro" : primaryModel;
+    var urls = resolveCourseGatewayUrls(baseUrl);
+    var openAiBaseUrl = urls.openAiBaseUrl;
+    var rootBaseUrl = urls.rootBaseUrl;
+
     return {
+      dsh:
+        "# 课程专属配置：" + cls.courseName + " · " + cls.className + "（" + cls.claimCode + "）\n" +
+        "# DeepSeek Harness 默认使用 Messages 协议（自动追加 /v1/messages），API 地址必须填不带 /v1 的根地址：\n" +
+        "# 1) 桌面端 / Web 端：打开「设置 -> 模型服务 (DeepSeek)」填入：\n" +
+        "API 地址 : " + rootBaseUrl + "\n" +
+        "API 密钥 : " + keyStr + "\n" +
+        "可用模型 : " + models.join(" / ") + "\n\n" +
+        "# 2) CLI 配置文件（~/.dsh/settings.yaml）：\n" +
+        "llm-deepseek:\n" +
+        "  baseURL: \"" + rootBaseUrl + "\"\n\n" +
+        "# 或终端设置环境变量后启动 dsh：\n" +
+        "export DEEPSEEK_BASE_URL=\"" + rootBaseUrl + "\"\n" +
+        "export DEEPSEEK_API_KEY=\"" + keyStr + "\"\n" +
+        "# Windows PowerShell: $env:DEEPSEEK_BASE_URL=\"" + rootBaseUrl + "\"; $env:DEEPSEEK_API_KEY=\"" + keyStr + "\"\n" +
+        "dsh",
       cursor:
         "// 课程专属配置：" + cls.courseName + " · " + cls.className + "（" + cls.claimCode + "）\n" +
-        "// 在 Cursor / VS Code 设置 -> Models -> OpenAI API Key 填入：\n" +
-        "Base URL : " + baseUrl + "\n" +
-        "API Key  : " + keyStr + "\n" +
-        "Model    : " + models.join(" / "),
-      claude:
-        "# 课程专属配置：" + cls.courseName + " · " + cls.className + "\n" +
-        "export ANTHROPIC_BASE_URL=\"" + claudeBaseUrl + "\"\n" +
-        "export ANTHROPIC_AUTH_TOKEN=\"" + keyStr + "\"\n" +
-        "export ANTHROPIC_MODEL=\"" + primaryModel + "\"\n" +
-        "export ANTHROPIC_SMALL_FAST_MODEL=\"" + primaryModel + "\"\n" +
-        "# 当前课程允许模型：" + models.join(", "),
-      python:
-        "# 课程专属配置：" + cls.courseName + " · " + cls.className + "\n" +
-        "from openai import OpenAI\n\n" +
-        "client = OpenAI(\n" +
-        "    api_key=\"" + keyStr + "\",\n" +
-        "    base_url=\"" + baseUrl + "\"\n" +
-        ")\n\n" +
-        "resp = client.chat.completions.create(\n" +
-        "    model=\"" + primaryModel + "\",\n" +
-        "    messages=[{\"role\": \"user\", \"content\": \"请协助检查本实验代码的边界条件\"}]\n" +
-        ")\n" +
-        "print(resp.choices[0].message.content)"
+        "// 在 Cursor Settings -> Models -> OpenAI API Key 填入（含 /v1）：\n" +
+        "Override OpenAI Base URL : " + openAiBaseUrl + "\n" +
+        "OpenAI API Key           : " + keyStr + "\n" +
+        "Add Custom Model         : " + models.join(" , "),
+      codex:
+        "# 课程专属配置：" + cls.courseName + " · " + cls.className + "（" + cls.claimCode + "）\n" +
+        "# 1) 写入 ~/.codex/config.toml（Windows 为 %USERPROFILE%\\.codex\\config.toml）：\n" +
+        "model = \"" + primaryModel + "\"\n" +
+        "model_provider = \"campus\"\n\n" +
+        "[model_providers.campus]\n" +
+        "name = \"Campus DeepSeek Gateway\"\n" +
+        "base_url = \"" + openAiBaseUrl + "\"\n" +
+        "env_key = \"CAMPUS_API_KEY\"\n" +
+        "wire_api = \"responses\"\n\n" +
+        "# 2) 终端设置密钥并启动（切换推理模型：codex -m " + reasoningModel + "）：\n" +
+        "export CAMPUS_API_KEY=\"" + keyStr + "\"\n" +
+        "codex\n" +
+        "# Windows PowerShell: $env:CAMPUS_API_KEY=\"" + keyStr + "\"; codex",
+      claude: JSON.stringify({
+        env: {
+          ANTHROPIC_BASE_URL: rootBaseUrl,
+          ANTHROPIC_AUTH_TOKEN: keyStr,
+          ANTHROPIC_MODEL: primaryModel,
+          ANTHROPIC_SMALL_FAST_MODEL: primaryModel,
+          ANTHROPIC_DEFAULT_SONNET_MODEL: primaryModel,
+          ANTHROPIC_DEFAULT_HAIKU_MODEL: primaryModel,
+          ANTHROPIC_DEFAULT_OPUS_MODEL: reasoningModel,
+          API_TIMEOUT_MS: "600000",
+          CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1"
+        }
+      }, null, 2)
     };
   }
 
@@ -3364,25 +3400,42 @@
       var isRevealed = !!state.studentState.revealedKeyClassIds[cls.id] && !!plainKey;
       var keyDisplay = isRevealed ? plainKey : (stu.apiKeyMasked || "未签发");
       var isExpanded = !!state.studentState.expandedSnippetClassIds[cls.id];
-      var snippetTab = state.studentState.snippetTabByClassId[cls.id] || "cursor";
-      var snippetKey = isRevealed ? plainKey : "<点击上方「显示明文」或右侧「复制代码」自动获取本课专属 Key>";
+      var snippetTab = state.studentState.snippetTabByClassId[cls.id] || "dsh";
+      var snippetKey = isRevealed ? plainKey : (stu.apiKeyMasked || "sk-...");
       var snippets = buildCourseSnippets(cls, baseUrl, snippetKey);
+      if (!snippets[snippetTab]) snippetTab = "dsh";
+      var gwUrls = resolveCourseGatewayUrls(baseUrl);
+      var isRootUrlTab = snippetTab === "dsh" || snippetTab === "claude";
+      var activeTabUrl = isRootUrlTab ? gwUrls.rootBaseUrl : gwUrls.openAiBaseUrl;
+      var activeUrlLabel = isRootUrlTab ? "当前工具接口地址（不带 /v1）：" : "当前工具接口地址（含 /v1）：";
+
+      var claudePathHintHtml = snippetTab === "claude"
+        ? '<div class="text-xs text-muted" style="margin-bottom:4px;">配置文件路径：写入 <code class="mono text-ink">~/.claude/settings.json</code>（Windows：<code class="mono text-ink">%USERPROFILE%\\.claude\\settings.json</code>）</div>'
+        : "";
 
       var drawerHtml = "";
       if (isExpanded) {
         drawerHtml =
           '<div class="inline-snippet-drawer" style="margin-top:12px;">' +
             '<div class="inline-snippet-top">' +
-              '<div class="text-xs text-muted">接口地址（Base URL）：<code class="mono fw-600 text-ink">' + escapeHtml(baseUrl) + '</code></div>' +
+              '<div class="inline-snippet-url-bar">' +
+                '<span class="text-xs text-muted">' + activeUrlLabel + '<code class="mono fw-600 text-ink">' + escapeHtml(activeTabUrl) + '</code></span>' +
+                '<button type="button" class="btn btn-ghost btn-xs" data-action="copy-text" data-text="' + escapeHtml(activeTabUrl) + '" data-msg="已复制当前工具接口地址">复制地址</button>' +
+              '</div>' +
+              (!isRevealed
+                ? '<span class="inline-snippet-mask-hint">当前预览为掩码，点击「复制配置」将自动填入真实明文 Key</span>'
+                : '') +
             '</div>' +
             '<div class="snippet-tabs" style="margin-bottom:4px;">' +
-              '<button type="button" class="snippet-tab ' + (snippetTab === "cursor" ? "active" : "") + '" data-action="switch-inline-snippet" data-class-id="' + escapeHtml(cls.id) + '" data-tab="cursor">Cursor / VS Code</button>' +
-              '<button type="button" class="snippet-tab ' + (snippetTab === "claude" ? "active" : "") + '" data-action="switch-inline-snippet" data-class-id="' + escapeHtml(cls.id) + '" data-tab="claude">Claude Code CLI</button>' +
-              '<button type="button" class="snippet-tab ' + (snippetTab === "python" ? "active" : "") + '" data-action="switch-inline-snippet" data-class-id="' + escapeHtml(cls.id) + '" data-tab="python">Python SDK</button>' +
+              '<button type="button" class="snippet-tab ' + (snippetTab === "dsh" ? "active" : "") + '" data-action="switch-inline-snippet" data-class-id="' + escapeHtml(cls.id) + '" data-tab="dsh">DeepSeek Harness</button>' +
+              '<button type="button" class="snippet-tab ' + (snippetTab === "cursor" ? "active" : "") + '" data-action="switch-inline-snippet" data-class-id="' + escapeHtml(cls.id) + '" data-tab="cursor">Cursor</button>' +
+              '<button type="button" class="snippet-tab ' + (snippetTab === "codex" ? "active" : "") + '" data-action="switch-inline-snippet" data-class-id="' + escapeHtml(cls.id) + '" data-tab="codex">Codex</button>' +
+              '<button type="button" class="snippet-tab ' + (snippetTab === "claude" ? "active" : "") + '" data-action="switch-inline-snippet" data-class-id="' + escapeHtml(cls.id) + '" data-tab="claude">Claude Code</button>' +
             '</div>' +
+            claudePathHintHtml +
             '<div class="code-block-wrap">' +
-              '<pre class="code-block">' + escapeHtml(snippets[snippetTab] || snippets.cursor) + '</pre>' +
-              '<button type="button" class="code-copy-btn" data-action="copy-course-snippet" data-class-id="' + escapeHtml(cls.id) + '" data-tab="' + escapeHtml(snippetTab) + '">复制代码</button>' +
+              '<pre class="code-block">' + escapeHtml(snippets[snippetTab] || snippets.dsh) + '</pre>' +
+              '<button type="button" class="code-copy-btn" data-action="copy-course-snippet" data-class-id="' + escapeHtml(cls.id) + '" data-tab="' + escapeHtml(snippetTab) + '">复制配置</button>' +
             '</div>' +
           '</div>';
       }
@@ -4417,7 +4470,7 @@
 
     var models = (cls.allowedModels && cls.allowedModels.length) ? cls.allowedModels : ["deepseek-flash"];
     var model = models[stu.callCount % models.length];
-    var apps = ["Cursor IDE", "Claude Code", "VS Code", "Python SDK"];
+    var apps = ["DeepSeek Harness", "Cursor", "Codex", "Claude Code"];
     var clientApp = apps[stu.callCount % apps.length];
 
     var rawPrompt = 3600 + Math.floor(Math.random() * 4200);
@@ -5386,14 +5439,14 @@
 
     if (action === "copy-course-snippet") {
       var snCopyCid = actionEl.getAttribute("data-class-id");
-      var snCopyTab = actionEl.getAttribute("data-tab") || "cursor";
+      var snCopyTab = actionEl.getAttribute("data-tab") || "dsh";
       var snCls = getClassById(snCopyCid);
       if (!snCls) return;
       var snBase = getRelayBaseUrl();
       var cachedSnKey = IS_PROTO_DEBUG ? null : state.studentState.ephemeralPlainKeyByClassId[snCopyCid];
       if (cachedSnKey) {
         var snMapSync = buildCourseSnippets(snCls, snBase, cachedSnKey);
-        copyToClipboard(snMapSync[snCopyTab] || snMapSync.cursor, "已复制「" + snCls.courseName + "」接入代码");
+        copyToClipboard(snMapSync[snCopyTab] || snMapSync.dsh, "已复制「" + snCls.courseName + "」接入配置");
         return;
       }
       ensureStudentCoursePlainKey(snCopyCid).then(function (plain) {
@@ -5402,13 +5455,13 @@
           return;
         }
         var snMap = buildCourseSnippets(snCls, snBase, plain);
-        copyToClipboard(snMap[snCopyTab] || snMap.cursor, null).then(function (ok) {
+        copyToClipboard(snMap[snCopyTab] || snMap.dsh, null).then(function (ok) {
           if (ok) {
-            showToast("已复制「" + snCls.courseName + "」接入代码", "success");
+            showToast("已复制「" + snCls.courseName + "」接入配置", "success");
           } else {
             state.studentState.revealedKeyClassIds[snCopyCid] = true;
             renderApp();
-            showToast("浏览器限制异步写入剪贴板，已显示明文，请再次点击复制代码", "warn");
+            showToast("浏览器限制异步写入剪贴板，已显示明文，请再次点击复制配置", "warn");
           }
         });
       }).catch(function (err) {

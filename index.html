@@ -537,7 +537,7 @@
         <div id="tokenGuestMask" class="hidden cpa-card p-10 text-center space-y-3 mt-4">
           <div class="w-12 h-12 rounded-full mx-auto flex items-center justify-center text-lg font-bold text-white" style="background:linear-gradient(135deg,#27254C 0%,#624AFF 100%);">✦</div>
           <h2 class="text-lg font-bold">登录后领取 1,000,000 免费 DeepSeek 算力</h2>
-          <p class="text-xs max-w-md mx-auto leading-relaxed" style="color:var(--muted);">使用试点学院教育邮箱验证码登录，白名单匹配自动开通个人专属 API Key，支持 DeepSeek-V3 / DeepSeek-R1 接入 Claude Code、Cursor 与 Python 脚本。</p>
+          <p class="text-xs max-w-md mx-auto leading-relaxed" style="color:var(--muted);">使用试点学院教育邮箱验证码登录，白名单匹配自动开通个人专属 API Key，支持 DeepSeek-V4.1-Flash / DeepSeek-V4-Pro 接入 DeepSeek Harness、Cursor、Codex 与 Claude Code。</p>
           <div class="flex items-center justify-center gap-3 pt-3">
             <button type="button" onclick="setAppState('auth')" class="cpa-pill-btn px-5 py-2 text-xs font-semibold">去教育邮箱登录领 1.0M 算力 →</button>
             <button type="button" onclick="openAllSquare()" class="cpa-ghost-pill px-4 py-2 text-xs font-medium">继续逛逛作品广场</button>
@@ -672,10 +672,10 @@
               <div class="w-6 h-[3px] rounded-full bg-slate-300"></div>
               <div class="flex items-center gap-1 text-xs" style="color:var(--muted);">
                 <span>可用模型数</span>
-                <span id="kpiModelsTooltip" title="支持 DeepSeek-V3 / DeepSeek-R1 统一网关调用" class="cursor-help opacity-70">ⓘ</span>
+                <span id="kpiModelsTooltip" title="支持 DeepSeek-V4.1-Flash / DeepSeek-V4-Pro 统一网关调用" class="cursor-help opacity-70">ⓘ</span>
               </div>
               <div id="kpiModelsCount" class="text-2xl font-bold mono">2</div>
-              <div id="kpiModelsSub" class="text-[11px] mono truncate" style="color:var(--muted);">deepseek-chat · deepseek-reasoner</div>
+              <div id="kpiModelsSub" class="text-[11px] mono truncate" style="color:var(--muted);">deepseek-flash · deepseek-v4-pro</div>
             </div>
 
             <div class="cpa-card p-5 space-y-3">
@@ -1082,7 +1082,7 @@
   <script>
     let appState = 'normal';
     let activeTab = 'token';
-    let activeOfficialTool = 'og-claude';
+    let activeOfficialTool = 'og-dsh';
     let standaloneRoute = null; // null | { kind: 'lesson'|'challenge'|'work', id: string, fromChallenge?: string, workTab?: 'overview'|'preview' }
     let squareMode = 'all'; // all | mine
     let editingWorkId = null;
@@ -1101,8 +1101,8 @@
       productName: '浣溪AI Lab',
       relayBaseUrl: 'http://14.103.80.52/v1',
       allowedModels: [
-        { id: 'deepseek-chat', label: 'DeepSeek-V3 (通用对话 / 代码主力)' },
-        { id: 'deepseek-reasoner', label: 'DeepSeek-R1 (深度思考 / 复杂推理)' }
+        { id: 'deepseek-flash', label: 'DeepSeek-V4.1-Flash (日常编码 / 实验主力)' },
+        { id: 'deepseek-v4-pro', label: 'DeepSeek-V4-Pro (深度思考 / 复杂推理)' }
       ],
       colleges: [
         { orgId: 'org_hust_software', slug: 'hust-software', name: '华中科技大学软件学院', emailSuffix: '@hust.edu.cn', status: 'active' },
@@ -1141,8 +1141,8 @@
     function getAllowedModels() {
       const list = (overviewData && overviewData.allowedModels) || (portalConfig && portalConfig.allowedModels) || [];
       return Array.isArray(list) && list.length ? list : [
-        { id: 'deepseek-chat', label: 'DeepSeek-V3' },
-        { id: 'deepseek-reasoner', label: 'DeepSeek-R1' }
+        { id: 'deepseek-flash', label: 'DeepSeek-V4.1-Flash' },
+        { id: 'deepseek-v4-pro', label: 'DeepSeek-V4-Pro' }
       ];
     }
 
@@ -1153,103 +1153,119 @@
 
     const OFFICIAL_GUIDES = [
       {
-        id: 'og-claude',
-        badge: '推荐首选',
-        icon: '⌘',
-        name: 'Claude Code',
-        sub: '终端 Agent · DeepSeek-V3 接入',
+        id: 'og-dsh',
+        badge: '官方推荐',
+        icon: 'DS',
+        name: 'DeepSeek Harness',
+        sub: 'Messages 协议 · 根地址不带 /v1 · DeepSeek-V4.1-Flash',
         time: '07:00',
         cover: './media/demo_cms_codex.jpg',
         bvid: 'BV1XtoKB2Ewr',
-        summary: '复制下方命令接入浣溪 DeepSeek 网关，在项目目录直接用自然语言完成建站、调试与发布。',
+        summary: 'DeepSeek Harness 默认使用 Messages 协议（会自动追加 /v1/messages 且不剥离 /v1），API 地址必须填不带 /v1 的根地址 {{RELAY_ROOT_URL}}。',
         steps: [
-          '安装官方 CLI：npm i -g @anthropic-ai/claude-code（需 Node.js 18+）',
-          '在终端运行下方环境变量配置，接入浣溪网关并指定 deepseek-chat 模型',
-          '点击下方「复制接入提示词」将自动注入个人密钥并复制到剪贴板'
+          '桌面端 / Web 端在「设置 -> 模型服务 (DeepSeek)」填写 API 地址 {{RELAY_ROOT_URL}}（不带 /v1）、API 密钥 {{API_KEY}}，模型选择 deepseek-flash 或 deepseek-v4-pro',
+          '命令行也可写入 ~/.dsh/settings.yaml（llm-deepseek.baseURL: "{{RELAY_ROOT_URL}}"）或设置 DEEPSEEK_BASE_URL（不带 /v1）与 DEEPSEEK_API_KEY',
+          '点击下方「复制接入提示词」将自动注入个人密钥并复制到剪贴板，启动 dsh 即可开始创作'
         ],
-        code: `# ① 接入浣溪 DeepSeek Token（终端执行）
-export ANTHROPIC_BASE_URL="{{RELAY_BASE_URL}}"
-export ANTHROPIC_AUTH_TOKEN="{{API_KEY}}"
-export ANTHROPIC_MODEL="deepseek-chat"
-export ANTHROPIC_SMALL_FAST_MODEL="deepseek-chat"
+        code: `# ① 桌面端 / Web 端「设置 -> 模型服务 (DeepSeek)」参数（注意：地址不带 /v1）
+API 地址：{{RELAY_ROOT_URL}}
+API 密钥：{{API_KEY}}
+推荐模型：deepseek-flash（主力）/ deepseek-v4-pro（深度推理）
 
-# ② 直接把下方提示词发给 Claude Code 开始创作：
-claude "请帮我做一个面向高校学生的「选课冲突检测与排课助手」单页 Web 应用，纯静态 HTML+JS 实现，清爽白底深海蓝风格，附 5 门示例课程数据。"`
+# ② CLI 配置文件 ~/.dsh/settings.yaml
+llm-deepseek:
+  baseURL: "{{RELAY_ROOT_URL}}"
+
+# ③ 终端环境变量（macOS / Linux）
+export DEEPSEEK_BASE_URL="{{RELAY_ROOT_URL}}"
+export DEEPSEEK_API_KEY="{{API_KEY}}"
+# Windows PowerShell：
+# $env:DEEPSEEK_BASE_URL="{{RELAY_ROOT_URL}}"; $env:DEEPSEEK_API_KEY="{{API_KEY}}"
+dsh`
       },
       {
-        id: 'og-ide',
-        badge: '图形界面',
+        id: 'og-cursor',
+        badge: 'IDE 编码',
         icon: '{}',
-        name: 'Cursor / Cline',
-        sub: 'IDE 插件可视化填入 Base URL',
+        name: 'Cursor',
+        sub: 'OpenAI 兼容协议（含 /v1）· DeepSeek-V4.1-Flash',
         time: '28:06',
         cover: './media/demo_cms_agent.jpg',
         bvid: 'BV1iQQYB7EpN',
-        summary: '在 Cursor 或 VS Code（Cline / Roo Code）中填入浣溪网关地址与 Key，模型选择 deepseek-chat 或 deepseek-reasoner。',
+        summary: '在 Cursor Settings -> Models -> OpenAI API Key 填入含 /v1 的网关地址与个人密钥，并添加 deepseek-flash 与 deepseek-v4-pro。',
         steps: [
-          '在 Cursor Settings → Models 或 Cline 设置中选择 OpenAI Compatible',
-          'Base URL 填 {{RELAY_BASE_URL}}，API Key 填个人密钥，模型填 deepseek-chat（复杂推理可选 deepseek-reasoner）',
-          '在聊天框粘贴下方提示词，一键生成你的第一个校园 AI 小工具'
+          '打开 Cursor Settings -> Models -> OpenAI API Key，开启 Override OpenAI Base URL',
+          'Base URL 填 {{RELAY_BASE_URL}}（含 /v1），OpenAI API Key 填个人密钥',
+          'Add Custom Model 添加 deepseek-flash（主力）与 deepseek-v4-pro（深度推理）'
         ],
-        code: `【网关参数】
-Base URL：{{RELAY_BASE_URL}}
-API Key ：{{API_KEY}}
-Model   ：deepseek-chat（深度思考可选 deepseek-reasoner）
+        code: `【Cursor Settings -> Models -> OpenAI API Key】
+Override OpenAI Base URL : {{RELAY_BASE_URL}}
+OpenAI API Key           : {{API_KEY}}
+Add Custom Model         : deepseek-flash, deepseek-v4-pro
 
-【可直接粘贴到对话框的首作提示词】
+【首作测试提示词（粘贴到 Cursor 对话框）】
 请帮我在当前目录创建一个「论文精读卡片生成器」Web 页面：支持粘贴论文摘要，自动提炼核心痛点、方法创新与复现清单，并可一键导出 Markdown。`
       },
       {
-        id: 'og-openai',
-        badge: '桌面 / CLI',
+        id: 'og-codex',
+        badge: '终端 / 桌面',
         icon: '>_',
-        name: 'Cherry Studio / OpenAI CLI',
-        sub: 'OpenAI 兼容协议 · 全工具通用',
+        name: 'Codex',
+        sub: 'Responses 协议（含 /v1）· wire_api = "responses"',
         time: '12:02',
         cover: './media/demo_cms_web.jpg',
         bvid: 'BV1aFoyBnE4D',
-        summary: '在 Cherry Studio 客户端或终端 OpenAI 兼容 CLI 中配置 Base URL 与 deepseek-chat 模型即可使用。',
+        summary: '新版 Codex 要求 wire_api = "responses" 并使用含 /v1 的网关地址 {{RELAY_BASE_URL}}，写入 ~/.codex/config.toml 后即可启动。',
         steps: [
-          '打开 Cherry Studio 设置 → 模型服务 → 添加 OpenAI 兼容接口（或终端配置 OPENAI_* 环境变量）',
-          '接口地址填写 {{RELAY_BASE_URL}}，添加模型 deepseek-chat 与 deepseek-reasoner',
-          '点击下方复制按钮注入个人 API Key，在「Token 门户」可实时查看请求与额度消耗'
+          '将下方配置写入 ~/.codex/config.toml（Windows 为 %USERPROFILE%\\.codex\\config.toml）',
+          'base_url 保持含 /v1 的 {{RELAY_BASE_URL}}，wire_api 必须为 "responses"',
+          '终端设置 CAMPUS_API_KEY 后运行 codex（可用 codex -m deepseek-v4-pro 切换深度推理模型）'
         ],
-        code: `# ① 环境变量 / Cherry Studio 兼容参数
-export OPENAI_BASE_URL="{{RELAY_BASE_URL}}"
-export OPENAI_API_KEY="{{API_KEY}}"
-# 推荐模型：deepseek-chat（通用对话/编码）、deepseek-reasoner（深度推理）
+        code: `# ① 写入 ~/.codex/config.toml（Windows: %USERPROFILE%\\.codex\\config.toml）
+model = "deepseek-flash"
+model_provider = "campus"
 
-# ② 首作测试提示词：
-请帮我生成一个轻量化的「自习番茄钟 + 今日任务清单」单页网站，支持本地保存进度与专注统计，完成后输出单文件 index.html。`
+[model_providers.campus]
+name = "Campus DeepSeek Gateway"
+base_url = "{{RELAY_BASE_URL}}"
+env_key = "CAMPUS_API_KEY"
+wire_api = "responses"
+
+# ② 终端环境变量并启动（macOS / Linux）
+export CAMPUS_API_KEY="{{API_KEY}}"
+codex
+# Windows PowerShell：
+# $env:CAMPUS_API_KEY="{{API_KEY}}"; codex
+# 切换深度推理模型：codex -m deepseek-v4-pro`
       },
       {
-        id: 'og-api',
-        badge: '科研 / 应用',
-        icon: 'Py',
-        name: 'Python / OpenAI SDK',
-        sub: '在自研应用与科研脚本中调用 DeepSeek',
+        id: 'og-claude',
+        badge: '终端 Agent',
+        icon: 'CC',
+        name: 'Claude Code',
+        sub: 'Anthropic 协议（不带 /v1）· 锁定全部子模型',
         time: '111:11',
         cover: './media/demo_cms_hackathon.jpg',
         bvid: 'BV1hKZGY6Emb',
-        summary: '使用标准 OpenAI Python SDK 指向浣溪网关，直接调用 deepseek-chat 与 deepseek-reasoner 完成科研或批量任务。',
+        summary: '写入 ~/.claude/settings.json（Windows 为 %USERPROFILE%\\.claude\\settings.json）：Claude Code 必须使用不带 /v1 的根地址 {{RELAY_ROOT_URL}}（否则会请求 /v1/v1/messages 报 404），并将全部子模型映射为 DeepSeek V4 以防回退被拦截。',
         steps: [
-          '安装官方 Python SDK：pip install openai',
-          '用环境变量 HUANXI_API_KEY 管理个人密钥，避免误提交到公开代码仓库',
-          '点击下方复制按钮获取含个人 API Key 的脚本示例，模型使用 deepseek-chat'
+          '安装官方 CLI：npm i -g @anthropic-ai/claude-code（需 Node.js 18+）',
+          '将下方 JSON 写入 ~/.claude/settings.json（macOS / Windows / Linux 通用永久生效，ANTHROPIC_BASE_URL 不带 /v1）',
+          '补齐 SONNET / HAIKU / OPUS 子模型映射后直接运行 claude 即可'
         ],
-        code: `import os
-from openai import OpenAI
-
-client = OpenAI(
-    base_url="{{RELAY_BASE_URL}}",
-    api_key=os.environ.get("HUANXI_API_KEY", "{{API_KEY}}"),
-)
-
-resp = client.chat.completions.create(
-    model="deepseek-chat",
-    messages=[{"role": "user", "content": "请帮我提炼这篇论文摘要的 3 个核心创新点"}],
-)
-print(resp.choices[0].message.content)`
+        code: `{
+  "env": {
+    "ANTHROPIC_BASE_URL": "{{RELAY_ROOT_URL}}",
+    "ANTHROPIC_AUTH_TOKEN": "{{API_KEY}}",
+    "ANTHROPIC_MODEL": "deepseek-flash",
+    "ANTHROPIC_SMALL_FAST_MODEL": "deepseek-flash",
+    "ANTHROPIC_DEFAULT_SONNET_MODEL": "deepseek-flash",
+    "ANTHROPIC_DEFAULT_HAIKU_MODEL": "deepseek-flash",
+    "ANTHROPIC_DEFAULT_OPUS_MODEL": "deepseek-v4-pro",
+    "API_TIMEOUT_MS": "600000",
+    "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"
+  }
+}`
       }
     ];
 
@@ -1756,7 +1772,7 @@ print(resp.choices[0].message.content)`
 
       const modelCount = kpi.availableModelsCount != null ? Number(kpi.availableModelsCount) : models.length;
       setTxt('kpiModelsCount', String(modelCount));
-      setTxt('kpiModelsSub', models.map(m => m.id).join(' · ') || 'deepseek-chat · deepseek-reasoner');
+      setTxt('kpiModelsSub', models.map(m => m.id).join(' · ') || 'deepseek-flash · deepseek-v4-pro');
 
       const todayTokens = Number(kpi.todayTokens || quota.todayUsed || 0);
       const todayReqs = Number(kpi.todayRequests || 0);
@@ -1835,14 +1851,14 @@ print(resp.choices[0].message.content)`
             <div class="w-10 h-10 rounded-2xl mx-auto flex items-center justify-center text-sm font-bold" style="background:#F1F1FD; color:var(--primary);">✦</div>
             <div class="space-y-1">
               <div class="text-xs font-semibold" style="color:var(--ink);">暂无 DeepSeek 模型调用记录</div>
-              <p class="text-[11px] leading-relaxed max-w-xs mx-auto" style="color:var(--muted);">网关已就绪，支持 <span class="mono">deepseek-chat</span> 与 <span class="mono">deepseek-reasoner</span>。去「学习与挑战」一键复制接入命令即可开始调用。</p>
+              <p class="text-[11px] leading-relaxed max-w-xs mx-auto" style="color:var(--muted);">网关已就绪，支持 <span class="mono">deepseek-flash</span> 与 <span class="mono">deepseek-v4-pro</span>。去「学习与挑战」一键复制接入命令即可开始调用。</p>
             </div>
             <button type="button" onclick="switchTab('studio')" class="cpa-ghost-pill px-4 py-1.5 text-xs font-medium">前往 01 Token 接入 →</button>
           </div>
         `;
         return;
       }
-      const colors = { 'deepseek-chat': '#624AFF', 'deepseek-reasoner': '#36CFD1' };
+      const colors = { 'deepseek-flash': '#624AFF', 'deepseek-v4-pro': '#36CFD1', 'deepseek-chat': '#624AFF', 'deepseek-reasoner': '#36CFD1' };
       box.innerHTML = items.map((m, idx) => {
         const modelName = String(m.model || 'unknown');
         const reqs = Number(m.requests || 0);
@@ -2569,7 +2585,8 @@ print(resp.choices[0].message.content)`
         return;
       }
       const g = OFFICIAL_GUIDES.find(x => x.id === activeOfficialTool) || OFFICIAL_GUIDES[0];
-      const relayBaseUrl = getRelayBaseUrl();
+      const relayBaseUrl = String(getRelayBaseUrl() || '').replace(/\/+$/, '');
+      const relayRootUrl = relayBaseUrl.replace(/\/v1$/i, '');
       try {
         const res = await studentApi.revealKey();
         if (!res || !res.key) {
@@ -2577,6 +2594,7 @@ print(resp.choices[0].message.content)`
           return;
         }
         const txt = g.code
+          .replace(/\{\{RELAY_ROOT_URL\}\}/g, relayRootUrl)
           .replace(/\{\{RELAY_BASE_URL\}\}/g, relayBaseUrl)
           .replace(/\{\{API_KEY\}\}/g, res.key);
         await PortalAPI.copyToClipboard(txt);
@@ -2749,16 +2767,21 @@ print(resp.choices[0].message.content)`
         const a = item.id === g.id;
         return `<button onclick="selectOfficialTool('${item.id}')" class="px-2.5 py-1 rounded-full font-medium border transition" style="${a ? 'background:#27254C; color:#FFFFFF; box-shadow:0 8px 24px rgba(39,37,76,0.20); border-color:#0A2540;' : 'background:#FFFFFF; color:#64748B; border-color:var(--border);'}">${escapeHtml(item.name)}</button>`;
       }).join('');
-      const relayBaseUrl = getRelayBaseUrl();
+      const relayBaseUrl = String(getRelayBaseUrl() || '').replace(/\/+$/, '');
+      const relayRootUrl = relayBaseUrl.replace(/\/v1$/i, '');
       const maskedPlaceholder = '<YOUR_API_KEY>';
+      const summaryTxt = String(g.summary || '')
+        .replace(/\{\{RELAY_ROOT_URL\}\}/g, relayRootUrl)
+        .replace(/\{\{RELAY_BASE_URL\}\}/g, relayBaseUrl);
       const promptTxt = g.code
+        .replace(/\{\{RELAY_ROOT_URL\}\}/g, relayRootUrl)
         .replace(/\{\{RELAY_BASE_URL\}\}/g, relayBaseUrl)
         .replace(/\{\{API_KEY\}\}/g, maskedPlaceholder);
 
       const tabsEl = document.getElementById('v1OfficialToolTabs');
       if (tabsEl) tabsEl.innerHTML = tabsHtml;
       const sumEl = document.getElementById('v1OgSummary');
-      if (sumEl) sumEl.textContent = g.summary;
+      if (sumEl) sumEl.textContent = summaryTxt;
       const boxEl = document.getElementById('v1OgPromptBox');
       if (boxEl) boxEl.textContent = promptTxt;
 
