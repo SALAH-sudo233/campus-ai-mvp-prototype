@@ -1202,6 +1202,48 @@ body.is-immersive .teacher-sidebar {
   background-color: var(--sky);
 }
 
+.quota-progress-bar.is-archived {
+  background-color: #94A3B8;
+}
+
+/* ==========================================================================
+   班级管理单行工具栏与极简三段式可点击班级卡片
+   ========================================================================== */
+.classes-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+  flex-wrap: wrap;
+}
+
+.classes-pool-summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 12.5px;
+  color: var(--muted);
+  flex-wrap: wrap;
+}
+
+.classes-pool-link {
+  background: transparent;
+  border: none;
+  padding: 4px 8px;
+  border-radius: 6px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--primary);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.classes-pool-link:hover {
+  background-color: var(--primary-soft);
+}
+
 /* ==========================================================================
    课程算力池卡片网格
    ========================================================================== */
@@ -1219,22 +1261,24 @@ body.is-immersive .teacher-sidebar {
   box-shadow: var(--shadow-xs);
   display: flex;
   flex-direction: column;
-  gap: 13px;
+  gap: 14px;
   min-width: 0;
-  transition: border-color 0.16s ease, box-shadow 0.16s ease;
+  transition: transform 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease, opacity 0.16s ease;
 }
 
-.pool-card:hover {
-  border-color: var(--border-strong);
+.pool-card.is-clickable {
+  cursor: pointer;
+}
+
+.pool-card.is-clickable:hover {
+  transform: translateY(-1px);
+  border-color: var(--primary-border);
   box-shadow: var(--shadow-sm);
 }
 
-.pool-card.is-formal {
-  border-top: 3px solid var(--primary);
-}
-
-.pool-card.is-trial {
-  border-top: 3px solid var(--sky);
+.pool-card.is-clickable:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
 }
 
 .pool-card-top {
@@ -1244,11 +1288,16 @@ body.is-immersive .teacher-sidebar {
   gap: 10px;
 }
 
+.pool-card-heading {
+  min-width: 0;
+  flex: 1;
+}
+
 .pool-card-title {
-  font-size: 15px;
+  font-size: 15.5px;
   font-weight: 700;
   color: var(--ink);
-  line-height: 1.3;
+  line-height: 1.35;
 }
 
 .pool-card-course {
@@ -1257,39 +1306,110 @@ body.is-immersive .teacher-sidebar {
   margin-top: 2px;
 }
 
-.pool-type-tag {
+.class-code-chip {
   display: inline-flex;
   align-items: center;
-  height: 22px;
-  padding: 0 8px;
-  border-radius: var(--radius-pill);
-  font-size: 11px;
-  font-weight: 600;
+  gap: 5px;
+  height: 26px;
+  padding: 0 9px;
+  border-radius: 7px;
+  background-color: var(--bg-subtle);
+  border: 1px solid var(--border);
+  color: var(--primary);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
   white-space: nowrap;
   flex-shrink: 0;
+  cursor: pointer;
+  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
 }
 
-.pool-type-tag.is-formal {
+.class-code-chip:hover {
   background-color: var(--primary-soft);
-  color: var(--primary);
-  border: 1px solid var(--primary-border);
+  border-color: var(--primary-border);
 }
 
-.pool-type-tag.is-trial {
-  background-color: var(--sky-soft);
-  color: var(--sky);
-  border: 1px solid var(--sky-border);
+.chip-copy-icon {
+  font-size: 11.5px;
+  opacity: 0.72;
 }
 
-.pool-code-row {
+.class-card-meter {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.class-card-meter-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.class-card-metric-main {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+}
+
+.class-card-big-num {
+  font-size: 20px;
+  font-weight: 700;
+  color: var(--ink);
+  line-height: 1.15;
+  letter-spacing: -0.01em;
+}
+
+.class-card-metric-unit {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.class-card-metric-sub {
+  font-size: 12px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.class-card-foot {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  background-color: var(--bg-subtle);
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  padding: 7px 10px;
+  padding-top: 11px;
+  border-top: 1px solid var(--border);
+  margin-top: auto;
+  font-size: 12px;
+}
+
+.class-card-foot-meta {
+  color: var(--muted);
+}
+
+.class-card-foot-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-weight: 600;
+  color: var(--muted);
+  white-space: nowrap;
+  transition: color 0.14s ease;
+}
+
+.class-card-arrow {
+  display: inline-block;
+  transition: transform 0.14s ease;
+}
+
+.pool-card.is-clickable:hover .class-card-foot-action {
+  color: var(--primary);
+}
+
+.pool-card.is-clickable:hover .class-card-arrow {
+  transform: translateX(2px);
 }
 
 .claim-code-pill {
@@ -1305,102 +1425,6 @@ body.is-immersive .teacher-sidebar {
   font-weight: 700;
   letter-spacing: 0.06em;
   white-space: nowrap;
-}
-
-/* 双层进度条（已分配占比 + 实际已消耗占比） */
-.dual-meter-block {
-  display: flex;
-  flex-direction: column;
-  gap: 7px;
-}
-
-.dual-meter-numbers {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 8px;
-  font-size: 12px;
-}
-
-.dual-meter-track {
-  position: relative;
-  width: 100%;
-  height: 8px;
-  border-radius: var(--radius-pill);
-  background-color: #EDF2F7;
-  overflow: hidden;
-}
-
-.dual-meter-allocated {
-  position: absolute;
-  left: 0;
-  top: 0;
-  bottom: 0;
-  background-color: #C7D2FE;
-  border-radius: var(--radius-pill);
-  transition: width 0.25s ease;
-}
-
-.dual-meter-used {
-  position: absolute;
-  left: 0;
-  top: 0;
-  bottom: 0;
-  background-color: var(--primary);
-  border-radius: var(--radius-pill);
-  transition: width 0.25s ease;
-}
-
-.pool-card.is-trial .dual-meter-allocated {
-  background-color: #BAE6FD;
-}
-
-.pool-card.is-trial .dual-meter-used {
-  background-color: var(--sky);
-}
-
-.dual-meter-legend {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  font-size: 11.5px;
-  color: var(--muted);
-}
-
-.pool-stats-mini {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 8px;
-  padding-top: 8px;
-  border-top: 1px dashed var(--border);
-}
-
-.pool-stat-cell {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-}
-
-.pool-stat-label {
-  font-size: 11px;
-  color: var(--muted);
-}
-
-.pool-stat-val {
-  font-size: 12.5px;
-  font-weight: 600;
-  color: var(--ink);
-}
-
-.pool-card-footer {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding-top: 10px;
-  border-top: 1px solid var(--border);
-  margin-top: auto;
 }
 
 /* 空状态卡片（新教师仅有试用池且未建班时） */
@@ -3210,28 +3234,130 @@ body.is-immersive .toast-container {
 }
 
 /* ==========================================================================
-   算力总池 · 双层收支筛选器与当前筛选汇总条
+   算力总池 · 待审批提醒条、单行极简收支工具栏与扩容历史弹窗
    ========================================================================== */
-.pool-ledger-toolbar {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  margin-bottom: 10px;
+.btn-pending-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background-color: var(--amber);
+  flex-shrink: 0;
 }
 
-.pool-ledger-toolbar-top {
+.pool-pending-banner {
+  background-color: var(--amber-soft);
+  border: 1px solid var(--amber-border);
+  border-radius: 10px;
+  padding: 9px 14px;
+  margin-bottom: 12px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 12px;
   flex-wrap: wrap;
+  font-size: 12.5px;
+  color: #92400E;
 }
 
-.pool-ledger-toolbar-sub {
-  display: flex;
+.pool-pending-banner-text {
+  display: inline-flex;
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
+}
+
+.pool-pending-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background-color: var(--amber);
+  flex-shrink: 0;
+}
+
+.pool-pending-banner-link {
+  background: transparent;
+  border: none;
+  padding: 3px 8px;
+  border-radius: 6px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #B45309;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.14s ease;
+}
+
+.pool-pending-banner-link:hover {
+  background-color: rgba(217, 119, 6, 0.12);
+}
+
+.pool-ledger-single-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+  flex-wrap: wrap;
+}
+
+.pool-ledger-toolbar-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.pool-inline-summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--muted);
+  flex-wrap: wrap;
+}
+
+.pool-inline-summary-item.is-in strong {
+  color: var(--emerald);
+  font-weight: 700;
+}
+
+.pool-inline-summary-item.is-out strong {
+  color: var(--orange);
+  font-weight: 700;
+}
+
+.pool-inline-summary-sep {
+  color: var(--border-strong);
+  user-select: none;
+}
+
+.modal-history-section {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+
+.modal-history-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink-2);
+  margin-bottom: 8px;
+}
+
+.modal-history-scroll {
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+.table-card.is-compact-modal {
+  box-shadow: none;
+}
+
+.data-table.is-compact thead th,
+.data-table.is-compact tbody td {
+  padding: 7px 9px;
+  font-size: 12px;
 }
 
 .pool-flow-dir-tabs {
@@ -3299,105 +3425,6 @@ body.is-immersive .toast-container {
 .pool-flow-dir-count {
   font-size: 11.5px;
   opacity: 0.85;
-}
-
-.pool-type-pills {
-  max-width: 100%;
-}
-
-.filter-divider {
-  display: inline-block;
-  width: 1px;
-  height: 16px;
-  margin: 0 4px;
-  background-color: var(--border-strong);
-  flex-shrink: 0;
-}
-
-.filter-pill-sign {
-  font-weight: 700;
-  font-size: 12px;
-  line-height: 1;
-}
-
-.filter-pill-sign.is-in {
-  color: var(--emerald);
-}
-
-.filter-pill-sign.is-out {
-  color: var(--orange);
-}
-
-.filter-pill.is-in.active {
-  background-color: var(--emerald-soft);
-  color: var(--emerald);
-}
-
-.filter-pill.is-out.active {
-  background-color: var(--orange-soft);
-  color: var(--orange);
-}
-
-.pool-ledger-summary-bar {
-  background-color: var(--bg-surface);
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  padding: 10px 14px;
-  margin-bottom: 12px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
-  font-size: 12.5px;
-  box-shadow: var(--shadow-xs);
-}
-
-.pool-summary-metrics {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  flex-wrap: wrap;
-}
-
-.pool-summary-item,
-.pool-summary-net {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  flex-wrap: wrap;
-}
-
-.pool-summary-label {
-  color: var(--muted);
-  font-weight: 500;
-}
-
-.pool-summary-count {
-  color: var(--muted);
-  font-size: 12px;
-}
-
-.pool-summary-sep {
-  color: var(--border-strong);
-  user-select: none;
-}
-
-.pool-summary-item.is-in .pool-summary-val,
-.pool-summary-net.is-in .pool-summary-val {
-  color: var(--emerald);
-  font-weight: 700;
-}
-
-.pool-summary-item.is-out .pool-summary-val,
-.pool-summary-net.is-out .pool-summary-val {
-  color: var(--orange);
-  font-weight: 700;
-}
-
-.pool-summary-net.is-zero .pool-summary-val {
-  color: var(--ink-2);
-  font-weight: 700;
 }
 
 /* ==========================================================================
@@ -3747,67 +3774,6 @@ body.is-immersive .student-sidebar {
    2) 学生端：一体化课程+Key 卡片、内嵌可折叠接入代码块、已结课归档区
    ========================================================================== */
 
-/* 教师端「班级管理」顶部单行轻量总池状态条 */
-.pool-slim-strip {
-  background-color: var(--bg-surface);
-  border: 1px solid var(--border);
-  border-left: 3px solid var(--primary);
-  border-radius: 10px;
-  padding: 10px 16px;
-  margin-bottom: 16px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 14px;
-  flex-wrap: wrap;
-  box-shadow: var(--shadow-xs);
-}
-
-.pool-slim-left {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-  flex-wrap: wrap;
-  font-size: 13px;
-  color: var(--ink-2);
-}
-
-.pool-slim-item {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  white-space: nowrap;
-}
-
-.pool-slim-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background-color: var(--primary);
-  flex-shrink: 0;
-}
-
-.pool-slim-dot.is-muted {
-  background-color: var(--faint);
-}
-
-.pool-slim-link {
-  font-size: 12.5px;
-  font-weight: 600;
-  color: var(--primary);
-  background: transparent;
-  border: none;
-  padding: 4px 8px;
-  border-radius: 6px;
-  cursor: pointer;
-  white-space: nowrap;
-  transition: background-color 0.14s ease;
-}
-
-.pool-slim-link:hover {
-  background-color: var(--primary-soft);
-}
-
 /* 班级状态标签与已结课归档卡片 */
 .status-pill.is-archived,
 .lifecycle-badge.is-archived {
@@ -3836,27 +3802,13 @@ body.is-immersive .student-sidebar {
 }
 
 .pool-card.is-archived {
-  border-top: 3px solid #94A3B8;
   background-color: #FAFBFC;
+  opacity: 0.88;
 }
 
 .pool-card.is-archived:hover {
+  opacity: 1;
   border-color: var(--border-strong);
-}
-
-.pool-reclaim-strip {
-  background-color: var(--emerald-soft);
-  border: 1px solid var(--emerald-border);
-  color: #065F46;
-  border-radius: 8px;
-  padding: 7px 10px;
-  font-size: 12px;
-  font-weight: 500;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  flex-wrap: wrap;
 }
 
 /* 结课并回收余量结算单弹窗 */

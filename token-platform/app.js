@@ -109,9 +109,7 @@
     rosterFilter: "all",
     rosterSearch: "",
     selectedStudentIds: {},
-    poolTab: "logs",
     poolFlowDir: "all",
-    poolLogFilter: "all",
     studentState: {
       authView: !IS_PROTO_DEBUG,
       authTab: "login",
@@ -1856,11 +1854,17 @@
       return true;
     });
 
-    var filterPills =
-      '<div class="filter-pills" style="margin-bottom:14px;">' +
-        '<button type="button" class="filter-pill ' + (listFilter === "all" ? "active" : "") + '" data-action="filter-class-list" data-filter="all">全部班级 <span class="mono">(' + stats.classes.length + ')</span></button>' +
-        '<button type="button" class="filter-pill ' + (listFilter === "active" ? "active" : "") + '" data-action="filter-class-list" data-filter="active">开课中 <span class="mono">(' + stats.activeClasses.length + ')</span></button>' +
-        '<button type="button" class="filter-pill ' + (listFilter === "archived" ? "active" : "") + '" data-action="filter-class-list" data-filter="archived">已结课归档 <span class="mono">(' + stats.archivedClasses.length + ')</span></button>' +
+    var classesToolbar =
+      '<div class="classes-toolbar">' +
+        '<div class="filter-pills">' +
+          '<button type="button" class="filter-pill ' + (listFilter === "all" ? "active" : "") + '" data-action="filter-class-list" data-filter="all">全部 <span class="mono">(' + stats.classes.length + ')</span></button>' +
+          '<button type="button" class="filter-pill ' + (listFilter === "active" ? "active" : "") + '" data-action="filter-class-list" data-filter="active">开课中 <span class="mono">(' + stats.activeClasses.length + ')</span></button>' +
+          '<button type="button" class="filter-pill ' + (listFilter === "archived" ? "active" : "") + '" data-action="filter-class-list" data-filter="archived">已结课 <span class="mono">(' + stats.archivedClasses.length + ')</span></button>' +
+        '</div>' +
+        '<div class="classes-pool-summary">' +
+          '<span>总池可用余额：<strong class="mono text-ink">' + escapeHtml(fmtNum(stats.poolAvailable)) + ' Token</strong></span>' +
+          '<button type="button" class="classes-pool-link" data-action="nav-pool">去算力总池 →</button>' +
+        '</div>' +
       '</div>';
 
     var gridHtml = "";
@@ -1885,32 +1889,29 @@
         if (isArchived) {
           var archivedUsedPct = clampPct(cst.used, cst.originalAllocated);
           return (
-            '<div class="pool-card is-archived">' +
+            '<div class="pool-card is-archived is-clickable" data-action="open-class-workspace" data-class-id="' + escapeHtml(cls.id) + '" role="button" tabindex="0">' +
               '<div class="pool-card-top">' +
-                '<div>' +
+                '<div class="pool-card-heading">' +
                   '<div class="pool-card-title">' + escapeHtml(cls.className) + '</div>' +
                   '<div class="pool-card-course">' + escapeHtml(cls.courseName) + ' · ' + escapeHtml(cls.termTag) + '</div>' +
                 '</div>' +
-                '<span class="status-pill is-archived">已结课归档</span>' +
+                '<span class="status-pill is-archived">已结课</span>' +
               '</div>' +
-              '<div class="pool-reclaim-strip">' +
-                '<span>已回收到总池余量</span>' +
-                '<span class="mono fw-700">+' + escapeHtml(fmtNum(cst.reclaimedTotal)) + ' Token</span>' +
-              '</div>' +
-              '<div class="dual-meter-block">' +
-                '<div class="dual-meter-numbers">' +
-                  '<span>原拨入 <strong class="mono">' + escapeHtml(fmtCompact(cst.originalAllocated)) + '</strong></span>' +
-                  '<span>最终消耗 <strong class="mono">' + escapeHtml(fmtCompact(cst.used)) + '</strong> (' + escapeHtml(fmtPct(cst.used, cst.originalAllocated)) + ')</span>' +
+              '<div class="class-card-meter">' +
+                '<div class="class-card-meter-row">' +
+                  '<div class="class-card-metric-main">' +
+                    '<span class="class-card-big-num mono">' + escapeHtml(fmtCompact(cst.used)) + '</span>' +
+                    '<span class="class-card-metric-unit">最终消耗</span>' +
+                  '</div>' +
+                  '<div class="class-card-metric-sub text-emerald">' +
+                    '已回收 <strong class="mono">+' + escapeHtml(fmtCompact(cst.reclaimedTotal)) + '</strong>' +
+                  '</div>' +
                 '</div>' +
-                '<div class="quota-progress"><div class="quota-progress-bar" style="width:' + archivedUsedPct + '%;background-color:#64748B;"></div></div>' +
-                '<div class="dual-meter-legend">' +
-                  '<span>在册 ' + cst.totalStudents + ' 人 · Key 已全员停用</span>' +
-                  '<span>结课：' + escapeHtml((cls.archivedAt || "").slice(0, 10)) + '</span>' +
-                '</div>' +
+                '<div class="quota-progress"><div class="quota-progress-bar is-archived" style="width:' + archivedUsedPct + '%;"></div></div>' +
               '</div>' +
-              '<div class="pool-card-footer">' +
-                '<button type="button" class="btn btn-secondary btn-sm" data-action="open-class-workspace" data-class-id="' + escapeHtml(cls.id) + '">查看历史账单 →</button>' +
-                '<button type="button" class="btn btn-ghost btn-sm" data-action="open-class-analytics" data-class-id="' + escapeHtml(cls.id) + '">历史统计</button>' +
+              '<div class="class-card-foot">' +
+                '<span class="class-card-foot-meta">在册 <strong class="mono">' + cst.totalStudents + '</strong> 人 · Key 已停用</span>' +
+                '<span class="class-card-foot-action">历史账单 <span class="class-card-arrow">→</span></span>' +
               '</div>' +
             '</div>'
           );
@@ -1918,35 +1919,34 @@
 
         var usedOfAllocW = clampPct(cst.used, cst.allocated);
         return (
-          '<div class="pool-card is-formal">' +
+          '<div class="pool-card is-formal is-clickable" data-action="open-class-workspace" data-class-id="' + escapeHtml(cls.id) + '" role="button" tabindex="0">' +
             '<div class="pool-card-top">' +
-              '<div>' +
+              '<div class="pool-card-heading">' +
                 '<div class="pool-card-title">' + escapeHtml(cls.className) + '</div>' +
                 '<div class="pool-card-course">' + escapeHtml(cls.courseName) + ' · ' + escapeHtml(cls.termTag) + '</div>' +
               '</div>' +
-              '<span class="lifecycle-badge is-active">开课中</span>' +
+              '<button type="button" class="class-code-chip mono" data-action="copy-text" data-text="' + escapeHtml(cls.claimCode) + '" data-msg="已复制班级认领码 ' + escapeHtml(cls.claimCode) + '" title="点击复制班级认领码">' +
+                escapeHtml(cls.claimCode) + ' <span class="chip-copy-icon" aria-hidden="true">⧉</span>' +
+              '</button>' +
             '</div>' +
-            '<div class="pool-code-row">' +
-              '<span class="text-xs text-muted">6 位班级码</span>' +
-              '<div class="flex-row">' +
-                '<span class="claim-code-pill mono">' + escapeHtml(cls.claimCode) + '</span>' +
-                '<button type="button" class="btn btn-ghost btn-xs" data-action="copy-text" data-text="' + escapeHtml(cls.claimCode) + '" data-msg="已复制班级认领码 ' + escapeHtml(cls.claimCode) + '">复制</button>' +
-              '</div>' +
-            '</div>' +
-            '<div class="dual-meter-block">' +
-              '<div class="dual-meter-numbers">' +
-                '<span>本班拨入 <strong class="mono">' + escapeHtml(fmtCompact(cst.allocated)) + '</strong></span>' +
-                '<span>实际消耗 <strong class="mono text-primary">' + escapeHtml(fmtCompact(cst.used)) + '</strong> (' + escapeHtml(fmtPct(cst.used, cst.allocated)) + ')</span>' +
+            '<div class="class-card-meter">' +
+              '<div class="class-card-meter-row">' +
+                '<div class="class-card-metric-main">' +
+                  '<span class="class-card-big-num mono">' + escapeHtml(fmtCompact(cst.used)) + '</span>' +
+                  '<span class="class-card-metric-unit">已消耗</span>' +
+                '</div>' +
+                '<div class="class-card-metric-sub">' +
+                  '配额 <strong class="mono">' + escapeHtml(fmtCompact(cst.allocated)) + '</strong> (' + escapeHtml(fmtPct(cst.used, cst.allocated)) + ')' +
+                '</div>' +
               '</div>' +
               '<div class="quota-progress"><div class="quota-progress-bar" style="width:' + usedOfAllocW + '%;"></div></div>' +
-              '<div class="dual-meter-legend">' +
-                '<span>已认领 ' + cst.claimedCount + ' / ' + cst.totalStudents + ' 人</span>' +
-                (cst.zeroQuotaCount > 0 ? '<span class="text-amber fw-600">' + cst.zeroQuotaCount + ' 人待配发</span>' : '<span>单日上限 ' + escapeHtml(fmtCompact(cls.dailyLimitPerStudent)) + '</span>') +
-              '</div>' +
             '</div>' +
-            '<div class="pool-card-footer">' +
-              '<button type="button" class="btn btn-primary btn-sm" data-action="open-class-workspace" data-class-id="' + escapeHtml(cls.id) + '">进入班级管理 →</button>' +
-              '<button type="button" class="btn btn-ghost btn-sm" data-action="open-class-analytics" data-class-id="' + escapeHtml(cls.id) + '">消耗监控</button>' +
+            '<div class="class-card-foot">' +
+              '<span class="class-card-foot-meta">' +
+                '已认领 <strong class="mono">' + cst.claimedCount + '/' + cst.totalStudents + '</strong> 人' +
+                (cst.zeroQuotaCount > 0 ? ' <span class="text-amber fw-600">· ' + cst.zeroQuotaCount + ' 人待配额</span>' : '') +
+              '</span>' +
+              '<span class="class-card-foot-action">管理 <span class="class-card-arrow">→</span></span>' +
             '</div>' +
           '</div>'
         );
@@ -1964,15 +1964,7 @@
           '<button type="button" class="btn btn-primary" data-action="open-create-class">＋ 新建班级</button>' +
         '</div>' +
       '</div>' +
-      '<div class="pool-slim-strip">' +
-        '<div class="pool-slim-left">' +
-          '<span class="pool-slim-item"><span class="pool-slim-dot"></span>算力总池可用余额：<strong class="mono text-primary">' + escapeHtml(fmtNum(stats.poolAvailable)) + ' Token</strong></span>' +
-          '<span class="pool-slim-item"><span class="pool-slim-dot is-muted"></span>在开班级占用：<strong class="mono">' + escapeHtml(fmtNum(stats.activeAllocated)) + ' Token</strong></span>' +
-          '<span class="pool-slim-item text-muted">已结课实际消耗：<span class="mono">' + escapeHtml(fmtNum(stats.archivedConsumed)) + ' Token</span></span>' +
-        '</div>' +
-        '<button type="button" class="pool-slim-link" data-action="nav-pool">去算力总池 / 申请扩容 →</button>' +
-      '</div>' +
-      filterPills +
+      classesToolbar +
       gridHtml
     );
   }
@@ -2467,19 +2459,6 @@
   }
 
   /* 板块 2：算力总池 */
-  var POOL_LEDGER_INCOME_DEFS = [
-    { key: "trial_grant", label: "初始赠送" },
-    { key: "wallet_approved", label: "扩容入账" },
-    { key: "quota_refund", label: "撤回/调减退回" },
-    { key: "class_settle_reclaim", label: "结课余量回收" }
-  ];
-
-  var POOL_LEDGER_EXPENSE_DEFS = [
-    { key: "batch_alloc", label: "班级拨款" },
-    { key: "single_adjust", label: "单人增拨" },
-    { key: "lab_reward", label: "批量追加" }
-  ];
-
   var POOL_LEDGER_TYPE_LABELS = {
     trial_grant: "初始赠送",
     wallet_approved: "扩容入账",
@@ -2490,15 +2469,85 @@
     lab_reward: "批量追加"
   };
 
-  function isPoolLogAllowedForDir(flowDir, logFilter) {
-    if (!logFilter || logFilter === "all") return true;
-    if (flowDir === "in") {
-      return POOL_LEDGER_INCOME_DEFS.some(function (d) { return d.key === logFilter; });
+  function getTeacherQuotaApplications(teacherId) {
+    var tid = teacherId || state.currentTeacherId;
+    var rawApps = IS_PROTO_DEBUG
+      ? db.quotaApplications.filter(function (a) { return a.teacherId === tid; })
+      : (realState.quotaApplications || []);
+
+    return rawApps
+      .map(function (a, idx) { return { item: a, idx: idx }; })
+      .sort(function (a, b) {
+        var cmp = String(b.item.createdAt || "").localeCompare(String(a.item.createdAt || ""));
+        return cmp !== 0 ? cmp : (a.idx - b.idx);
+      })
+      .map(function (x) { return x.item; });
+  }
+
+  function renderQuotaApplicationsTableHtml(apps, allowSelfApprove, compact) {
+    if (!apps || apps.length === 0) {
+      return '<div class="table-empty">暂无扩容申请记录</div>';
     }
-    if (flowDir === "out") {
-      return POOL_LEDGER_EXPENSE_DEFS.some(function (d) { return d.key === logFilter; });
-    }
-    return !!POOL_LEDGER_TYPE_LABELS[logFilter];
+    var appRows = apps.map(function (app) {
+      var isPending = app.status === "pending";
+      var isRejected = app.status === "rejected";
+      var statusHtml = isPending
+        ? '<span class="status-pill is-warn">审批中</span>'
+        : (isRejected
+          ? '<span class="status-pill is-paused">已驳回</span>'
+          : '<span class="status-pill is-approved">已审批入账</span>');
+      var actionCellHtml = "";
+      if (isPending) {
+        actionCellHtml = allowSelfApprove
+          ? '<button type="button" class="btn btn-success btn-xs" data-action="approve-application" data-app-id="' + escapeHtml(app.id) + '">模拟平台审批通过入账</button>'
+          : '<span class="text-xs text-muted">待平台管理员审批</span>';
+      } else if (isRejected) {
+        actionCellHtml = '<span class="text-xs text-rose">' + escapeHtml(app.reviewNote || app.reviewedAt || "已驳回") + '</span>';
+      } else {
+        actionCellHtml = '<span class="text-xs text-faint">' + escapeHtml(app.approvedAt || app.reviewedAt || "已入总池") + '</span>';
+      }
+
+      if (compact) {
+        return (
+          '<tr>' +
+            '<td class="col-nowrap mono text-xs">' +
+              '<div>' + escapeHtml(app.id) + '</div>' +
+              '<div class="text-faint">' + escapeHtml(app.createdAt) + '</div>' +
+            '</td>' +
+            '<td class="col-nowrap mono fw-700 text-primary">+' + escapeHtml(fmtNum(app.requestedTokens)) + '</td>' +
+            '<td style="max-width:220px;"><span class="text-xs text-ink-2">' + escapeHtml(app.reason) + '</span></td>' +
+            '<td class="col-status">' + statusHtml + '</td>' +
+            '<td class="col-actions">' + actionCellHtml + '</td>' +
+          '</tr>'
+        );
+      }
+
+      return (
+        '<tr>' +
+          '<td class="col-nowrap mono">' + escapeHtml(app.id) + '</td>' +
+          '<td class="col-nowrap mono text-xs">' + escapeHtml(app.createdAt) + '</td>' +
+          '<td class="col-nowrap mono fw-700 text-primary">+' + escapeHtml(fmtNum(app.requestedTokens)) + '</td>' +
+          '<td style="max-width:300px;"><span class="text-xs text-ink-2">' + escapeHtml(app.reason) + '</span></td>' +
+          '<td class="col-status">' + statusHtml + '</td>' +
+          '<td class="col-actions">' + actionCellHtml + '</td>' +
+        '</tr>'
+      );
+    }).join("");
+
+    var theadHtml = compact
+      ? '<tr><th>单号 / 时间</th><th>追加额度 (Token)</th><th>用途说明</th><th>状态</th><th class="col-actions">操作</th></tr>'
+      : '<tr><th>申请单号</th><th>申请时间</th><th>申请追加额度 (Token)</th><th>申请用途说明</th><th>审批状态</th><th class="col-actions">操作</th></tr>';
+
+    return (
+      '<div class="table-card ' + (compact ? "is-compact-modal" : "") + '">' +
+        '<div class="table-scroll ' + (compact ? "modal-history-scroll" : "") + '">' +
+          '<table class="data-table ' + (compact ? "is-compact" : "") + '">' +
+            '<thead>' + theadHtml + '</thead>' +
+            '<tbody>' + appRows + '</tbody>' +
+          '</table>' +
+        '</div>' +
+      '</div>'
+    );
   }
 
   function getCleanPoolLedgerLogs(rawLogs) {
@@ -2518,243 +2567,146 @@
   }
 
   function renderTeacherPoolPage(stats) {
-    var cfg = getPlatformConfig();
-    var allowSelfApprove = IS_PROTO_DEBUG ? true : !!cfg.allowDemoSelfApprove;
-    var rawApps = IS_PROTO_DEBUG
-      ? db.quotaApplications.filter(function (a) { return a.teacherId === stats.teacher.id; })
-      : (realState.quotaApplications || []);
-
-    var apps = rawApps
-      .map(function (a, idx) { return { item: a, idx: idx }; })
-      .sort(function (a, b) {
-        var cmp = String(b.item.createdAt || "").localeCompare(String(a.item.createdAt || ""));
-        return cmp !== 0 ? cmp : (a.idx - b.idx);
-      })
-      .map(function (x) { return x.item; });
+    var apps = getTeacherQuotaApplications(stats.teacher.id);
+    var pendingApps = apps.filter(function (a) { return a.status === "pending"; });
+    var pendingTokensSum = pendingApps.reduce(function (sum, a) {
+      return sum + (Number(a.requestedTokens) || 0);
+    }, 0);
 
     var rawLogs = IS_PROTO_DEBUG
       ? db.ledgerLogs.filter(function (l) { return l.teacherId === stats.teacher.id; })
       : (realState.ledgerLogs || []);
 
     var logs = getCleanPoolLedgerLogs(rawLogs);
+    var flowDir = state.poolFlowDir || "all";
 
-    var contentHtml = "";
-    if (state.poolTab === "applications") {
-      var appRows = apps.length === 0
-        ? '<tr><td colspan="6"><div class="table-empty">暂无扩容申请记录</div></td></tr>'
-        : apps.map(function (app) {
-            var isPending = app.status === "pending";
-            var isRejected = app.status === "rejected";
-            var statusHtml = isPending
-              ? '<span class="status-pill is-warn">审批中</span>'
-              : (isRejected
-                ? '<span class="status-pill is-paused">已驳回</span>'
-                : '<span class="status-pill is-approved">已审批入账</span>');
-            var actionCellHtml = "";
-            if (isPending) {
-              actionCellHtml = allowSelfApprove
-                ? '<button type="button" class="btn btn-success btn-xs" data-action="approve-application" data-app-id="' + escapeHtml(app.id) + '">模拟平台审批通过入账</button>'
-                : '<span class="text-xs text-muted">待平台管理员审批</span>';
-            } else if (isRejected) {
-              actionCellHtml = '<span class="text-xs text-rose">' + escapeHtml(app.reviewNote || app.reviewedAt || "已驳回") + '</span>';
-            } else {
-              actionCellHtml = '<span class="text-xs text-faint">' + escapeHtml(app.approvedAt || app.reviewedAt || "已入总池") + '</span>';
-            }
+    var inTotalCount = 0;
+    var outTotalCount = 0;
+    logs.forEach(function (l) {
+      if ((Number(l.deltaTokens) || 0) > 0) inTotalCount += 1;
+      else outTotalCount += 1;
+    });
 
-            return (
-              '<tr>' +
-                '<td class="col-nowrap mono">' + escapeHtml(app.id) + '</td>' +
-                '<td class="col-nowrap mono text-xs">' + escapeHtml(app.createdAt) + '</td>' +
-                '<td class="col-nowrap mono fw-700 text-primary">+' + escapeHtml(fmtNum(app.requestedTokens)) + '</td>' +
-                '<td style="max-width:340px;"><span class="text-xs text-ink-2">' + escapeHtml(app.reason) + '</span></td>' +
-                '<td class="col-status">' + statusHtml + '</td>' +
-                '<td class="col-actions">' + actionCellHtml + '</td>' +
-              '</tr>'
-            );
-          }).join("");
+    var filteredLogs = logs.filter(function (l) {
+      var d = Number(l.deltaTokens) || 0;
+      if (flowDir === "in" && d <= 0) return false;
+      if (flowDir === "out" && d >= 0) return false;
+      return true;
+    });
 
-      contentHtml =
-        '<div class="table-card">' +
-          '<div class="table-scroll">' +
-            '<table class="data-table">' +
-              '<thead>' +
-                '<tr>' +
-                  '<th>申请单号</th>' +
-                  '<th>申请时间</th>' +
-                  '<th>申请追加额度 (Token)</th>' +
-                  '<th>申请用途说明</th>' +
-                  '<th>审批状态</th>' +
-                  '<th class="col-actions">操作</th>' +
-                '</tr>' +
-              '</thead>' +
-              '<tbody>' + appRows + '</tbody>' +
-            '</table>' +
-          '</div>' +
-        '</div>';
+    var filteredInSum = 0;
+    var filteredOutSum = 0;
+    filteredLogs.forEach(function (l) {
+      var d = Number(l.deltaTokens) || 0;
+      if (d > 0) filteredInSum += d;
+      else if (d < 0) filteredOutSum += Math.abs(d);
+    });
+
+    var inlineSummaryHtml = "";
+    if (flowDir === "in") {
+      inlineSummaryHtml =
+        '<span class="pool-inline-summary-item is-in">收入合计 <strong class="mono">' +
+          (filteredInSum > 0 ? ("+" + escapeHtml(fmtNum(filteredInSum))) : "0") + ' Token</strong></span>';
+    } else if (flowDir === "out") {
+      inlineSummaryHtml =
+        '<span class="pool-inline-summary-item is-out">支出合计 <strong class="mono">' +
+          (filteredOutSum > 0 ? ("−" + escapeHtml(fmtNum(filteredOutSum))) : "0") + ' Token</strong></span>';
     } else {
-      var flowDir = state.poolFlowDir || "all";
-      var logFilter = isPoolLogAllowedForDir(flowDir, state.poolLogFilter) ? (state.poolLogFilter || "all") : "all";
-
-      var inTotalCount = 0;
-      var outTotalCount = 0;
-      logs.forEach(function (l) {
-        if ((Number(l.deltaTokens) || 0) > 0) inTotalCount += 1;
-        else outTotalCount += 1;
-      });
-
-      var dirTabsHtml =
-        '<div class="pool-flow-dir-tabs" role="tablist" aria-label="收支方向筛选">' +
-          '<button type="button" class="pool-flow-dir-btn ' + (flowDir === "all" ? "active" : "") + '" data-action="filter-pool-dir" data-dir="all">' +
-            '全部收支 <span class="pool-flow-dir-count mono">(' + logs.length + ')</span>' +
-          '</button>' +
-          '<button type="button" class="pool-flow-dir-btn is-in ' + (flowDir === "in" ? "active" : "") + '" data-action="filter-pool-dir" data-dir="in">' +
-            '总池收入 <span class="pool-dir-sign">+</span> <span class="pool-flow-dir-count mono">(' + inTotalCount + ')</span>' +
-          '</button>' +
-          '<button type="button" class="pool-flow-dir-btn is-out ' + (flowDir === "out" ? "active" : "") + '" data-action="filter-pool-dir" data-dir="out">' +
-            '总池支出 <span class="pool-dir-sign">−</span> <span class="pool-flow-dir-count mono">(' + outTotalCount + ')</span>' +
-          '</button>' +
-        '</div>';
-
-      function buildSubTypePill(def, dirCls, showSign) {
-        var signHtml = showSign
-          ? '<span class="filter-pill-sign ' + dirCls + '">' + (dirCls === "is-in" ? "+" : "−") + '</span>'
-          : "";
-        return (
-          '<button type="button" class="filter-pill ' + dirCls + (logFilter === def.key ? " active" : "") + '" data-action="filter-pool-logs" data-filter="' + escapeHtml(def.key) + '">' +
-            signHtml + escapeHtml(def.label) +
-          '</button>'
-        );
-      }
-
-      var allTypeLabel = flowDir === "in" ? "全部收入" : (flowDir === "out" ? "全部支出" : "全部类型");
-      var subPillsHtml =
-        '<button type="button" class="filter-pill ' + (flowDir === "in" ? "is-in " : (flowDir === "out" ? "is-out " : "")) + (logFilter === "all" ? "active" : "") + '" data-action="filter-pool-logs" data-filter="all">' +
-          escapeHtml(allTypeLabel) +
-        '</button>';
-
-      if (flowDir === "in") {
-        subPillsHtml += POOL_LEDGER_INCOME_DEFS.map(function (d) { return buildSubTypePill(d, "is-in", false); }).join("");
-      } else if (flowDir === "out") {
-        subPillsHtml += POOL_LEDGER_EXPENSE_DEFS.map(function (d) { return buildSubTypePill(d, "is-out", false); }).join("");
-      } else {
-        subPillsHtml +=
-          POOL_LEDGER_INCOME_DEFS.map(function (d) { return buildSubTypePill(d, "is-in", true); }).join("") +
-          '<span class="filter-divider" aria-hidden="true"></span>' +
-          POOL_LEDGER_EXPENSE_DEFS.map(function (d) { return buildSubTypePill(d, "is-out", true); }).join("");
-      }
-
-      var filteredLogs = logs.filter(function (l) {
-        var d = Number(l.deltaTokens) || 0;
-        if (flowDir === "in" && d <= 0) return false;
-        if (flowDir === "out" && d >= 0) return false;
-        if (logFilter !== "all" && l.type !== logFilter) return false;
-        return true;
-      });
-
-      var filteredInSum = 0;
-      var filteredInCount = 0;
-      var filteredOutSum = 0;
-      var filteredOutCount = 0;
-      filteredLogs.forEach(function (l) {
-        var d = Number(l.deltaTokens) || 0;
-        if (d > 0) {
-          filteredInSum += d;
-          filteredInCount += 1;
-        } else if (d < 0) {
-          filteredOutSum += Math.abs(d);
-          filteredOutCount += 1;
-        }
-      });
-      var filteredNet = filteredInSum - filteredOutSum;
-      var netCls = filteredNet > 0 ? "is-in" : (filteredNet < 0 ? "is-out" : "is-zero");
-      var netText = filteredNet > 0
-        ? ("+" + fmtNum(filteredNet))
-        : (filteredNet < 0 ? ("−" + fmtNum(Math.abs(filteredNet))) : "0");
-
-      var summaryBarHtml =
-        '<div class="pool-ledger-summary-bar">' +
-          '<div class="pool-summary-metrics">' +
-            '<div class="pool-summary-item is-in">' +
-              '<span class="pool-summary-label">当前筛选收入合计：</span>' +
-              '<span class="pool-summary-val mono">' + (filteredInSum > 0 ? ("+" + escapeHtml(fmtNum(filteredInSum))) : "0") + ' Token</span>' +
-              '<span class="pool-summary-count">（' + filteredInCount + ' 笔）</span>' +
-            '</div>' +
-            '<span class="pool-summary-sep" aria-hidden="true">|</span>' +
-            '<div class="pool-summary-item is-out">' +
-              '<span class="pool-summary-label">当前筛选支出合计：</span>' +
-              '<span class="pool-summary-val mono">' + (filteredOutSum > 0 ? ("−" + escapeHtml(fmtNum(filteredOutSum))) : "0") + ' Token</span>' +
-              '<span class="pool-summary-count">（' + filteredOutCount + ' 笔）</span>' +
-            '</div>' +
-          '</div>' +
-          '<div class="pool-summary-net ' + netCls + '">' +
-            '<span class="pool-summary-label">收支净变动：</span>' +
-            '<span class="pool-summary-val mono">' + escapeHtml(netText) + ' Token</span>' +
-            '<span class="pool-summary-count">（共 ' + filteredLogs.length + ' 笔）</span>' +
-          '</div>' +
-        '</div>';
-
-      var logRows = filteredLogs.length === 0
-        ? '<tr><td colspan="8"><div class="table-empty">当前筛选下暂无流水记录</div></td></tr>'
-        : filteredLogs.map(function (l) {
-            var lDelta = Number(l.deltaTokens) || 0;
-            var isIncome = lDelta > 0;
-            var dirBadgeHtml = isIncome
-              ? '<span class="flow-dir-pill is-in">↑ 收入</span>'
-              : '<span class="flow-dir-pill is-out">↓ 支出</span>';
-
-            var badgeCls = isIncome
-              ? ((l.type === "quota_refund" || l.type === "class_settle_reclaim") ? "is-income-refund" : "is-income-grant")
-              : "is-expense";
-
-            var deltaStr = isIncome
-              ? '<span class="mono fw-700 delta-plus">+' + escapeHtml(fmtNum(lDelta)) + '</span>'
-              : '<span class="mono fw-700 delta-minus">' + escapeHtml(fmtNum(lDelta)) + '</span>';
-
-            return (
-              '<tr>' +
-                '<td class="col-nowrap mono text-xs">' + escapeHtml(l.time) + '</td>' +
-                '<td class="col-status">' + dirBadgeHtml + '</td>' +
-                '<td class="col-status"><span class="status-pill ' + badgeCls + '">' + escapeHtml(POOL_LEDGER_TYPE_LABELS[l.type] || l.type) + '</span></td>' +
-                '<td class="col-nowrap">' + escapeHtml(l.className || "算力总池") + '</td>' +
-                '<td class="col-nowrap fw-500">' + escapeHtml(l.targetSummary) + '</td>' +
-                '<td class="col-nowrap">' + deltaStr + '</td>' +
-                '<td class="col-nowrap text-xs">' + escapeHtml(l.operator) + '</td>' +
-                '<td style="max-width:300px;"><span class="text-xs text-muted">' + escapeHtml(l.note) + '</span></td>' +
-              '</tr>'
-            );
-          }).join("");
-
-      contentHtml =
-        '<div class="pool-ledger-toolbar">' +
-          '<div class="pool-ledger-toolbar-top">' +
-            dirTabsHtml +
-            '<button type="button" class="btn btn-secondary btn-sm" data-action="export-ledger-csv">导出流水 CSV</button>' +
-          '</div>' +
-          '<div class="pool-ledger-toolbar-sub">' +
-            '<div class="filter-pills pool-type-pills">' + subPillsHtml + '</div>' +
-          '</div>' +
-        '</div>' +
-        summaryBarHtml +
-        '<div class="table-card">' +
-          '<div class="table-scroll">' +
-            '<table class="data-table pool-ledger-table">' +
-              '<thead>' +
-                '<tr>' +
-                  '<th>时间</th>' +
-                  '<th>收支方向</th>' +
-                  '<th>流水类型</th>' +
-                  '<th>所属班级 / 总池</th>' +
-                  '<th>涉及对象</th>' +
-                  '<th>总池变动 (Token)</th>' +
-                  '<th>操作人</th>' +
-                  '<th>备注说明</th>' +
-                '</tr>' +
-              '</thead>' +
-              '<tbody>' + logRows + '</tbody>' +
-            '</table>' +
-          '</div>' +
-        '</div>';
+      inlineSummaryHtml =
+        '<span class="pool-inline-summary-item is-in">收入 <strong class="mono">' +
+          (filteredInSum > 0 ? ("+" + escapeHtml(fmtNum(filteredInSum))) : "0") + '</strong></span>' +
+        '<span class="pool-inline-summary-sep" aria-hidden="true">|</span>' +
+        '<span class="pool-inline-summary-item is-out">支出 <strong class="mono">' +
+          (filteredOutSum > 0 ? ("−" + escapeHtml(fmtNum(filteredOutSum))) : "0") + '</strong></span>';
     }
+
+    var dirTabsHtml =
+      '<div class="pool-flow-dir-tabs" role="tablist" aria-label="收支方向筛选">' +
+        '<button type="button" class="pool-flow-dir-btn ' + (flowDir === "all" ? "active" : "") + '" data-action="filter-pool-dir" data-dir="all">' +
+          '全部 <span class="pool-flow-dir-count mono">(' + logs.length + ')</span>' +
+        '</button>' +
+        '<button type="button" class="pool-flow-dir-btn is-in ' + (flowDir === "in" ? "active" : "") + '" data-action="filter-pool-dir" data-dir="in">' +
+          '收入 <span class="pool-dir-sign">+</span> <span class="pool-flow-dir-count mono">(' + inTotalCount + ')</span>' +
+        '</button>' +
+        '<button type="button" class="pool-flow-dir-btn is-out ' + (flowDir === "out" ? "active" : "") + '" data-action="filter-pool-dir" data-dir="out">' +
+          '支出 <span class="pool-dir-sign">−</span> <span class="pool-flow-dir-count mono">(' + outTotalCount + ')</span>' +
+        '</button>' +
+      '</div>';
+
+    var pendingBannerHtml = pendingApps.length > 0
+      ? '<div class="pool-pending-banner">' +
+          '<div class="pool-pending-banner-text">' +
+            '<span class="pool-pending-dot" aria-hidden="true"></span>' +
+            '<span>您有 <strong class="mono">' + pendingApps.length + '</strong> 笔总池扩容申请（合计 <strong class="mono">+' + escapeHtml(fmtNum(pendingTokensSum)) + ' Token</strong>）正在等待平台审批</span>' +
+          '</div>' +
+          '<button type="button" class="pool-pending-banner-link" data-action="open-quota-applications">查看申请记录 →</button>' +
+        '</div>'
+      : "";
+
+    var logRows = filteredLogs.length === 0
+      ? '<tr><td colspan="8"><div class="table-empty">当前筛选下暂无流水记录</div></td></tr>'
+      : filteredLogs.map(function (l) {
+          var lDelta = Number(l.deltaTokens) || 0;
+          var isIncome = lDelta > 0;
+          var dirBadgeHtml = isIncome
+            ? '<span class="flow-dir-pill is-in">↑ 收入</span>'
+            : '<span class="flow-dir-pill is-out">↓ 支出</span>';
+
+          var badgeCls = isIncome
+            ? ((l.type === "quota_refund" || l.type === "class_settle_reclaim") ? "is-income-refund" : "is-income-grant")
+            : "is-expense";
+
+          var deltaStr = isIncome
+            ? '<span class="mono fw-700 delta-plus">+' + escapeHtml(fmtNum(lDelta)) + '</span>'
+            : '<span class="mono fw-700 delta-minus">' + escapeHtml(fmtNum(lDelta)) + '</span>';
+
+          return (
+            '<tr>' +
+              '<td class="col-nowrap mono text-xs">' + escapeHtml(l.time) + '</td>' +
+              '<td class="col-status">' + dirBadgeHtml + '</td>' +
+              '<td class="col-status"><span class="status-pill ' + badgeCls + '">' + escapeHtml(POOL_LEDGER_TYPE_LABELS[l.type] || l.type) + '</span></td>' +
+              '<td class="col-nowrap">' + escapeHtml(l.className || "算力总池") + '</td>' +
+              '<td class="col-nowrap fw-500">' + escapeHtml(l.targetSummary) + '</td>' +
+              '<td class="col-nowrap">' + deltaStr + '</td>' +
+              '<td class="col-nowrap text-xs">' + escapeHtml(l.operator) + '</td>' +
+              '<td style="max-width:300px;"><span class="text-xs text-muted">' + escapeHtml(l.note) + '</span></td>' +
+            '</tr>'
+          );
+        }).join("");
+
+    var ledgerContentHtml =
+      '<div class="pool-ledger-single-toolbar">' +
+        dirTabsHtml +
+        '<div class="pool-ledger-toolbar-right">' +
+          '<div class="pool-inline-summary">' + inlineSummaryHtml + '</div>' +
+          '<button type="button" class="btn btn-secondary btn-sm" data-action="export-ledger-csv">导出 CSV</button>' +
+        '</div>' +
+      '</div>' +
+      '<div class="table-card">' +
+        '<div class="table-scroll">' +
+          '<table class="data-table pool-ledger-table">' +
+            '<thead>' +
+              '<tr>' +
+                '<th>时间</th>' +
+                '<th>收支方向</th>' +
+                '<th>流水类型</th>' +
+                '<th>所属班级 / 总池</th>' +
+                '<th>涉及对象</th>' +
+                '<th>总池变动 (Token)</th>' +
+                '<th>操作人</th>' +
+                '<th>备注说明</th>' +
+              '</tr>' +
+            '</thead>' +
+            '<tbody>' + logRows + '</tbody>' +
+          '</table>' +
+        '</div>' +
+      '</div>';
+
+    var historyBtnHtml =
+      '<button type="button" class="btn btn-secondary" data-action="open-quota-applications">' +
+        (pendingApps.length > 0 ? '<span class="btn-pending-dot" aria-hidden="true"></span>' : '') +
+        '扩容申请记录 <span class="mono">(' + apps.length + ')</span>' +
+      '</button>';
 
     return (
       '<div class="page-header">' +
@@ -2764,6 +2716,7 @@
         '</div>' +
         '<div class="page-actions">' +
           '<button type="button" class="btn btn-secondary" data-action="refresh-teacher-pool">↻ 刷新实时数据</button>' +
+          historyBtnHtml +
           '<button type="button" class="btn btn-primary" data-action="open-apply-quota">＋ 申请总池扩容</button>' +
         '</div>' +
       '</div>' +
@@ -2792,11 +2745,8 @@
           '<span class="pool-eq-sub">' + stats.archivedClasses.length + ' 个已结课班未用余量已收回</span>' +
         '</div>' +
       '</div>' +
-      '<div class="subtab-bar">' +
-        '<button type="button" class="subtab-btn ' + (state.poolTab === "logs" ? "active" : "") + '" data-action="switch-pool-tab" data-tab="logs">总池收支流水 <span class="mono">(' + logs.length + ')</span></button>' +
-        '<button type="button" class="subtab-btn ' + (state.poolTab === "applications" ? "active" : "") + '" data-action="switch-pool-tab" data-tab="applications">扩容申请记录 <span class="mono">(' + apps.length + ')</span></button>' +
-      '</div>' +
-      contentHtml
+      pendingBannerHtml +
+      ledgerContentHtml
     );
   }
 
@@ -3715,10 +3665,27 @@
       footerHtml =
         '<button type="button" class="btn btn-secondary" data-action="close-modal">取消</button>' +
         '<button type="submit" form="modal-create-class-form" class="btn btn-primary">立即建班并进入管理</button>';
+    } else if (m.type === "quota-applications") {
+      var qaAllowSelfApprove = IS_PROTO_DEBUG ? true : !!cfg.allowDemoSelfApprove;
+      var qaApps = getTeacherQuotaApplications(state.currentTeacherId);
+      title = "扩容申请记录 (" + qaApps.length + ")";
+      sizeCls = "modal-lg";
+      bodyHtml = renderQuotaApplicationsTableHtml(qaApps, qaAllowSelfApprove, false);
+      footerHtml =
+        '<button type="button" class="btn btn-secondary" data-action="close-modal">关闭</button>' +
+        '<button type="button" class="btn btn-primary" data-action="open-apply-quota">＋ 发起新申请</button>';
     } else if (m.type === "apply-quota") {
       title = "申请总池扩容";
       sizeCls = "modal-md";
       var reqVal = m.requestedTokens || 100000000;
+      var aqAllowSelfApprove = IS_PROTO_DEBUG ? true : !!cfg.allowDemoSelfApprove;
+      var aqApps = getTeacherQuotaApplications(state.currentTeacherId);
+      var aqHistoryHtml = aqApps.length > 0
+        ? '<div class="modal-history-section">' +
+            '<div class="modal-history-title">历史扩容申请记录 <span class="mono">(' + aqApps.length + ')</span></div>' +
+            renderQuotaApplicationsTableHtml(aqApps, aqAllowSelfApprove, true) +
+          '</div>'
+        : "";
       bodyHtml =
         '<form id="modal-apply-quota-form" novalidate data-action="submit-apply-quota">' +
           '<div class="form-field">' +
@@ -3737,7 +3704,8 @@
             '<textarea class="form-textarea" id="aq-reason" rows="3" placeholder="例如：本学期承担软件工程与程序设计基础两门实验课教学算力需求" required>' + escapeHtml(m.reason || "") + '</textarea>' +
           '</div>' +
           '<div class="form-error hidden" id="aq-error"></div>' +
-        '</form>';
+        '</form>' +
+        aqHistoryHtml;
       footerHtml =
         '<button type="button" class="btn btn-secondary" data-action="close-modal">取消</button>' +
         '<button type="submit" form="modal-apply-quota-form" class="btn btn-primary">提交总池扩容申请</button>';
@@ -4866,6 +4834,12 @@
       return;
     }
 
+    if (action === "open-quota-applications") {
+      state.modal = { type: "quota-applications" };
+      renderModal();
+      return;
+    }
+
     if (action === "open-apply-quota") {
       state.modal = { type: "apply-quota", requestedTokens: 100000000 };
       renderModal();
@@ -5209,24 +5183,8 @@
       return;
     }
 
-    if (action === "switch-pool-tab") {
-      state.poolTab = actionEl.getAttribute("data-tab");
-      renderApp();
-      return;
-    }
-
     if (action === "filter-pool-dir") {
-      var nextDir = actionEl.getAttribute("data-dir") || "all";
-      state.poolFlowDir = nextDir;
-      if (!isPoolLogAllowedForDir(nextDir, state.poolLogFilter)) {
-        state.poolLogFilter = "all";
-      }
-      renderApp();
-      return;
-    }
-
-    if (action === "filter-pool-logs") {
-      state.poolLogFilter = actionEl.getAttribute("data-filter") || "all";
+      state.poolFlowDir = actionEl.getAttribute("data-dir") || "all";
       renderApp();
       return;
     }
@@ -5978,7 +5936,6 @@
         }).then(function () {
           state.modal = null;
           state.teacherNav = "pool";
-          state.poolTab = "applications";
           return loadTeacherBootstrap();
         }).then(function () {
           showToast(
@@ -6007,7 +5964,6 @@
       });
       state.modal = null;
       state.teacherNav = "pool";
-      state.poolTab = "applications";
       showToast("总池扩容申请已提交（+" + fmtNum(aqTokens) + " Token），可点击「模拟平台审批通过入账」", "success");
       renderApp();
       return;
@@ -6801,6 +6757,14 @@
     var el = e.target.closest("[data-action]");
     if (!el) return;
     if (el.tagName === "FORM" || el.tagName === "INPUT" || el.tagName === "SELECT") return;
+    handleActionClick(el, e);
+  });
+
+  document.addEventListener("keydown", function (e) {
+    if (e.key !== "Enter" && e.key !== " ") return;
+    var el = e.target && e.target.closest ? e.target.closest("[data-action][role=\"button\"]") : null;
+    if (!el || e.target !== el) return;
+    e.preventDefault();
     handleActionClick(el, e);
   });
 
