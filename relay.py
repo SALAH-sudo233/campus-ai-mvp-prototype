@@ -22,7 +22,10 @@ from identity import normalize_identity
 
 KEY_PREFIX = "campus:"
 NEWAPI_CHANNEL = "ch-newapi"
-DEFAULT_ALLOWED_MODELS = "deepseek-flash,deepseek-v4-pro"
+DEFAULT_ALLOWED_MODELS = (
+    "deepseek-flash,deepseek-v4-pro,deepseek-v4.1-flash-1214,"
+    "deepseek-v4.1-flash-1017,glm-5.4,glm-5.3,glm-5.3-flash"
+)
 BACKOFF_SECONDS = (30, 120, 600, 3600, 21600)
 MAX_ATTEMPTS = len(BACKOFF_SECONDS) + 1
 CREATING_LEASE_SECONDS = 60

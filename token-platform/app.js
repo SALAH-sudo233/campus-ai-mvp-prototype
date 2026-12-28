@@ -33,7 +33,15 @@
     configError: "",
     config: {
       relayBaseUrl: "",
-      allowedModels: ["deepseek-flash", "deepseek-v4-pro"],
+      allowedModels: [
+        "deepseek-flash",
+        "deepseek-v4-pro",
+        "deepseek-v4.1-flash-1214",
+        "deepseek-v4.1-flash-1017",
+        "glm-5.4",
+        "glm-5.3",
+        "glm-5.3-flash"
+      ],
       defaultTrialQuota: 5000000,
       requireTeacherInviteCode: false,
       allowDemoSelfApprove: false,
@@ -475,24 +483,73 @@
   /* ========================================================================
      真实接口数据标准化映射
      ======================================================================== */
+  var DEFAULT_SUPPORTED_MODEL_IDS = [
+    "deepseek-flash",
+    "deepseek-v4-pro",
+    "deepseek-v4.1-flash-1214",
+    "deepseek-v4.1-flash-1017",
+    "glm-5.4",
+    "glm-5.3",
+    "glm-5.3-flash"
+  ];
+
+  var MODEL_META_MAP = {
+    "deepseek-flash": {
+      id: "deepseek-flash",
+      short: "DeepSeek-V4.1-Flash",
+      label: "DeepSeek-V4.1-Flash（日常编码 / 实验主力）"
+    },
+    "deepseek-v4-pro": {
+      id: "deepseek-v4-pro",
+      short: "DeepSeek-V4-Pro",
+      label: "DeepSeek-V4-Pro（复杂算法 / 深度推理）"
+    },
+    "deepseek-v4.1-flash-1214": {
+      id: "deepseek-v4.1-flash-1214",
+      short: "DeepSeek-V4.1-Flash (1214)",
+      label: "DeepSeek-V4.1-Flash-1214（1214 快照）"
+    },
+    "deepseek-v4.1-flash-1017": {
+      id: "deepseek-v4.1-flash-1017",
+      short: "DeepSeek-V4.1-Flash (1017)",
+      label: "DeepSeek-V4.1-Flash-1017（1017 快照）"
+    },
+    "glm-5.4": {
+      id: "glm-5.4",
+      short: "GLM-5.4",
+      label: "GLM-5.4（智谱旗舰）"
+    },
+    "glm-5.3": {
+      id: "glm-5.3",
+      short: "GLM-5.3",
+      label: "GLM-5.3（智谱通用主力）"
+    },
+    "glm-5.3-flash": {
+      id: "glm-5.3-flash",
+      short: "GLM-5.3-Flash",
+      label: "GLM-5.3-Flash（智谱极速轻量）"
+    },
+    "deepseek-chat": {
+      id: "deepseek-chat",
+      short: "DeepSeek-V4.1-Flash (deepseek-chat)",
+      label: "DeepSeek-V4.1-Flash (deepseek-chat)"
+    },
+    "deepseek-reasoner": {
+      id: "deepseek-reasoner",
+      short: "DeepSeek-V4-Pro (deepseek-reasoner)",
+      label: "DeepSeek-V4-Pro (deepseek-reasoner)"
+    }
+  };
+
   function getModelMeta(modelId) {
-    if (modelId === "deepseek-flash") {
-      return { id: "deepseek-flash", label: "DeepSeek-V4.1-Flash（日常编码 / 实验主力）", short: "DeepSeek-V4.1-Flash" };
-    }
-    if (modelId === "deepseek-v4-pro") {
-      return { id: "deepseek-v4-pro", label: "DeepSeek-V4-Pro（复杂算法 / 深度推理）", short: "DeepSeek-V4-Pro" };
-    }
-    if (modelId === "deepseek-chat") {
-      return { id: "deepseek-chat", label: "DeepSeek-V4.1-Flash (deepseek-chat)", short: "DeepSeek-V4.1-Flash (deepseek-chat)" };
-    }
-    if (modelId === "deepseek-reasoner") {
-      return { id: "deepseek-reasoner", label: "DeepSeek-V4-Pro (deepseek-reasoner)", short: "DeepSeek-V4-Pro (deepseek-reasoner)" };
+    if (MODEL_META_MAP[modelId]) {
+      return MODEL_META_MAP[modelId];
     }
     return { id: String(modelId || ""), label: String(modelId || ""), short: String(modelId || "") };
   }
 
   function normalizeAllowedModels(list) {
-    var raw = Array.isArray(list) && list.length ? list : ["deepseek-flash", "deepseek-v4-pro"];
+    var raw = Array.isArray(list) && list.length ? list : DEFAULT_SUPPORTED_MODEL_IDS;
     return raw.map(function (item) {
       if (item && typeof item === "object") {
         var mid = item.id || item.model || "";
@@ -713,7 +770,7 @@
     return tpRequest("/api/tp/v1/config", { auth: false }).then(function (res) {
       realState.config = {
         relayBaseUrl: res.relayBaseUrl || "",
-        allowedModels: Array.isArray(res.allowedModels) && res.allowedModels.length ? res.allowedModels : ["deepseek-flash", "deepseek-v4-pro"],
+        allowedModels: Array.isArray(res.allowedModels) && res.allowedModels.length ? res.allowedModels : DEFAULT_SUPPORTED_MODEL_IDS.slice(),
         defaultTrialQuota: res.defaultTrialQuota !== undefined ? Number(res.defaultTrialQuota) : 5000000,
         requireTeacherInviteCode: !!res.requireTeacherInviteCode,
         allowDemoSelfApprove: !!res.allowDemoSelfApprove,
@@ -2246,15 +2303,35 @@
 
   function renderModelDistributionItems(modelUsage, allowedModels) {
     var usage = normalizeModelUsage(modelUsage);
+    var supportedIds = getSupportedModelIds();
+    var allowedSet = {};
+    (allowedModels || []).forEach(function (id) {
+      if (id) allowedSet[id] = true;
+    });
+
     var modelOrder = [];
     var seen = {};
-    getSupportedModelIds().concat(allowedModels || []).concat(Object.keys(usage)).forEach(function (id) {
-      if (id && !seen[id]) {
-        seen[id] = true;
-        modelOrder.push(id);
-      }
+    supportedIds.concat(allowedModels || []).concat(Object.keys(usage)).forEach(function (id) {
+      if (!id || seen[id]) return;
+      var val = Number(usage[id]) || 0;
+      if (!allowedSet[id] && val <= 0) return;
+      seen[id] = true;
+      modelOrder.push(id);
     });
     if (modelOrder.length === 0) modelOrder = ["deepseek-flash", "deepseek-v4-pro"];
+
+    var standardRank = {};
+    supportedIds.forEach(function (id, idx) {
+      standardRank[id] = idx;
+    });
+    modelOrder.sort(function (a, b) {
+      var va = Number(usage[a]) || 0;
+      var vb = Number(usage[b]) || 0;
+      if (vb !== va) return vb - va;
+      var ra = standardRank[a] !== undefined ? standardRank[a] : 999;
+      var rb = standardRank[b] !== undefined ? standardRank[b] : 999;
+      return ra - rb;
+    });
 
     var totalUsed = 0;
     modelOrder.forEach(function (id) {
@@ -2264,7 +2341,14 @@
     var itemsHtml = modelOrder.map(function (id) {
       var val = Number(usage[id]) || 0;
       var pct = clampPct(val, totalUsed);
-      var fillCls = id === "deepseek-v4-pro" ? " is-r1" : "";
+      var fillCls = "";
+      if (id.indexOf("glm-") === 0) {
+        fillCls = " is-glm";
+      } else if (id === "deepseek-v4-pro" || id === "deepseek-reasoner") {
+        fillCls = " is-r1";
+      } else if (id.indexOf("1214") >= 0 || id.indexOf("1017") >= 0) {
+        fillCls = " is-snapshot";
+      }
       return (
         '<div class="model-dist-item">' +
           '<div class="model-dist-top"><span class="fw-600">' + escapeHtml(getModelShort(id)) + '</span><span class="mono">' + escapeHtml(fmtNum(val)) + ' (' + pct + '%)</span></div>' +
@@ -2387,16 +2471,21 @@
           '</div>' +
           '<form class="guardrail-body" data-action="save-guardrails" data-class-id="' + escapeHtml(cls.id) + '">' +
             '<div class="guardrail-row">' +
-              '<div class="guardrail-label"><span>本课可用模型白名单</span></div>' +
-              supportedModels.map(function (m) {
-                var checked = (cls.allowedModels || []).indexOf(m.id) >= 0 ? " checked" : "";
-                return (
-                  '<label class="checkbox-label">' +
-                    '<input type="checkbox" class="guard-model-cb" value="' + escapeHtml(m.id) + '"' + checked + disabledAttr + '>' +
-                    '<span>' + escapeHtml(m.label) + '</span>' +
-                  '</label>'
-                );
-              }).join("") +
+              '<div class="guardrail-label"><span>本课可用模型白名单</span><span class="mono text-xs text-muted">已选 ' + (cls.allowedModels || []).length + ' / ' + supportedModels.length + '</span></div>' +
+              '<div class="model-checkbox-grid is-compact">' +
+                supportedModels.map(function (m) {
+                  var checked = (cls.allowedModels || []).indexOf(m.id) >= 0 ? " checked" : "";
+                  return (
+                    '<label class="checkbox-label model-checkbox-chip">' +
+                      '<input type="checkbox" class="guard-model-cb" value="' + escapeHtml(m.id) + '"' + checked + disabledAttr + '>' +
+                      '<span class="model-checkbox-text">' +
+                        '<span class="model-checkbox-name">' + escapeHtml(m.short) + '</span>' +
+                        '<span class="model-checkbox-id mono">' + escapeHtml(m.id) + '</span>' +
+                      '</span>' +
+                    '</label>'
+                  );
+                }).join("") +
+              '</div>' +
             '</div>' +
             '<div class="guardrail-row">' +
               '<div class="guardrail-label"><span>低余量预警阈值</span><span class="mono text-xs">' + escapeHtml(cls.lowBalanceWarnPct || 15) + '%</span></div>' +
@@ -3219,7 +3308,14 @@
   function buildCourseSnippets(cls, baseUrl, keyStr) {
     var models = (cls.allowedModels && cls.allowedModels.length) ? cls.allowedModels : ["deepseek-flash"];
     var primaryModel = models.indexOf("deepseek-flash") >= 0 ? "deepseek-flash" : models[0];
-    var reasoningModel = models.indexOf("deepseek-v4-pro") >= 0 ? "deepseek-v4-pro" : primaryModel;
+    var reasoningModel = primaryModel;
+    var reasoningPriority = ["deepseek-v4-pro", "glm-5.4", "glm-5.3"];
+    for (var ri = 0; ri < reasoningPriority.length; ri++) {
+      if (models.indexOf(reasoningPriority[ri]) >= 0) {
+        reasoningModel = reasoningPriority[ri];
+        break;
+      }
+    }
     var urls = resolveCourseGatewayUrls(baseUrl);
     var openAiBaseUrl = urls.openAiBaseUrl;
     var rootBaseUrl = urls.rootBaseUrl;
@@ -3653,9 +3749,12 @@
       var ccModelsHtml = ccModels.map(function (mod) {
         var checked = ccSelectedModels.indexOf(mod.id) >= 0 ? " checked" : "";
         return (
-          '<label class="checkbox-label">' +
+          '<label class="checkbox-label model-checkbox-chip">' +
             '<input type="checkbox" class="cc-model-cb" value="' + escapeHtml(mod.id) + '"' + checked + '>' +
-            '<span>' + escapeHtml(mod.short + " (" + mod.id + ")") + '</span>' +
+            '<span class="model-checkbox-text">' +
+              '<span class="model-checkbox-name">' + escapeHtml(mod.short) + '</span>' +
+              '<span class="model-checkbox-id mono">' + escapeHtml(mod.id) + '</span>' +
+            '</span>' +
           '</label>'
         );
       }).join("");
@@ -3688,7 +3787,7 @@
           '</div>' +
           '<div class="form-field" style="margin-top:4px;">' +
             '<label class="form-label">允许调用模型<span class="required-mark">*</span></label>' +
-            '<div class="flex-row flex-wrap" style="gap:14px;">' + ccModelsHtml + '</div>' +
+            '<div class="model-checkbox-grid">' + ccModelsHtml + '</div>' +
           '</div>' +
           '<div class="quota-ref-hint">' + formatHintHtml(cfg.quotaRefHint || "") + '</div>' +
           '<div class="form-error hidden" id="cc-error" style="margin-top:10px;"></div>' +

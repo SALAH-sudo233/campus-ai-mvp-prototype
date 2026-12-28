@@ -31,7 +31,15 @@ except ImportError:
 
 
 CLAIM_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
-SUPPORTED_MODELS = ("deepseek-flash", "deepseek-v4-pro")
+SUPPORTED_MODELS = (
+    "deepseek-flash",
+    "deepseek-v4-pro",
+    "deepseek-v4.1-flash-1214",
+    "deepseek-v4.1-flash-1017",
+    "glm-5.4",
+    "glm-5.3",
+    "glm-5.3-flash",
+)
 LEGACY_MODEL_ALIASES = {
     "deepseek-chat": "deepseek-flash",
     "deepseek-reasoner": "deepseek-v4-pro",

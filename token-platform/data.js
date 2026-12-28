@@ -1256,7 +1256,12 @@
       quotaRefHint: "经验参考：基础编程实验课约 70 万 Token/人/学期，软件工程或综合课设约 1,000 万 Token/人/学期。",
       supportedModels: [
         { id: "deepseek-flash", label: "DeepSeek-V4.1-Flash（日常编码 / 实验主力）", badge: "主力对话" },
-        { id: "deepseek-v4-pro", label: "DeepSeek-V4-Pro（复杂算法 / 深度推理）", badge: "深度推理" }
+        { id: "deepseek-v4-pro", label: "DeepSeek-V4-Pro（复杂算法 / 深度推理）", badge: "深度推理" },
+        { id: "deepseek-v4.1-flash-1214", label: "DeepSeek-V4.1-Flash-1214（1214 快照）", badge: "历史快照" },
+        { id: "deepseek-v4.1-flash-1017", label: "DeepSeek-V4.1-Flash-1017（1017 快照）", badge: "历史快照" },
+        { id: "glm-5.4", label: "GLM-5.4（智谱旗舰）", badge: "智谱旗舰" },
+        { id: "glm-5.3", label: "GLM-5.3（智谱通用主力）", badge: "智谱主力" },
+        { id: "glm-5.3-flash", label: "GLM-5.3-Flash（智谱极速轻量）", badge: "极速轻量" }
       ]
     },
 

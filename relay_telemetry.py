@@ -9,7 +9,12 @@ import sqlite3
 import threading
 import time
 
+import config
 import relay
+
+
+def _default_model_ids():
+    return [m["id"] for m in getattr(config, "V1_ALLOWED_MODELS", ())] or ["deepseek-flash", "deepseek-v4-pro"]
 
 
 TELEMETRY_STATEMENTS = [
@@ -798,8 +803,8 @@ def get_course_member_telemetry(relay_db, owner_ref, now=None, recent_limit=30):
             bucket["calls"] += 1
 
     model_usage = {
-        "deepseek-flash": {"tokens": 0, "calls": 0, "sharePct": 0.0},
-        "deepseek-v4-pro": {"tokens": 0, "calls": 0, "sharePct": 0.0},
+        m: {"tokens": 0, "calls": 0, "sharePct": 0.0}
+        for m in _default_model_ids()
     }
     for mr in model_rows:
         mname = str(mr["model"] or "").strip()
@@ -901,10 +906,7 @@ def get_class_telemetry(relay_db, owner_refs, now=None):
         {"date": label, "prompt": 0, "completion": 0, "total": 0, "activeStudents": 0, "calls": 0}
         for label in day_labels
     ]
-    class_model_usage = {
-        "deepseek-flash": 0,
-        "deepseek-v4-pro": 0,
-    }
+    class_model_usage = {m: 0 for m in _default_model_ids()}
 
     if not refs:
         return {

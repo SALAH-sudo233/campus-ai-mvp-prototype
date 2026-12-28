@@ -1491,6 +1491,64 @@ class TpPlatformTests(unittest.TestCase):
             app_server.Handler.do_GET(fake_handler)
             fake_handler._send.assert_called_once_with(404, {"error": "not found"})
 
+    def test_seven_models_create_guardrails_and_relay_sync(self):
+        expected_seven = [
+            "deepseek-flash",
+            "deepseek-v4-pro",
+            "deepseek-v4.1-flash-1214",
+            "deepseek-v4.1-flash-1017",
+            "glm-5.4",
+            "glm-5.3",
+            "glm-5.3-flash",
+        ]
+        with DemoServer(env_overrides={"NEW_API_HARD_QUOTA": "1"}) as server:
+            code, cfg = server.get("/api/tp/v1/config")
+            self.assertEqual(code, 200, cfg)
+            self.assertEqual(cfg["allowedModels"], expected_seven)
+
+            _, reg_t = server.post("/api/tp/v1/teacher/register", {
+                "name": "林老师", "title": "教授", "school": "华中科技大学",
+                "email": "lin.models@hust.edu.cn", "password": "pass1234",
+            })
+            t_tok = reg_t["token"]
+            chosen_create = ["deepseek-v4.1-flash-1214", "glm-5.4", "glm-5.3-flash"]
+            code, cls_res = server.post("/api/tp/v1/teacher/classes", {
+                "courseName": "多模型工程实训", "className": "LLM-01",
+                "suggestedPerStudent": 500000, "allowedModels": chosen_create,
+            }, token=t_tok)
+            self.assertEqual(code, 201, cls_res)
+            self.assertEqual(cls_res["cls"]["allowedModels"], chosen_create)
+            cid, ccode = cls_res["cls"]["id"], cls_res["cls"]["claimCode"]
+
+            _, imp = server.post(f"/api/tp/v1/teacher/classes/{cid}/roster/import", {
+                "rawText": "stu.m7@hust.edu.cn,马七", "mode": "allocate", "perStudentQuota": 500000,
+            }, token=t_tok)
+            self.assertEqual(imp["importedCount"], 1)
+            _, s_reg = server.post("/api/tp/v1/student/register", {
+                "name": "马七", "school": "华中科技大学",
+                "email": "stu.m7@hust.edu.cn", "password": "pass1234",
+            })
+            code, cl = server.post("/api/tp/v1/student/claim", {"claimCode": ccode}, token=s_reg["token"])
+            self.assertEqual(code, 200, cl)
+
+            ref = tp_service.course_owner_ref_of(cid, "stu.m7@hust.edu.cn")
+            with server.connect("relay") as rconn:
+                pid = int(rconn.execute(
+                    "SELECT provider_token_id FROM relay_keys WHERE owner_ref = ? AND state = 'active'", (ref,)
+                ).fetchone()[0])
+            with server.new_api.lock:
+                self.assertEqual(server.new_api.tokens[pid]["model_limits"], ",".join(chosen_create))
+
+            # 更新班级配置为另外一组新增模型 -> 同步到 Relay 令牌 model_limits
+            chosen_update = ["deepseek-v4.1-flash-1017", "glm-5.3", "glm-5.4"]
+            code, g_res = server.put(f"/api/tp/v1/teacher/classes/{cid}/guardrails", {
+                "lowBalanceWarnPct": 20, "allowedModels": chosen_update,
+            }, token=t_tok)
+            self.assertEqual(code, 200, g_res)
+            self.assertEqual(g_res["cls"]["allowedModels"], chosen_update)
+            with server.new_api.lock:
+                self.assertEqual(server.new_api.tokens[pid]["model_limits"], ",".join(chosen_update))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -577,18 +577,30 @@ class TpRelayTests(unittest.TestCase):
             self.assertTrue({"initial_base", "settle_reclaim"}.issubset({x["entryType"] for x in md3["quotaLogs"]}))
 
     def test_legacy_model_aliases_fold_cleanly(self):
+        expected_all = [
+            "deepseek-flash",
+            "deepseek-v4-pro",
+            "deepseek-v4.1-flash-1214",
+            "deepseek-v4.1-flash-1017",
+            "glm-5.4",
+            "glm-5.3",
+            "glm-5.3-flash",
+        ]
         self.assertEqual(
             tp_service._parse_allowed_models_json('["deepseek-chat", "deepseek-flash", "deepseek-reasoner"]'),
             ["deepseek-flash", "deepseek-v4-pro"],
         )
-        self.assertEqual(tp_service._parse_allowed_models_json("[]"), ["deepseek-flash", "deepseek-v4-pro"])
+        self.assertEqual(tp_service._parse_allowed_models_json("[]"), expected_all)
+        expected_usage = {m: 0 for m in expected_all}
+        expected_usage["deepseek-flash"] = 2000
+        expected_usage["deepseek-v4-pro"] = 450
         self.assertEqual(
             tp_service._normalize_model_usage({
                 "deepseek-chat": {"tokens": 1200, "calls": 3},
                 "deepseek-flash": {"tokens": 800, "calls": 2},
                 "deepseek-reasoner": 450,
             }),
-            {"deepseek-flash": 2000, "deepseek-v4-pro": 450},
+            expected_usage,
         )
         with self.assertRaises(ValueError):
             tp_service._normalize_models(["deepseek-chat"])
@@ -867,6 +879,52 @@ class TpRelayTests(unittest.TestCase):
                 c3, b3 = tp_service.classify_relay_401(db_fn, relay_db, "sk-portal-empty", "/v1/chat/completions")
                 self.assertEqual(c3, 402, b3)
                 self.assertEqual(b3["error"]["code"], "insufficient_quota")
+
+    def test_seven_models_relay_sync_and_telemetry_aggregation(self):
+        new_five = [
+            "deepseek-v4.1-flash-1214",
+            "deepseek-v4.1-flash-1017",
+            "glm-5.4",
+            "glm-5.3",
+            "glm-5.3-flash",
+        ]
+        all_seven = ["deepseek-flash", "deepseek-v4-pro"] + new_five
+        with FakeNewApi() as fake, tempfile.TemporaryDirectory() as tmp, hard_quota_env(
+            fake,
+            NEW_API_ALLOWED_MODELS=",".join(all_seven),
+        ):
+            relay_db = os.path.join(tmp, "relay.sqlite")
+            relay.init(relay_db)
+            relay_telemetry.init_telemetry(relay_db)
+            owner = "tpk_7models_s1"
+
+            issued = relay.issue_key(relay_db, owner, "r1", quota=500000, allowed_models=new_five)
+            self.assertEqual(issued["status"], "active")
+            tname = relay.token_name(owner, "r1")
+            self.assertEqual(fake.token_by_name(tname)["model_limits"], ",".join(new_five))
+
+            relay.update_owner_models(relay_db, owner, ["glm-5.4", "glm-5.3-flash", "deepseek-v4.1-flash-1017"])
+            self.assertEqual(
+                fake.token_by_name(tname)["model_limits"],
+                "glm-5.4,glm-5.3-flash,deepseek-v4.1-flash-1017",
+            )
+
+            now_ts = int(time.time())
+            for idx, mname in enumerate(new_five, start=1):
+                fake.add_log(
+                    tname, model_name=mname,
+                    prompt_tokens=100 * idx, completion_tokens=50 * idx, quota=150 * idx,
+                    created_at=now_ts + idx,
+                )
+            relay_telemetry.sync_once(relay_db)
+
+            mtel = relay_telemetry.get_course_member_telemetry(relay_db, owner, now=now_ts + 60)
+            ctel = relay_telemetry.get_class_telemetry(relay_db, [owner], now=now_ts + 60)
+            for idx, mname in enumerate(new_five, start=1):
+                self.assertEqual(mtel["model_usage"][mname]["tokens"], 150 * idx)
+                self.assertEqual(mtel["model_usage"][mname]["calls"], 1)
+                self.assertEqual(ctel["class_model_usage"][mname], 150 * idx)
+            self.assertEqual(set(ctel["class_model_usage"].keys()), set(all_seven))
 
 
 if __name__ == "__main__":

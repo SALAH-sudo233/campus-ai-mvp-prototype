@@ -537,7 +537,7 @@
         <div id="tokenGuestMask" class="hidden cpa-card p-10 text-center space-y-3 mt-4">
           <div class="w-12 h-12 rounded-full mx-auto flex items-center justify-center text-lg font-bold text-white" style="background:linear-gradient(135deg,#27254C 0%,#624AFF 100%);">✦</div>
           <h2 class="text-lg font-bold">登录后领取 1,000,000 免费 DeepSeek 算力</h2>
-          <p class="text-xs max-w-md mx-auto leading-relaxed" style="color:var(--muted);">使用试点学院教育邮箱验证码登录，白名单匹配自动开通个人专属 API Key，支持 DeepSeek-V4.1-Flash / DeepSeek-V4-Pro 接入 DeepSeek Harness、Cursor、Codex 与 Claude Code。</p>
+          <p class="text-xs max-w-md mx-auto leading-relaxed" style="color:var(--muted);">使用试点学院教育邮箱验证码登录，白名单匹配自动开通个人专属 API Key，支持 DeepSeek-V4.1-Flash / DeepSeek-V4-Pro / GLM-5.4 等 7 款模型接入 DeepSeek Harness、Cursor、Codex 与 Claude Code。</p>
           <div class="flex items-center justify-center gap-3 pt-3">
             <button type="button" onclick="setAppState('auth')" class="cpa-pill-btn px-5 py-2 text-xs font-semibold">去教育邮箱登录领 1.0M 算力 →</button>
             <button type="button" onclick="openAllSquare()" class="cpa-ghost-pill px-4 py-2 text-xs font-medium">继续逛逛作品广场</button>
@@ -672,10 +672,10 @@
               <div class="w-6 h-[3px] rounded-full bg-slate-300"></div>
               <div class="flex items-center gap-1 text-xs" style="color:var(--muted);">
                 <span>可用模型数</span>
-                <span id="kpiModelsTooltip" title="支持 DeepSeek-V4.1-Flash / DeepSeek-V4-Pro 统一网关调用" class="cursor-help opacity-70">ⓘ</span>
+                <span id="kpiModelsTooltip" title="支持 DeepSeek-V4.1-Flash / DeepSeek-V4-Pro / GLM-5.4 等 7 款模型统一网关调用" class="cursor-help opacity-70">ⓘ</span>
               </div>
-              <div id="kpiModelsCount" class="text-2xl font-bold mono">2</div>
-              <div id="kpiModelsSub" class="text-[11px] mono truncate" style="color:var(--muted);">deepseek-flash · deepseek-v4-pro</div>
+              <div id="kpiModelsCount" class="text-2xl font-bold mono">7</div>
+              <div id="kpiModelsSub" class="text-[11px] mono truncate" style="color:var(--muted);">deepseek-flash · deepseek-v4-pro · deepseek-v4.1-flash-1214 · deepseek-v4.1-flash-1017 · glm-5.4 · glm-5.3 · glm-5.3-flash</div>
             </div>
 
             <div class="cpa-card p-5 space-y-3">
@@ -1102,7 +1102,12 @@
       relayBaseUrl: 'http://14.103.80.52/v1',
       allowedModels: [
         { id: 'deepseek-flash', label: 'DeepSeek-V4.1-Flash (日常编码 / 实验主力)' },
-        { id: 'deepseek-v4-pro', label: 'DeepSeek-V4-Pro (深度思考 / 复杂推理)' }
+        { id: 'deepseek-v4-pro', label: 'DeepSeek-V4-Pro (深度思考 / 复杂推理)' },
+        { id: 'deepseek-v4.1-flash-1214', label: 'DeepSeek-V4.1-Flash-1214 (1214 快照)' },
+        { id: 'deepseek-v4.1-flash-1017', label: 'DeepSeek-V4.1-Flash-1017 (1017 快照)' },
+        { id: 'glm-5.4', label: 'GLM-5.4 (智谱旗舰)' },
+        { id: 'glm-5.3', label: 'GLM-5.3 (智谱通用主力)' },
+        { id: 'glm-5.3-flash', label: 'GLM-5.3-Flash (智谱极速轻量)' }
       ],
       colleges: [
         { orgId: 'org_hust_software', slug: 'hust-software', name: '华中科技大学软件学院', emailSuffix: '@hust.edu.cn', status: 'active' },
@@ -1141,8 +1146,13 @@
     function getAllowedModels() {
       const list = (overviewData && overviewData.allowedModels) || (portalConfig && portalConfig.allowedModels) || [];
       return Array.isArray(list) && list.length ? list : [
-        { id: 'deepseek-flash', label: 'DeepSeek-V4.1-Flash' },
-        { id: 'deepseek-v4-pro', label: 'DeepSeek-V4-Pro' }
+        { id: 'deepseek-flash', label: 'DeepSeek-V4.1-Flash (日常编码 / 实验主力)' },
+        { id: 'deepseek-v4-pro', label: 'DeepSeek-V4-Pro (深度思考 / 复杂推理)' },
+        { id: 'deepseek-v4.1-flash-1214', label: 'DeepSeek-V4.1-Flash-1214 (1214 快照)' },
+        { id: 'deepseek-v4.1-flash-1017', label: 'DeepSeek-V4.1-Flash-1017 (1017 快照)' },
+        { id: 'glm-5.4', label: 'GLM-5.4 (智谱旗舰)' },
+        { id: 'glm-5.3', label: 'GLM-5.3 (智谱通用主力)' },
+        { id: 'glm-5.3-flash', label: 'GLM-5.3-Flash (智谱极速轻量)' }
       ];
     }
 
@@ -1171,6 +1181,7 @@
 API 地址：{{RELAY_ROOT_URL}}
 API 密钥：{{API_KEY}}
 推荐模型：deepseek-flash（主力）/ deepseek-v4-pro（深度推理）
+# 更多可选模型：deepseek-v4.1-flash-1214、deepseek-v4.1-flash-1017、glm-5.4、glm-5.3、glm-5.3-flash
 
 # ② CLI 配置文件 ~/.dsh/settings.yaml
 llm-deepseek:
@@ -1202,6 +1213,7 @@ dsh`
 Override OpenAI Base URL : {{RELAY_BASE_URL}}
 OpenAI API Key           : {{API_KEY}}
 Add Custom Model         : deepseek-flash, deepseek-v4-pro
+# 亦支持添加：deepseek-v4.1-flash-1214, deepseek-v4.1-flash-1017, glm-5.4, glm-5.3, glm-5.3-flash
 
 【首作测试提示词（粘贴到 Cursor 对话框）】
 请帮我在当前目录创建一个「论文精读卡片生成器」Web 页面：支持粘贴论文摘要，自动提炼核心痛点、方法创新与复现清单，并可一键导出 Markdown。`
@@ -1236,7 +1248,8 @@ export CAMPUS_API_KEY="{{API_KEY}}"
 codex
 # Windows PowerShell：
 # $env:CAMPUS_API_KEY="{{API_KEY}}"; codex
-# 切换深度推理模型：codex -m deepseek-v4-pro`
+# 切换模型（亦支持 deepseek-v4.1-flash-1214 / deepseek-v4.1-flash-1017 / glm-5.4 / glm-5.3 / glm-5.3-flash）：
+# codex -m deepseek-v4-pro`
       },
       {
         id: 'og-claude',
@@ -1772,7 +1785,7 @@ codex
 
       const modelCount = kpi.availableModelsCount != null ? Number(kpi.availableModelsCount) : models.length;
       setTxt('kpiModelsCount', String(modelCount));
-      setTxt('kpiModelsSub', models.map(m => m.id).join(' · ') || 'deepseek-flash · deepseek-v4-pro');
+      setTxt('kpiModelsSub', models.map(m => m.id).join(' · ') || 'deepseek-flash · deepseek-v4-pro · deepseek-v4.1-flash-1214 · deepseek-v4.1-flash-1017 · glm-5.4 · glm-5.3 · glm-5.3-flash');
 
       const todayTokens = Number(kpi.todayTokens || quota.todayUsed || 0);
       const todayReqs = Number(kpi.todayRequests || 0);
@@ -1850,15 +1863,25 @@ codex
           <div class="py-6 text-center space-y-3">
             <div class="w-10 h-10 rounded-2xl mx-auto flex items-center justify-center text-sm font-bold" style="background:#F1F1FD; color:var(--primary);">✦</div>
             <div class="space-y-1">
-              <div class="text-xs font-semibold" style="color:var(--ink);">暂无 DeepSeek 模型调用记录</div>
-              <p class="text-[11px] leading-relaxed max-w-xs mx-auto" style="color:var(--muted);">网关已就绪，支持 <span class="mono">deepseek-flash</span> 与 <span class="mono">deepseek-v4-pro</span>。去「学习与挑战」一键复制接入命令即可开始调用。</p>
+              <div class="text-xs font-semibold" style="color:var(--ink);">暂无模型调用记录</div>
+              <p class="text-[11px] leading-relaxed max-w-xs mx-auto" style="color:var(--muted);">网关已就绪，支持 <span class="mono">deepseek-flash</span>、<span class="mono">deepseek-v4-pro</span>、<span class="mono">deepseek-v4.1-flash-1214</span>、<span class="mono">deepseek-v4.1-flash-1017</span>、<span class="mono">glm-5.4</span>、<span class="mono">glm-5.3</span>、<span class="mono">glm-5.3-flash</span>。去「学习与挑战」一键复制接入命令即可开始调用。</p>
             </div>
             <button type="button" onclick="switchTab('studio')" class="cpa-ghost-pill px-4 py-1.5 text-xs font-medium">前往 01 Token 接入 →</button>
           </div>
         `;
         return;
       }
-      const colors = { 'deepseek-flash': '#624AFF', 'deepseek-v4-pro': '#36CFD1', 'deepseek-chat': '#624AFF', 'deepseek-reasoner': '#36CFD1' };
+      const colors = {
+        'deepseek-flash': '#624AFF',
+        'deepseek-v4-pro': '#36CFD1',
+        'deepseek-v4.1-flash-1214': '#7C69FF',
+        'deepseek-v4.1-flash-1017': '#9B8CFF',
+        'glm-5.4': '#10B981',
+        'glm-5.3': '#0EA5E9',
+        'glm-5.3-flash': '#14B8A6',
+        'deepseek-chat': '#624AFF',
+        'deepseek-reasoner': '#36CFD1'
+      };
       box.innerHTML = items.map((m, idx) => {
         const modelName = String(m.model || 'unknown');
         const reqs = Number(m.requests || 0);

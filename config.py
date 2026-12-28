@@ -14,6 +14,11 @@ V1_MAX_24H_IPS = 8
 V1_ALLOWED_MODELS = [
     {"id": "deepseek-flash", "label": "DeepSeek-V4.1-Flash (日常编码 / 实验主力)"},
     {"id": "deepseek-v4-pro", "label": "DeepSeek-V4-Pro (深度思考 / 复杂推理)"},
+    {"id": "deepseek-v4.1-flash-1214", "label": "DeepSeek-V4.1-Flash-1214 (1214 快照)"},
+    {"id": "deepseek-v4.1-flash-1017", "label": "DeepSeek-V4.1-Flash-1017 (1017 快照)"},
+    {"id": "glm-5.4", "label": "GLM-5.4 (智谱旗舰)"},
+    {"id": "glm-5.3", "label": "GLM-5.3 (智谱通用主力)"},
+    {"id": "glm-5.3-flash", "label": "GLM-5.3-Flash (智谱极速轻量)"},
 ]
 PILOT_EMAIL_SUFFIX = "@hust.edu.cn"
 WHU_ORG = {
