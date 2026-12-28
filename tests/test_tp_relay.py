@@ -323,8 +323,9 @@ class TpRelayTests(unittest.TestCase):
             })
             t_user = tp_service.require_tp_user(db_fn, digest_fn, t_reg["token"], expected_role="teacher")
             _, cls_res = tp_service.teacher_create_class(db_fn, lock, t_user, {
-                "courseName": "数据结构", "className": "DS-1", "suggestedPerStudent": 500000, "dailyLimitPerStudent": 100000,
+                "courseName": "数据结构", "className": "DS-1", "suggestedPerStudent": 500000,
             })
+            self.assertEqual(cls_res["cls"]["dailyLimitPerStudent"], 0)
             cid = cls_res["cls"]["id"]
             claim_code = cls_res["cls"]["claimCode"]
             _, imp = tp_service.teacher_import_roster(db_fn, lock, t_user, cid, {
@@ -778,6 +779,94 @@ class TpRelayTests(unittest.TestCase):
             code, ok_cl = tp_service.student_claim(db_fn, lock, relay_db, sa, {"claimCode": ccode})
             self.assertEqual(code, 200, ok_cl)
             self.assertTrue((ok_cl["initialPlainKey"] or "").startswith("sk-"))
+
+    def test_classify_relay_401_offline_cached_and_personal_portal_fallback(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_path = os.path.join(tmpdir, "main.sqlite")
+            relay_db = os.path.join(tmpdir, "relay.sqlite")
+            migrations.migrate(db_path)
+            relay.init(relay_db)
+
+            def db_fn():
+                conn = sqlite3.connect(db_path, timeout=15)
+                conn.row_factory = sqlite3.Row
+                conn.isolation_level = None
+                return conn
+
+            now = time.time()
+
+            # 注入课程成员：New-API 不可用时依据 used_tokens_cached >= total_quota 判 402
+            conn = db_fn()
+            try:
+                tp_service.ensure_tables(conn)
+                conn.execute(
+                    "INSERT INTO tp_teachers (id, name, title, school, email, email_norm, pw_salt, pw_hash, created_at, updated_at) "
+                    "VALUES ('t1', '周老师', '教授', 'HUST', 'z@hust.edu.cn', 'z@hust.edu.cn', 's', 'h', ?, ?)",
+                    (now, now),
+                )
+                conn.execute(
+                    "INSERT INTO tp_classes (id, teacher_id, course_name, class_name, term_label, claim_code, lifecycle, "
+                    "suggested_per_student, daily_limit_per_student, low_balance_warn_pct, allowed_models_json, created_at, updated_at) "
+                    "VALUES ('c1', 't1', 'OS', 'OS-1', '2026', 'ABC123', 'active', 1000, 0, 15, '[\"deepseek-flash\"]', ?, ?)",
+                    (now, now),
+                )
+                conn.execute(
+                    "INSERT INTO tp_class_members (id, class_id, student_no, student_no_norm, student_name, "
+                    "course_owner_ref, status, total_quota, used_tokens_cached, created_at, updated_at) "
+                    "VALUES ('m1', 'c1', 's@hust.edu.cn', 's@hust.edu.cn', '生1', 'tpk_c1_s1', 'active', 1000, 1000, ?, ?)",
+                    (now, now),
+                )
+                # 个人门户兼容：被冻结账号 -> 403；余额耗尽 -> 402
+                conn.execute(
+                    "INSERT INTO students (owner_ref, mode, identity, pw_salt, pw_hash, balance, spent, created_at, risk_status) "
+                    "VALUES ('portal_frozen', 'student', 'p1', 's', 'h', 5000, 100, ?, 'frozen')",
+                    (now,),
+                )
+                conn.execute(
+                    "INSERT INTO students (owner_ref, mode, identity, pw_salt, pw_hash, balance, spent, created_at, risk_status) "
+                    "VALUES ('portal_empty', 'student', 'p2', 's', 'h', 500, 500, ?, 'normal')",
+                    (now,),
+                )
+                conn.commit()
+            finally:
+                conn.close()
+
+            rconn = relay.connect(relay_db)
+            try:
+                rconn.execute(
+                    "INSERT INTO relay_keys (id, owner_ref, key_hash, key_hint, channel_id, status, state, upstream_status, "
+                    "quota, remaining_quota, used_quota, issue_request_id, created_at) "
+                    "VALUES ('rk_m1', 'tpk_c1_s1', ?, 'sk-m…1111', ?, 'active', 'active', 1, 1000, 100, 900, 'req1', ?)",
+                    (relay.digest("sk-course-exhausted"), relay.NEWAPI_CHANNEL, now),
+                )
+                rconn.execute(
+                    "INSERT INTO relay_keys (id, owner_ref, key_hash, key_hint, channel_id, status, state, upstream_status, "
+                    "quota, remaining_quota, used_quota, issue_request_id, created_at) "
+                    "VALUES ('rk_pf', 'portal_frozen', ?, 'sk-p…1111', ?, 'active', 'active', 1, 5000, 4900, 100, 'req2', ?)",
+                    (relay.digest("sk-portal-frozen"), relay.NEWAPI_CHANNEL, now),
+                )
+                rconn.execute(
+                    "INSERT INTO relay_keys (id, owner_ref, key_hash, key_hint, channel_id, status, state, upstream_status, "
+                    "quota, remaining_quota, used_quota, issue_request_id, created_at) "
+                    "VALUES ('rk_pe', 'portal_empty', ?, 'sk-p…2222', ?, 'active', 'active', 1, 500, 0, 500, 'req3', ?)",
+                    (relay.digest("sk-portal-empty"), relay.NEWAPI_CHANNEL, now),
+                )
+                rconn.commit()
+            finally:
+                rconn.close()
+
+            with mock.patch.dict(os.environ, {"NEW_API_ENABLED": "0"}):
+                c1, b1 = tp_service.classify_relay_401(db_fn, relay_db, "sk-course-exhausted", "/v1/messages")
+                self.assertEqual(c1, 402, b1)
+                self.assertEqual(b1["error"]["code"], "insufficient_quota")
+
+                c2, b2 = tp_service.classify_relay_401(db_fn, relay_db, "sk-portal-frozen", "/v1/chat/completions")
+                self.assertEqual(c2, 403, b2)
+                self.assertEqual(b2["error"]["code"], "key_paused")
+
+                c3, b3 = tp_service.classify_relay_401(db_fn, relay_db, "sk-portal-empty", "/v1/chat/completions")
+                self.assertEqual(c3, 402, b3)
+                self.assertEqual(b3["error"]["code"], "insufficient_quota")
 
 
 if __name__ == "__main__":

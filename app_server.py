@@ -1610,6 +1610,21 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     return self._send(405, {"error": "请使用 POST"})
                 if path.startswith(("/api/assignment", "/api/qa/", "/api/courseware")) or path == "/assignment-workbench.html":
                     return self._send(410, {"error": "演示接口已停用，请进入课内工作台"})
+            if path == "/internal/relay-401-classify":
+                client_ip = self.client_address[0] if self.client_address else ""
+                if client_ip not in ("127.0.0.1", "::1"):
+                    return self._send(404, {"error": "not found"})
+                auth_header = (self.headers.get("Authorization") or "").strip()
+                raw_key = ""
+                if auth_header:
+                    if auth_header[:7].lower() == "bearer ":
+                        raw_key = auth_header[7:].strip()
+                    else:
+                        raw_key = auth_header
+                if not raw_key:
+                    raw_key = (self.headers.get("X-Api-Key") or "").strip()
+                original_uri = (self.headers.get("X-Original-URI") or "").strip()
+                return self._send(*tp_service.classify_relay_401(db, RELAY_DB, raw_key, original_uri))
             if path.startswith("/api/tp/v1/") and self._handle_tp_get(path):
                 return
             if path == "/api/v1/config":

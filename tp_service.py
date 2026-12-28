@@ -16,6 +16,7 @@ import re
 import secrets
 import smtplib
 import time
+import urllib.parse
 
 import authz
 import config
@@ -2012,7 +2013,7 @@ def teacher_create_class(db_fn, lock, teacher_user, data):
     if not class_name or len(class_name) > 80:
         return 400, {"error": "请填写班级名称（不超过 80 字符）"}
     suggested = _parse_int((data or {}).get("suggestedPerStudent"), "建议人均配额", minimum=1, maximum=1_000_000_000)
-    daily_limit = _parse_int((data or {}).get("dailyLimitPerStudent"), "单日消耗上限", minimum=1, maximum=1_000_000_000)
+    daily_limit = 0
     allowed_models = _normalize_models((data or {}).get("allowedModels"))
 
     now = time.time()
@@ -2889,7 +2890,7 @@ def teacher_toggle_pause(db_fn, lock, relay_db, teacher_user, class_id, member_i
 
 def teacher_update_guardrails(db_fn, lock, relay_db, teacher_user, class_id, data):
     tid = teacher_user["id"]
-    daily_limit = _parse_int((data or {}).get("dailyLimitPerStudent"), "单生单日上限", minimum=1, maximum=1_000_000_000)
+    daily_limit = 0
     warn_pct = _parse_int((data or {}).get("lowBalanceWarnPct", 15), "低余量预警阈值", minimum=5, maximum=50)
     allowed_models = _normalize_models((data or {}).get("allowedModels"))
     now = time.time()
@@ -3050,7 +3051,7 @@ def _member_status_label(member):
     if status == "active":
         return "已认领活跃"
     if status == "paused":
-        return "已暂停（单日防刷）" if member["pause_reason"] == "daily_cap" else "已暂停"
+        return "已暂停"
     if status == "archived":
         return "已结课停用"
     return status
@@ -3458,8 +3459,6 @@ def _check_active_course_key_or_error(row):
     if row["lifecycle"] == "archived" or row["status"] == "archived":
         return 403, {"error": "该课程已结课归档，本课专属 API Key 已停用"}
     if row["status"] == "paused":
-        if row["pause_reason"] == "daily_cap":
-            return 423, {"error": "已触发今日单日防刷上限，明日 00:00 自动恢复"}
         return 423, {"error": "该课程专属 API Key 已被任课教师暂停"}
     if row["status"] != "active":
         return 403, {"error": "当前课程 Key 状态不可用"}
@@ -4373,7 +4372,7 @@ def admin_reject_application(db_fn, lock, principal, app_id, data=None):
 
 
 # ==============================================================================
-# 后台 30s 守护巡检：单日消耗防刷熔断与跨日自动恢复（绝不误恢复 manual）
+# 后台 30s 守护巡检：同步活跃/暂停成员用量遥测缓存，并一次性自动恢复历史残留 daily_cap（绝不误恢复 manual）
 # ==============================================================================
 
 def _resolve_db_fn(db_or_fn):
@@ -4384,7 +4383,7 @@ def _resolve_db_fn(db_or_fn):
 
 
 def evaluate_daily_caps(db_or_fn, relay_db, lock=None, now=None):
-    """巡检在开班级 active/paused 成员单日消耗：超限熔断，跨日仅自动恢复 daily_cap。"""
+    """巡检在开班级 active/paused 成员：同步遥测缓存，并一次性恢复历史残留 daily_cap（绝不误恢复 manual）。"""
     db_fn = _resolve_db_fn(db_or_fn)
     now_ts = time.time() if now is None else float(now)
 
@@ -4408,27 +4407,23 @@ def evaluate_daily_caps(db_or_fn, relay_db, lock=None, now=None):
     per_owner = ctel.get("per_owner") or {}
 
     toggles = []
-    paused_count = 0
     recovered_count = 0
 
     def _apply():
-        nonlocal paused_count, recovered_count
+        nonlocal recovered_count
         wconn = db_fn()
         try:
             wconn.execute("BEGIN IMMEDIATE")
             for r in rows:
                 ot = per_owner.get(r["course_owner_ref"])
-                if not ot:
-                    continue
-                today_used = int(ot.get("today_used_tokens") or 0)
-                total_used = int(ot.get("used_tokens") or 0)
-                daily_limit = int(r["daily_limit_per_student"] or 0)
-
-                _update_member_telemetry_cache(
-                    wconn, r["id"], total_used, today_used,
-                    ot.get("prompt_tokens_total"), ot.get("completion_tokens_total"),
-                    ot.get("call_count"), ot.get("last_call_at"),
-                )
+                if ot:
+                    today_used = int(ot.get("today_used_tokens") or 0)
+                    total_used = int(ot.get("used_tokens") or 0)
+                    _update_member_telemetry_cache(
+                        wconn, r["id"], total_used, today_used,
+                        ot.get("prompt_tokens_total"), ot.get("completion_tokens_total"),
+                        ot.get("call_count"), ot.get("last_call_at"),
+                    )
 
                 fresh = wconn.execute(
                     "SELECT status, pause_reason FROM tp_class_members WHERE id = ?", (r["id"],)
@@ -4436,27 +4431,8 @@ def evaluate_daily_caps(db_or_fn, relay_db, lock=None, now=None):
                 if not fresh:
                     continue
 
-                if fresh["status"] == "active" and daily_limit > 0 and today_used >= daily_limit:
-                    note = "今日已消耗 %s Token，触发单日 %s 防刷上限自动熔断，明日 00:00 自动恢复" % (
-                        f"{today_used:,}", f"{daily_limit:,}"
-                    )
-                    wconn.execute(
-                        "UPDATE tp_class_members SET status = 'paused', pause_reason = 'daily_cap', updated_at = ? WHERE id = ?",
-                        (now_ts, r["id"]),
-                    )
-                    org_service.audit(
-                        wconn, "system", "tp_guardrail", None, "tp.member.pause", "tp_class_member", r["id"],
-                        metadata={
-                            "classId": r["class_id"],
-                            "teacherId": r["teacher_id"],
-                            "pauseReason": "daily_cap",
-                            "note": note,
-                        },
-                    )
-                    toggles.append((r["course_owner_ref"], False))
-                    paused_count += 1
-                elif fresh["status"] == "paused" and fresh["pause_reason"] == "daily_cap" and (daily_limit <= 0 or today_used < daily_limit):
-                    note = "跨自然日单日消耗已重置，自动恢复本课专属 API Key"
+                if fresh["status"] == "paused" and fresh["pause_reason"] == "daily_cap":
+                    note = "单日防刷上限已下线，自动恢复本课专属 API Key"
                     wconn.execute(
                         "UPDATE tp_class_members SET status = 'active', pause_reason = NULL, updated_at = ? WHERE id = ?",
                         (now_ts, r["id"]),
@@ -4489,4 +4465,200 @@ def evaluate_daily_caps(db_or_fn, relay_db, lock=None, now=None):
     for owner_ref, enabled in toggles:
         _relay_set_owner_key_status(relay_db, owner_ref, enabled)
 
-    return {"paused": paused_count, "recovered": recovered_count}
+    return {"paused": 0, "recovered": recovered_count}
+
+
+# ==============================================================================
+# 内网网关 401 精确错误分类器（消除 New-API Invalid token 错误引导）
+# ==============================================================================
+
+def _classify_relay_err_resp(original_uri, http_code, err_type, err_code, message):
+    path_only = urllib.parse.urlparse(str(original_uri or "").strip()).path
+    if path_only.startswith("/v1/messages"):
+        return http_code, {
+            "type": "error",
+            "error": {
+                "type": err_type,
+                "code": err_code,
+                "message": message,
+            },
+        }
+    return http_code, {
+        "error": {
+            "type": err_type,
+            "code": err_code,
+            "param": "",
+            "message": message,
+        },
+    }
+
+
+def _fetch_upstream_token_safe(provider_token_id):
+    if provider_token_id is None:
+        return None
+    try:
+        cfg = relay.NewApiConfig.from_env()
+        if not cfg.enabled:
+            return None
+        cfg.timeout = min(float(cfg.timeout or 2.0), 2.0)
+        client = relay.NewApiClient(cfg)
+        return client.get_token(int(provider_token_id))
+    except Exception:
+        return None
+
+
+def classify_relay_401(db_fn, relay_db, raw_key, original_uri=""):
+    """对上游 New-API 返回 401 的请求按真实密钥/课程/额度状态给出精确错误码与协议信封。"""
+    key_str = str(raw_key or "").strip()
+    if not key_str:
+        return _classify_relay_err_resp(
+            original_uri, 401, "authentication_error", "missing_api_key",
+            "缺少 API Key，请在请求头中提供课程专属密钥。",
+        )
+
+    candidate_hashes = [relay.digest(key_str)]
+    if not key_str.startswith("sk-"):
+        candidate_hashes.append(relay.digest("sk-" + key_str))
+
+    rconn = relay.connect(relay_db)
+    try:
+        placeholders = ",".join("?" for _ in candidate_hashes)
+        krow = rconn.execute(
+            "SELECT id, owner_ref, status, state, upstream_status, provider_token_id, "
+            "quota, remaining_quota, used_quota "
+            "FROM relay_keys WHERE key_hash IN (%s) LIMIT 1" % placeholders,
+            tuple(candidate_hashes),
+        ).fetchone()
+    finally:
+        rconn.close()
+
+    if not krow:
+        return _classify_relay_err_resp(
+            original_uri, 401, "authentication_error", "invalid_api_key",
+            "API Key 无效，请检查是否完整复制了本课专属密钥。",
+        )
+
+    kstatus = str(krow["status"] or krow["state"] or "").lower()
+    kstate = str(krow["state"] or "").lower()
+    is_revoked = kstatus in ("revoked", "revoking") or kstate in ("revoked", "revoking")
+
+    owner_ref = krow["owner_ref"]
+    conn = db_fn()
+    try:
+        mrow = conn.execute(
+            "SELECT m.id, m.status, m.pause_reason, m.total_quota, m.used_tokens_cached, c.lifecycle "
+            "FROM tp_class_members m "
+            "JOIN tp_classes c ON c.id = m.class_id "
+            "WHERE m.course_owner_ref = ? "
+            "ORDER BY m.created_at DESC LIMIT 1",
+            (owner_ref,),
+        ).fetchone()
+        srow = None
+        mship = None
+        if not mrow and not is_revoked:
+            srow = conn.execute(
+                "SELECT owner_ref, user_id, org_id, balance, spent, risk_status "
+                "FROM students WHERE owner_ref = ? LIMIT 1",
+                (owner_ref,),
+            ).fetchone()
+            if srow and srow["user_id"] and srow["org_id"]:
+                mship = conn.execute(
+                    "SELECT admission_status FROM org_memberships WHERE user_id = ? AND org_id = ? LIMIT 1",
+                    (srow["user_id"], srow["org_id"]),
+                ).fetchone()
+    finally:
+        conn.close()
+
+    if mrow and (mrow["lifecycle"] == "archived" or mrow["status"] == "archived"):
+        return _classify_relay_err_resp(
+            original_uri, 403, "permission_error", "course_archived",
+            "该课程已结课归档，本课专属 API Key 已停用。",
+        )
+
+    if is_revoked:
+        return _classify_relay_err_resp(
+            original_uri, 401, "authentication_error", "key_revoked",
+            "该 API Key 已重置失效，请登录学生端获取最新密钥。",
+        )
+
+    if kstatus == "active":
+        if mrow:
+            if mrow["status"] == "paused":
+                return _classify_relay_err_resp(
+                    original_uri, 403, "permission_error", "key_paused",
+                    "当前课程 API Key 已被任课教师暂停使用，请联系任课教师确认。",
+                )
+            total_quota = int(mrow["total_quota"] or 0)
+            if total_quota <= 0:
+                return _classify_relay_err_resp(
+                    original_uri, 402, "insufficient_quota", "insufficient_quota",
+                    "当前课程尚未配发可用算力额度，请联系任课教师配发。",
+                )
+            tok = _fetch_upstream_token_safe(krow["provider_token_id"])
+            if tok is not None:
+                up_status = int(tok.get("status") or 0)
+                unlimited = bool(tok.get("unlimited_quota"))
+                remain_q = int(tok.get("remain_quota") or 0)
+                if up_status == 4 or (not unlimited and remain_q <= 0):
+                    return _classify_relay_err_resp(
+                        original_uri, 402, "insufficient_quota", "insufficient_quota",
+                        "当前课程算力配额已用尽，请联系任课教师补充配额。",
+                    )
+            else:
+                if int(krow["upstream_status"] or 1) == 4 or (
+                    krow["remaining_quota"] is not None and int(krow["remaining_quota"]) <= 0
+                ):
+                    return _classify_relay_err_resp(
+                        original_uri, 402, "insufficient_quota", "insufficient_quota",
+                        "当前课程算力配额已用尽，请联系任课教师补充配额。",
+                    )
+            if int(mrow["used_tokens_cached"] or 0) >= total_quota:
+                return _classify_relay_err_resp(
+                    original_uri, 402, "insufficient_quota", "insufficient_quota",
+                    "当前课程算力配额已用尽，请联系任课教师补充配额。",
+                )
+        elif srow:
+            adm = str(mship["admission_status"] or "") if mship else ""
+            if adm == "disabled":
+                return _classify_relay_err_resp(
+                    original_uri, 403, "permission_error", "account_disabled",
+                    "您的账号已被停用，请联系管理员处理。",
+                )
+            if adm == "pending_review":
+                return _classify_relay_err_resp(
+                    original_uri, 403, "permission_error", "pending_review",
+                    "您的账号尚未通过准入审核，暂不可调用模型。",
+                )
+            rstatus = str(srow["risk_status"] or "normal")
+            if rstatus == "frozen":
+                return _classify_relay_err_resp(
+                    original_uri, 403, "permission_error", "key_paused",
+                    "当前 API Key 已被冻结，请联系管理员处理。",
+                )
+            tok = _fetch_upstream_token_safe(krow["provider_token_id"])
+            if tok is not None:
+                up_status = int(tok.get("status") or 0)
+                unlimited = bool(tok.get("unlimited_quota"))
+                remain_q = int(tok.get("remain_quota") or 0)
+                if up_status == 4 or (not unlimited and remain_q <= 0):
+                    return _classify_relay_err_resp(
+                        original_uri, 402, "insufficient_quota", "insufficient_quota",
+                        "当前算力配额已用尽，请联系管理员补充配额。",
+                    )
+            elif int(krow["upstream_status"] or 1) == 4 or (
+                krow["remaining_quota"] is not None and int(krow["remaining_quota"]) <= 0
+            ):
+                return _classify_relay_err_resp(
+                    original_uri, 402, "insufficient_quota", "insufficient_quota",
+                    "当前算力配额已用尽，请联系管理员补充配额。",
+                )
+            if int(srow["balance"] or 0) - int(srow["spent"] or 0) <= 0:
+                return _classify_relay_err_resp(
+                    original_uri, 402, "insufficient_quota", "insufficient_quota",
+                    "当前算力配额已用尽，请联系管理员补充配额。",
+                )
+
+    return _classify_relay_err_resp(
+        original_uri, 401, "authentication_error", "invalid_api_key",
+        "API Key 鉴权失败，请检查密钥状态或联系任课教师。",
+    )

@@ -1996,7 +1996,7 @@
                 '<button type="button" class="btn btn-secondary btn-xs" data-action="copy-text" data-text="' + escapeHtml(noticeMsg) + '" data-msg="已复制入班通知文案，可发至班级群">复制入班通知</button>') +
           '</div>' +
           '<h1 class="page-title">' + escapeHtml(cls.className) + ' · ' + escapeHtml(cls.courseName) + '</h1>' +
-          '<p class="page-subtitle">' + escapeHtml(cls.termTag) + ' · 建议人均配额 <span class="mono fw-600">' + escapeHtml(fmtNum(cls.suggestedPerStudent)) + '</span> · 单日上限 <span class="mono fw-600">' + escapeHtml(fmtNum(cls.dailyLimitPerStudent)) + '</span></p>' +
+          '<p class="page-subtitle">' + escapeHtml(cls.termTag) + ' · 建议人均配额 <span class="mono fw-600">' + escapeHtml(fmtNum(cls.suggestedPerStudent)) + '</span></p>' +
         '</div>' +
         '<div class="page-actions">' +
           '<div class="wallet-balance-pill">' +
@@ -2011,7 +2011,7 @@
       '</div>' +
       '<div class="subtab-bar">' +
         '<button type="button" class="subtab-btn ' + (state.classTab === "roster" ? "active" : "") + '" data-action="switch-class-tab" data-tab="roster">名单与额度分发 <span class="mono">(' + cst.totalStudents + ')</span></button>' +
-        '<button type="button" class="subtab-btn ' + (state.classTab === "analytics" ? "active" : "") + '" data-action="switch-class-tab" data-tab="analytics">消耗监控与防刷</button>' +
+        '<button type="button" class="subtab-btn ' + (state.classTab === "analytics" ? "active" : "") + '" data-action="switch-class-tab" data-tab="analytics">消耗监控与配置</button>' +
       '</div>' +
       tabBodyHtml
     );
@@ -2359,7 +2359,7 @@
 
     return (
       '<div class="flex-between" style="margin-bottom:14px;">' +
-        '<div class="text-sm text-muted">监控「' + escapeHtml(cls.className) + '」输入/输出消耗趋势与本班防刷护栏配置</div>' +
+        '<div class="text-sm text-muted">监控「' + escapeHtml(cls.className) + '」输入/输出消耗趋势与本班模型及预警配置</div>' +
         '<button type="button" class="btn btn-secondary btn-sm" data-action="export-usage-csv" data-class-id="' + escapeHtml(cls.id) + '">导出本班用量账单 CSV</button>' +
       '</div>' +
       '<div class="analytics-grid">' +
@@ -2381,27 +2381,11 @@
         '<div class="guardrail-card">' +
           '<div class="card-header">' +
             '<div>' +
-              '<div class="card-title">本班防刷护栏配置</div>' +
-              '<div class="card-sub">' + (isArchived ? "已结课归档 · 护栏配置只读" : "保存后即时同步该课学生端限制") + '</div>' +
+              '<div class="card-title">本班模型与预警配置</div>' +
+              '<div class="card-sub">' + (isArchived ? "已结课归档 · 配置只读" : "保存后即时同步该课学生端") + '</div>' +
             '</div>' +
           '</div>' +
           '<form class="guardrail-body" data-action="save-guardrails" data-class-id="' + escapeHtml(cls.id) + '">' +
-            '<div class="guardrail-row">' +
-              '<div class="guardrail-label"><span>单生单日消耗上限</span><span class="mono text-xs text-primary">' + escapeHtml(fmtCompact(cls.dailyLimitPerStudent)) + '/天</span></div>' +
-              '<div class="guardrail-desc">防止脚本死循环或异常调用单日耗尽配额</div>' +
-              '<div class="guardrail-input-group">' +
-                '<input type="number" class="form-input mono" id="guard-daily-limit" min="10000" step="1" value="' + escapeHtml(cls.dailyLimitPerStudent) + '" required' + disabledAttr + '>' +
-                '<span class="guardrail-unit">Token/天</span>' +
-              '</div>' +
-              (!isArchived
-                ? '<div class="preset-chips">' +
-                    '<button type="button" class="preset-chip" data-action="fill-guard-limit" data-val="100000">10 万</button>' +
-                    '<button type="button" class="preset-chip" data-action="fill-guard-limit" data-val="150000">15 万</button>' +
-                    '<button type="button" class="preset-chip" data-action="fill-guard-limit" data-val="300000">30 万</button>' +
-                    '<button type="button" class="preset-chip" data-action="fill-guard-limit" data-val="500000">50 万</button>' +
-                  '</div>'
-                : '') +
-            '</div>' +
             '<div class="guardrail-row">' +
               '<div class="guardrail-label"><span>本课可用模型白名单</span></div>' +
               supportedModels.map(function (m) {
@@ -2422,7 +2406,7 @@
               '</div>' +
             '</div>' +
             (!isArchived
-              ? '<div style="padding-top:12px;"><button type="submit" class="btn btn-primary btn-block">保存本班护栏配置</button></div>'
+              ? '<div style="padding-top:12px;"><button type="submit" class="btn btn-primary btn-block">保存本班配置</button></div>'
               : '') +
           '</form>' +
         '</div>' +
@@ -3305,7 +3289,6 @@
     var rem = Math.max(0, stu.totalQuota - stu.usedTokens);
     var remPct = stu.totalQuota > 0 ? (rem / stu.totalQuota) * 100 : 0;
     var usedPct = clampPct(stu.usedTokens, stu.totalQuota);
-    var dailyPct = clampPct(stu.todayUsedTokens, cls.dailyLimitPerStudent);
     var warnPct = cls.lowBalanceWarnPct || 15;
     var isWarn = !isArchived && !isPaused && stu.totalQuota > 0 && remPct < warnPct;
 
@@ -3376,10 +3359,9 @@
             '<div class="text-xs ' + (isWarn ? "text-amber fw-600" : "text-muted") + '">剩余 <strong class="mono text-ink">' + escapeHtml(fmtNum(rem)) + '</strong>（' + remPct.toFixed(1) + '%）</div>' +
           '</div>' +
           '<div>' +
-            '<div class="detail-stat-label">今日已用 / 本课单日防刷上限</div>' +
+            '<div class="detail-stat-label">今日已用 / 累计调用</div>' +
             '<div class="detail-stat-val mono">' + escapeHtml(fmtNum(stu.todayUsedTokens)) + '</div>' +
-            '<div class="quota-progress" style="margin:5px 0;"><div class="quota-progress-bar ' + (dailyPct >= 85 ? "is-warn" : "is-trial") + '" style="width:' + dailyPct + '%;"></div></div>' +
-            '<div class="text-xs text-muted">单日上限 <span class="mono fw-600">' + escapeHtml(fmtNum(cls.dailyLimitPerStudent)) + '</span> · 0 点重置</div>' +
+            '<div class="text-xs text-muted">累计调用 <strong class="mono text-ink">' + escapeHtml(fmtNum(stu.callCount || 0)) + '</strong> 次 · 实时统计</div>' +
           '</div>' +
         '</div>';
     }
@@ -3393,7 +3375,7 @@
     } else if (isPaused && !IS_PROTO_DEBUG) {
       keyCardHtml =
         '<div class="unified-key-bar is-disabled" style="margin-bottom:18px;">' +
-          '<span class="text-sm">⏸ 本课专属 API Key（<code class="mono">' + escapeHtml(stu.apiKeyMasked || "已暂停") + '</code>）已被任课教师或防刷护栏暂停，暂不可查看明文或轮换，请联系教师核实恢复。</span>' +
+          '<span class="text-sm">⏸ 本课专属 API Key（<code class="mono">' + escapeHtml(stu.apiKeyMasked || "已暂停") + '</code>）已被任课教师暂停，暂不可查看明文或轮换，请联系教师核实恢复。</span>' +
         '</div>';
     } else {
       var plainKey = IS_PROTO_DEBUG ? stu.apiKeyPlain : (state.studentState.ephemeralPlainKeyByClassId[cls.id] || "");
@@ -3694,7 +3676,7 @@
               '<input type="text" class="form-input" id="cc-course-name" value="' + escapeHtml(m.courseName || "") + '" placeholder="例如：软件工程" required>' +
             '</div>' +
           '</div>' +
-          '<div class="form-row-3">' +
+          '<div class="form-row-2">' +
             '<div class="form-field">' +
               '<label class="form-label">学期标签</label>' +
               '<input type="text" class="form-input" id="cc-term-tag" value="' + escapeHtml(m.termTag || "2026 秋季") + '">' +
@@ -3702,10 +3684,6 @@
             '<div class="form-field">' +
               '<label class="form-label">建议人均配额</label>' +
               '<input type="number" class="form-input mono" id="cc-suggested-per" min="10000" step="1" value="' + escapeHtml(m.suggestedPerStudent || 200000) + '" required>' +
-            '</div>' +
-            '<div class="form-field">' +
-              '<label class="form-label">单日防刷上限</label>' +
-              '<input type="number" class="form-input mono" id="cc-daily-limit" min="10000" step="1" value="' + escapeHtml(m.dailyLimit || 100000) + '" required>' +
             '</div>' +
           '</div>' +
           '<div class="form-field" style="margin-top:4px;">' +
@@ -4055,7 +4033,7 @@
         '<div class="student-detail-grid">' +
           '<div class="detail-stat-box"><div class="detail-stat-label">' + (dCls.lifecycle === "archived" ? "原配发总额" : "当前总配额") + '</div><div class="detail-stat-val mono">' + escapeHtml(fmtNum(dCls.lifecycle === "archived" ? (dStu.originalTotalQuota || dStu.totalQuota) : dStu.totalQuota)) + '</div><div class="text-xs text-muted">' + (dCls.lifecycle === "archived" ? "结课已归档停用" : (dStu.status === "pending_claim" ? "待认领激活" : "课程专属配额 · 实时生效")) + '</div></div>' +
           '<div class="detail-stat-box"><div class="detail-stat-label">累计消耗 / ' + (dCls.lifecycle === "archived" ? "结课回收" : "剩余") + '</div><div class="detail-stat-val mono">' + escapeHtml(fmtNum(dStu.usedTokens)) + '</div><div class="text-xs text-muted">' + (dCls.lifecycle === "archived" ? "回收 +" + fmtNum(dStu.reclaimedQuota || 0) : "余 " + fmtNum(dRem)) + '</div></div>' +
-          '<div class="detail-stat-box"><div class="detail-stat-label">今日消耗 / 单日限额</div><div class="detail-stat-val mono">' + escapeHtml(fmtNum(dStu.todayUsedTokens)) + '</div><div class="text-xs text-muted">上限 ' + escapeHtml(fmtNum(dCls.dailyLimitPerStudent)) + '</div></div>' +
+          '<div class="detail-stat-box"><div class="detail-stat-label">今日消耗 / 累计调用</div><div class="detail-stat-val mono">' + escapeHtml(fmtNum(dStu.todayUsedTokens)) + '</div><div class="text-xs text-muted">累计调用 ' + escapeHtml(fmtNum(dStu.callCount || 0)) + ' 次</div></div>' +
         '</div>' +
         '<div class="card" style="margin-bottom:14px;">' +
           '<div class="card-header"><div class="card-title">近 14 天消耗趋势</div></div>' +
@@ -4462,11 +4440,6 @@
       showToast("「" + cls.courseName + "」可用额度为 0 或已耗尽，请联系任课教师从总池拨款", "error");
       return;
     }
-    var dailyRem = Math.max(0, cls.dailyLimitPerStudent - stu.todayUsedTokens);
-    if (dailyRem <= 0) {
-      showToast("已达本课单日防刷消耗上限（" + fmtNum(cls.dailyLimitPerStudent) + " Token）", "warn");
-      return;
-    }
 
     var models = (cls.allowedModels && cls.allowedModels.length) ? cls.allowedModels : ["deepseek-flash"];
     var model = models[stu.callCount % models.length];
@@ -4475,7 +4448,7 @@
 
     var rawPrompt = 3600 + Math.floor(Math.random() * 4200);
     var rawComp = 1800 + Math.floor(Math.random() * 2600);
-    var cap = Math.min(remaining, dailyRem);
+    var cap = remaining;
     var totalTokens = rawPrompt + rawComp;
     if (totalTokens > cap) {
       totalTokens = cap;
@@ -5203,12 +5176,6 @@
       return;
     }
 
-    if (action === "fill-guard-limit") {
-      var gl = document.getElementById("guard-daily-limit");
-      if (gl) gl.value = toInt(actionEl.getAttribute("data-val"), 150000);
-      return;
-    }
-
     if (action === "export-usage-csv") {
       var expCid = actionEl.getAttribute("data-class-id") || state.openedClassId;
       var expCls = getClassById(expCid);
@@ -5223,7 +5190,7 @@
         } else if (s.status === "active") {
           statusZh = "已认领活跃";
         } else if (s.status === "paused") {
-          statusZh = s.pauseReason === "daily_cap" ? "已暂停（单日防刷）" : "已暂停";
+          statusZh = "已暂停";
         }
         csvRows.push([
           expCls.className, getMemberDisplayName(s), s.email || "", statusZh,
@@ -5868,7 +5835,6 @@
       var courseName = (document.getElementById("cc-course-name").value || "").trim();
       var termTag = (document.getElementById("cc-term-tag").value || "2026 秋季").trim();
       var suggestedPer = toInt(document.getElementById("cc-suggested-per").value, 0);
-      var dailyLimit = toInt(document.getElementById("cc-daily-limit").value, 0);
       var ccAllowedModels = [];
       document.querySelectorAll(".cc-model-cb:checked").forEach(function (cb) {
         ccAllowedModels.push(cb.value);
@@ -5880,8 +5846,8 @@
         ccErr.classList.remove("hidden");
         return;
       }
-      if (suggestedPer <= 0 || dailyLimit <= 0) {
-        ccErr.textContent = "建议人均配额与单日防刷上限须大于 0";
+      if (suggestedPer <= 0) {
+        ccErr.textContent = "建议人均配额须大于 0";
         ccErr.classList.remove("hidden");
         return;
       }
@@ -5903,7 +5869,6 @@
             className: cName,
             termLabel: termTag || "2026 秋季",
             suggestedPerStudent: suggestedPer,
-            dailyLimitPerStudent: dailyLimit,
             allowedModels: ccAllowedModels
           }
         }).then(function (res) {
@@ -5939,7 +5904,7 @@
         claimCode: code,
         lifecycle: "active",
         suggestedPerStudent: suggestedPer,
-        dailyLimitPerStudent: dailyLimit,
+        dailyLimitPerStudent: 0,
         lowBalanceWarnPct: 15,
         allowedModels: ccAllowedModels,
         expectedHeadcount: 30,
@@ -6465,17 +6430,12 @@
       var gCid = form.getAttribute("data-class-id");
       var gCls = getClassById(gCid);
       if (!gCls || gCls.lifecycle === "archived") return;
-      var newLimit = toInt(document.getElementById("guard-daily-limit").value, 0);
       var newWarn = toInt(document.getElementById("guard-warn-pct").value, 15);
       var selectedModels = [];
       document.querySelectorAll(".guard-model-cb:checked").forEach(function (cb) {
         selectedModels.push(cb.value);
       });
 
-      if (newLimit < 10000) {
-        showToast("单生单日消耗上限建议不低于 10,000 Token", "error");
-        return;
-      }
       if (selectedModels.length === 0) {
         showToast("请至少勾选 1 个可用模型", "error");
         return;
@@ -6490,25 +6450,23 @@
           method: "PUT",
           role: "teacher",
           body: {
-            dailyLimitPerStudent: newLimit,
             lowBalanceWarnPct: newWarn,
             allowedModels: selectedModels
           }
         }).then(function () {
           return Promise.all([loadTeacherBootstrap(), loadTeacherClassDetail(gCid)]);
         }).then(function () {
-          showToast("已保存「" + gCls.className + "」防刷护栏配置，学生端即时生效", "success");
+          showToast("已保存「" + gCls.className + "」模型与预警配置，学生端即时生效", "success");
           renderApp();
         }).catch(function (err) {
-          showToast(err.message || "保存护栏配置失败", "error");
+          showToast(err.message || "保存配置失败", "error");
         });
         return;
       }
 
-      gCls.dailyLimitPerStudent = newLimit;
       gCls.allowedModels = selectedModels;
       gCls.lowBalanceWarnPct = newWarn;
-      showToast("已保存「" + gCls.className + "」防刷护栏配置，学生端即时生效", "success");
+      showToast("已保存「" + gCls.className + "」模型与预警配置，学生端即时生效", "success");
       renderApp();
       return;
     }

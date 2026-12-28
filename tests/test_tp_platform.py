@@ -4,6 +4,8 @@ import sqlite3
 import tempfile
 import time
 import unittest
+import urllib.error
+import urllib.request
 from unittest import mock
 
 import app_server
@@ -391,12 +393,13 @@ class TpPlatformTests(unittest.TestCase):
             c_rl, _ = server.post(f"/api/tp/v1/student/courses/{c2_id}/key/reveal", {}, token=s_tok)
             self.assertEqual(c_rl, 429)
 
-            # 更新护栏模型配置
+            # 更新模型与预警配置（无需传 dailyLimitPerStudent，统一置 0）
             code, guard_res = server.request("PUT", f"/api/tp/v1/teacher/classes/{c2_id}/guardrails", {
-                "dailyLimitPerStudent": 200000, "lowBalanceWarnPct": 20, "allowedModels": ["deepseek-flash"],
+                "lowBalanceWarnPct": 20, "allowedModels": ["deepseek-flash"],
             }, token=t_tok)
             self.assertEqual(code, 200, guard_res)
             self.assertEqual(guard_res["cls"]["allowedModels"], ["deepseek-flash"])
+            self.assertEqual(guard_res["cls"]["dailyLimitPerStudent"], 0)
 
     def test_manual_pause_vs_daily_cap_recovery_and_pg_schema_compat(self):
         with DemoServer(env_overrides={"NEW_API_HARD_QUOTA": "1"}) as server:
@@ -407,10 +410,18 @@ class TpPlatformTests(unittest.TestCase):
             t_tok = reg_t["token"]
             _, cls_res = server.post("/api/tp/v1/teacher/classes", {
                 "courseName": "计算机网络", "className": "网工1班",
-                "suggestedPerStudent": 500000, "dailyLimitPerStudent": 1000,
+                "suggestedPerStudent": 500000,
             }, token=t_tok)
+            self.assertEqual(cls_res["cls"]["dailyLimitPerStudent"], 0)
             cid = cls_res["cls"]["id"]
             ccode = cls_res["cls"]["claimCode"]
+
+            # 保存配置不传 dailyLimitPerStudent 正常生效且保持 0
+            code, g_save = server.put(f"/api/tp/v1/teacher/classes/{cid}/guardrails", {
+                "lowBalanceWarnPct": 25, "allowedModels": ["deepseek-flash", "deepseek-v4-pro"],
+            }, token=t_tok)
+            self.assertEqual(code, 200, g_save)
+            self.assertEqual(g_save["cls"]["dailyLimitPerStudent"], 0)
 
             _, imp = server.post(f"/api/tp/v1/teacher/classes/{cid}/roster/import", {
                 "rawText": "s1@hust.edu.cn,甲同学\n乙同学 s2@hust.edu.cn",
@@ -434,7 +445,7 @@ class TpPlatformTests(unittest.TestCase):
             self.assertEqual(code, 200, p_res)
             self.assertEqual(p_res["pauseReason"], "manual")
 
-            # 为甲同学注入今日消费日志 >= 1000
+            # 为甲同学注入大额单日消费日志（200,000），验证不再触发单日防刷熔断
             ref_1 = tp_service.course_owner_ref_of(cid, "s1@hust.edu.cn")
             with server.connect("relay") as rconn:
                 rrow = rconn.execute("SELECT token_name FROM relay_keys WHERE owner_ref = ? AND state='active'", (ref_1,)).fetchone()
@@ -444,7 +455,7 @@ class TpPlatformTests(unittest.TestCase):
                 server.new_api.logs.append({
                     "id": 9001, "type": 2, "created_at": now,
                     "token_name": tname_1, "model_name": "deepseek-flash",
-                    "prompt_tokens": 800, "completion_tokens": 500, "quota": 1300,
+                    "prompt_tokens": 120000, "completion_tokens": 80000, "quota": 200000,
                 })
 
             with mock.patch.dict(os.environ, {
@@ -456,23 +467,33 @@ class TpPlatformTests(unittest.TestCase):
                 relay_telemetry.sync_once(server.relay_path)
 
                 res1 = tp_service.evaluate_daily_caps(server.db_path, server.relay_path, now=now)
-                self.assertEqual(res1["paused"], 1)
+                self.assertEqual(res1["paused"], 0)
 
                 with server.connect("main") as conn:
                     m1 = conn.execute("SELECT status, pause_reason FROM tp_class_members WHERE id = ?", (m1_id,)).fetchone()
                     m2 = conn.execute("SELECT status, pause_reason FROM tp_class_members WHERE id = ?", (m2_id,)).fetchone()
-                self.assertEqual((m1["status"], m1["pause_reason"]), ("paused", "daily_cap"))
+                self.assertEqual((m1["status"], m1["pause_reason"]), ("active", None))
                 self.assertEqual((m2["status"], m2["pause_reason"]), ("paused", "manual"))
 
                 code, csv_paused = server.get(f"/api/tp/v1/teacher/classes/{cid}/export.csv", token=t_tok)
                 self.assertEqual(code, 200)
                 csv_paused_text = csv_paused.decode("utf-8")
-                self.assertIn("甲同学,s1@hust.edu.cn,已暂停（单日防刷）,", csv_paused_text)
+                self.assertIn("甲同学,s1@hust.edu.cn,已认领活跃,", csv_paused_text)
                 self.assertIn("乙同学,s2@hust.edu.cn,已暂停,", csv_paused_text)
+                self.assertNotIn("已暂停（单日防刷）", csv_paused_text)
                 self.assertNotIn("paused", csv_paused_text)
 
-                # 跨自然日：甲同学（daily_cap）自动恢复，乙同学（manual）绝不误恢复
+                # 注入历史残留 daily_cap 暂停状态，验证巡检自动恢复且绝不误恢复 manual
+                with server.connect("main") as conn:
+                    conn.execute(
+                        "UPDATE tp_class_members SET status = 'paused', pause_reason = 'daily_cap' WHERE id = ?",
+                        (m1_id,),
+                    )
+                    conn.commit()
+                tp_service._relay_set_owner_key_status(server.relay_path, ref_1, False)
+
                 res2 = tp_service.evaluate_daily_caps(server.db_path, server.relay_path, now=now + 86400)
+                self.assertEqual(res2["paused"], 0)
                 self.assertEqual(res2["recovered"], 1)
             with server.connect("main") as conn:
                 m1 = conn.execute("SELECT status, pause_reason FROM tp_class_members WHERE id = ?", (m1_id,)).fetchone()
@@ -1322,6 +1343,153 @@ class TpPlatformTests(unittest.TestCase):
                 self.assertEqual((m3["student_email"], m3["student_email_norm"], m3["course_owner_ref"]), ("Direct@Example.COM", "direct@example.com", "tpk_keep_40"))
             finally:
                 conn.close()
+
+    def test_internal_relay_401_classify_and_protocol_envelopes(self):
+        def _classify(server, headers):
+            req = urllib.request.Request(
+                server.base + "/internal/relay-401-classify",
+                headers=headers,
+                method="GET",
+            )
+            try:
+                with urllib.request.urlopen(req, timeout=10) as resp:
+                    return resp.status, json.loads(resp.read().decode("utf-8"))
+            except urllib.error.HTTPError as exc:
+                return exc.code, json.loads(exc.read().decode("utf-8"))
+
+        with DemoServer(env_overrides={"NEW_API_HARD_QUOTA": "1"}) as server:
+            _, reg_t = server.post("/api/tp/v1/teacher/register", {
+                "name": "高老师", "title": "副教授", "school": "华中科技大学",
+                "email": "gao.401@hust.edu.cn", "password": "pass1234",
+            })
+            t_tok = reg_t["token"]
+            _, cls_res = server.post("/api/tp/v1/teacher/classes", {
+                "courseName": "机器学习", "className": "ML-01", "suggestedPerStudent": 500000,
+            }, token=t_tok)
+            cid, ccode = cls_res["cls"]["id"], cls_res["cls"]["claimCode"]
+
+            # 导入两位学生：s_zero 为 0 额度，s_ok 为 500,000 额度
+            _, imp_z = server.post(f"/api/tp/v1/teacher/classes/{cid}/roster/import", {
+                "rawText": "zero.401@hust.edu.cn,零额度", "mode": "zero",
+            }, token=t_tok)
+            _, imp_ok = server.post(f"/api/tp/v1/teacher/classes/{cid}/roster/import", {
+                "rawText": "ok.401@hust.edu.cn,正常生", "mode": "allocate", "perStudentQuota": 500000,
+            }, token=t_tok)
+            m_ok_id = imp_ok["members"][0]["id"]
+
+            _, s_z = server.post("/api/tp/v1/student/register", {
+                "name": "零额度", "school": "华中科技大学",
+                "email": "zero.401@hust.edu.cn", "password": "pass1234",
+            })
+            _, s_ok = server.post("/api/tp/v1/student/register", {
+                "name": "正常生", "school": "华中科技大学",
+                "email": "ok.401@hust.edu.cn", "password": "pass1234",
+            })
+            _, cl_z = server.post("/api/tp/v1/student/claim", {"claimCode": ccode}, token=s_z["token"])
+            _, cl_ok = server.post("/api/tp/v1/student/claim", {"claimCode": ccode}, token=s_ok["token"])
+            key_zero = cl_z["initialPlainKey"]
+            key_ok = cl_ok["initialPlainKey"]
+
+            # 1) 缺 Key -> 401 missing_api_key（Anthropic & OpenAI 双信封）
+            code, body = _classify(server, {"X-Original-URI": "/v1/messages?beta=true"})
+            self.assertEqual(code, 401)
+            self.assertEqual(body["type"], "error")
+            self.assertEqual(body["error"]["code"], "missing_api_key")
+
+            code, body = _classify(server, {"X-Original-URI": "/v1/chat/completions"})
+            self.assertEqual(code, 401)
+            self.assertNotIn("type", body)
+            self.assertEqual(body["error"]["code"], "missing_api_key")
+            self.assertEqual(body["error"]["param"], "")
+
+            # 2) 无效 Key -> 401 invalid_api_key
+            code, body = _classify(server, {
+                "Authorization": "Bearer sk-not-exist-key",
+                "X-Original-URI": "/v1/chat/completions",
+            })
+            self.assertEqual(code, 401)
+            self.assertEqual(body["error"]["code"], "invalid_api_key")
+
+            # 3) 0 额度（X-Api-Key + /v1/messages）-> 402 insufficient_quota
+            code, body = _classify(server, {
+                "X-Api-Key": key_zero,
+                "X-Original-URI": "/v1/messages",
+            })
+            self.assertEqual(code, 402, body)
+            self.assertEqual(body["type"], "error")
+            self.assertEqual(body["error"]["type"], "insufficient_quota")
+            self.assertEqual(body["error"]["code"], "insufficient_quota")
+
+            # 4) 额度耗尽（New-API status=4 / remain_quota=0）-> 402 insufficient_quota（含 OpenAI 与不带 sk- 前缀兼容）
+            ref_ok = tp_service.course_owner_ref_of(cid, "ok.401@hust.edu.cn")
+            with server.connect("relay") as rconn:
+                pid_ok = int(rconn.execute(
+                    "SELECT provider_token_id FROM relay_keys WHERE owner_ref = ? AND state = 'active'",
+                    (ref_ok,),
+                ).fetchone()[0])
+            with server.new_api.lock:
+                server.new_api.tokens[pid_ok]["remain_quota"] = 0
+                server.new_api.tokens[pid_ok]["status"] = 4
+
+            code, body = _classify(server, {
+                "Authorization": "Bearer " + key_ok,
+                "X-Original-URI": "/v1/chat/completions",
+            })
+            self.assertEqual(code, 402, body)
+            self.assertEqual(body["error"]["code"], "insufficient_quota")
+            self.assertEqual(body["error"]["param"], "")
+
+            # 不带 sk- 前缀也应兼容命中哈希
+            code, body_no_prefix = _classify(server, {
+                "X-Api-Key": key_ok.removeprefix("sk-"),
+                "X-Original-URI": "/v1/messages",
+            })
+            self.assertEqual(code, 402, body_no_prefix)
+            self.assertEqual(body_no_prefix["error"]["code"], "insufficient_quota")
+
+            # 5) 教师手动暂停 -> 403 key_paused
+            code, p_res = server.post(f"/api/tp/v1/teacher/classes/{cid}/members/{m_ok_id}/toggle-pause", {}, token=t_tok)
+            self.assertEqual(code, 200, p_res)
+            code, body = _classify(server, {
+                "Authorization": "Bearer " + key_ok,
+                "X-Original-URI": "/v1/messages",
+            })
+            self.assertEqual(code, 403, body)
+            self.assertEqual(body["error"]["type"], "permission_error")
+            self.assertEqual(body["error"]["code"], "key_paused")
+
+            # 恢复后轮换密钥 -> 旧 Key 返回 401 key_revoked
+            code, r_res = server.post(f"/api/tp/v1/teacher/classes/{cid}/members/{m_ok_id}/toggle-pause", {}, token=t_tok)
+            self.assertEqual(code, 200, r_res)
+            code, rot = server.post(f"/api/tp/v1/student/courses/{cid}/key/rotate", {}, token=s_ok["token"])
+            self.assertEqual(code, 200, rot)
+            new_key_ok = rot["key"]
+            self.assertNotEqual(new_key_ok, key_ok)
+
+            code, body = _classify(server, {
+                "Authorization": "Bearer " + key_ok,
+                "X-Original-URI": "/v1/chat/completions",
+            })
+            self.assertEqual(code, 401, body)
+            self.assertEqual(body["error"]["code"], "key_revoked")
+
+            # 6) 课程结课归档 -> 新 Key 返回 403 course_archived
+            code, arch = server.post(f"/api/tp/v1/teacher/classes/{cid}/archive-settle", {}, token=t_tok)
+            self.assertEqual(code, 200, arch)
+            code, body = _classify(server, {
+                "X-Api-Key": new_key_ok,
+                "X-Original-URI": "/v1/messages",
+            })
+            self.assertEqual(code, 403, body)
+            self.assertEqual(body["error"]["code"], "course_archived")
+
+            # 7) 非回环来源调用 /internal/relay-401-classify -> 404
+            fake_handler = mock.MagicMock()
+            fake_handler.client_address = ("10.0.0.99", 51234)
+            fake_handler.path = "/internal/relay-401-classify"
+            fake_handler.headers = {}
+            app_server.Handler.do_GET(fake_handler)
+            fake_handler._send.assert_called_once_with(404, {"error": "not found"})
 
 
 if __name__ == "__main__":
