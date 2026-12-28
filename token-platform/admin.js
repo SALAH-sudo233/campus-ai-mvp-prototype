@@ -315,6 +315,8 @@
       },
       smtpStatus: {
         configured: Boolean(smtp.configured),
+        provider: smtp.provider || "",
+        tlsMode: smtp.tlsMode || "",
         hostMasked: smtp.hostMasked || "未配置",
         fromMasked: smtp.fromMasked || "未配置",
         port: smtp.port || "—"
@@ -481,15 +483,16 @@
       )
       : "";
 
+    var isResend = smtp.provider === "resend";
     var smtpBadge = smtp.configured
-      ? '<span class="status-pill is-active">已就绪</span>'
+      ? '<span class="status-pill is-active">' + (isResend ? "已就绪 · Resend API" : "已就绪") + "</span>"
       : '<span class="status-pill is-warn">未配置</span>';
 
     var smtpGuideHtml = !smtp.configured
       ? (
         '<div class="smtp-guide-box">' +
-          '<div><strong>当前未检测到完整 SMTP 环境变量配置</strong>，邮件验证码与测试发送将不可用。请在服务运行环境中配置以下变量后重启服务：</div>' +
-          '<code class="smtp-env-code mono">SMTP_HOST / SMTP_PORT / SMTP_USER / SMTP_PASSWORD / SMTP_FROM</code>' +
+          '<div><strong>当前未检测到完整邮件通道环境变量配置</strong>，邮件验证码与测试发送将不可用。请在服务运行环境中优先配置 Resend API 或传统 SMTP 变量后重启服务：</div>' +
+          '<code class="smtp-env-code mono">RESEND_API_KEY / RESEND_FROM（或 SMTP_HOST / SMTP_PORT / SMTP_USER / SMTP_PASSWORD / SMTP_FROM）</code>' +
         "</div>"
       )
       : "";
@@ -526,24 +529,29 @@
         "</div>" +
       "</div>";
 
+    var smtpHostLabel = isResend ? "发信通道" : "发件服务器 (Host)";
+    var smtpHostVal = isResend ? "Resend API (api.resend.com)" : smtp.hostMasked;
+    var smtpPortLabel = isResend ? "传输协议" : "SMTP 端口";
+    var smtpPortVal = isResend ? "HTTPS (443)" : String(smtp.port || "—");
+
     var smtpCardHtml =
       '<div class="card">' +
         '<div class="card-header">' +
           '<div>' +
-            '<div class="card-title">邮件验证码（SMTP）通道状态与自检</div>' +
-            '<div class="card-sub">用于教师/学生注册及找回密码邮箱验证码投递</div>' +
+            '<div class="card-title">邮件验证码通道状态与自检</div>' +
+            '<div class="card-sub">用于教师/学生注册及找回密码邮箱验证码投递' + (smtp.configured && isResend ? " · 当前使用 Resend API" : "") + "</div>" +
           "</div>" +
           smtpBadge +
         "</div>" +
         '<div class="card-padded">' +
           '<div class="smtp-kv-grid">' +
             '<div class="smtp-kv-box">' +
-              '<div class="smtp-kv-label">发件服务器 (Host)</div>' +
-              '<div class="smtp-kv-val mono" title="' + escapeHtml(smtp.hostMasked) + '">' + escapeHtml(smtp.hostMasked) + "</div>" +
+              '<div class="smtp-kv-label">' + escapeHtml(smtpHostLabel) + "</div>" +
+              '<div class="smtp-kv-val mono" title="' + escapeHtml(smtpHostVal) + '">' + escapeHtml(smtpHostVal) + "</div>" +
             "</div>" +
             '<div class="smtp-kv-box">' +
-              '<div class="smtp-kv-label">SMTP 端口</div>' +
-              '<div class="smtp-kv-val mono">' + escapeHtml(String(smtp.port || "—")) + "</div>" +
+              '<div class="smtp-kv-label">' + escapeHtml(smtpPortLabel) + "</div>" +
+              '<div class="smtp-kv-val mono">' + escapeHtml(smtpPortVal) + "</div>" +
             "</div>" +
             '<div class="smtp-kv-box">' +
               '<div class="smtp-kv-label">发件人 (From)</div>' +

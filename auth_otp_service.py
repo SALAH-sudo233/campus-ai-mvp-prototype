@@ -1,14 +1,13 @@
 """教育邮箱 OTP 四态准入与后台员工账密登录服务。"""
-import email.message
 import hashlib
 import hmac
 import os
 import secrets
-import smtplib
 import time
 
 import authz
 import config
+import email_sender
 import org_service
 from identity import normalize_identity, owner_ref_of
 
@@ -61,31 +60,19 @@ def _resolve_org_and_check_email(conn, org_slug, email_raw):
 
 
 def _smtp_config():
-    host = os.environ.get("SMTP_HOST", "").strip()
-    port_raw = os.environ.get("SMTP_PORT", "465").strip() or "465"
-    try:
-        port = int(port_raw)
-    except ValueError:
-        port = 465
-    user = os.environ.get("SMTP_USER", "").strip()
-    password = os.environ.get("SMTP_PASSWORD", "").strip()
-    sender = os.environ.get("SMTP_FROM", "").strip() or user
+    host, port, _tls_mode, user, password, sender = email_sender.smtp_config()
     return host, port, user, password, sender
 
 
-def _send_smtp_code(host, port, user, password, sender, recipient, org_name, code):
-    msg = email.message.EmailMessage()
-    msg["Subject"] = f"[{config.V1_PRODUCT_NAME}] 邮箱登录验证码：{code}"
-    msg["From"] = sender
-    msg["To"] = recipient
-    msg.set_content(
-        f"你正在登录 {config.V1_PRODUCT_NAME}（{org_name}）。\n\n"
-        f"本次登录验证码为：{code}\n"
-        f"有效期 10 分钟，请勿向他人泄露。\n"
+def _send_smtp_code(host, port, user, password, sender, recipient, org_name, code, tls_mode=None):
+    subject, text_body, html_body = email_sender.render_otp_email(
+        config.V1_PRODUCT_NAME, f"{org_name}邮箱登录", code=code
     )
-    with smtplib.SMTP_SSL(host, port, timeout=10) as client:
-        client.login(user, password)
-        client.send_message(msg)
+    resolved_tls = tls_mode or ("starttls" if int(port) == 587 else "ssl")
+    email_sender.send_via_smtp(
+        host, port, resolved_tls, user, password, sender, recipient,
+        subject, text_body, html_body=html_body, timeout=10,
+    )
 
 
 def _record_login_failure(conn, owner_ref, now):
@@ -106,10 +93,20 @@ def _record_login_failure(conn, owner_ref, now):
 
 
 def send_code(db_fn, lock, org_slug, email, client_ip=None):
-    smtp_host, smtp_port, smtp_user, smtp_pass, smtp_from = _smtp_config()
-    smtp_ready = bool(smtp_host and smtp_user and smtp_pass)
+    resend_key, resend_from, resend_base = email_sender.resend_config()
+    smtp_host, smtp_port, smtp_tls_mode, smtp_user, smtp_pass, smtp_from = email_sender.smtp_config()
+    smtp_ready = bool(smtp_host and smtp_from and (not smtp_user or smtp_pass))
     dev_mode = os.environ.get("OTP_DEV_MODE", "").strip() == "1"
-    if not smtp_ready and not dev_mode:
+
+    if resend_key:
+        if not resend_from:
+            return 503, {"error": "邮件验证码发信服务（Resend）配置不完整，请配置 RESEND_FROM 或 SMTP_FROM"}
+        target_channel = "resend"
+    elif smtp_ready:
+        target_channel = "smtp"
+    elif dev_mode:
+        target_channel = "dev"
+    else:
         return 503, {"error": "邮件验证码服务尚未配置"}
 
     now = time.time()
@@ -151,9 +148,9 @@ def send_code(db_fn, lock, org_slug, email, client_ip=None):
                     conn.execute("ROLLBACK")
                     return 429, {"error": "当前网络请求验证码过于频繁，请稍后再试"}
 
-            if smtp_ready:
+            if target_channel in ("resend", "smtp"):
                 code = f"{secrets.randbelow(1000000):06d}"
-                delivery_mode = "smtp"
+                delivery_mode = target_channel
             else:
                 dev_code = os.environ.get("OTP_DEV_CODE", "").strip()
                 code = dev_code if dev_code else f"{secrets.randbelow(1000000):06d}"
@@ -173,10 +170,21 @@ def send_code(db_fn, lock, org_slug, email, client_ip=None):
         finally:
             conn.close()
 
-    if delivery_mode == "smtp":
+    if delivery_mode in ("resend", "smtp"):
         try:
-            _send_smtp_code(smtp_host, smtp_port, smtp_user, smtp_pass, smtp_from,
-                            email_norm, org_row["name"], code)
+            if delivery_mode == "resend":
+                subject, text_body, html_body = email_sender.render_otp_email(
+                    config.V1_PRODUCT_NAME, f"{org_row['name']}邮箱登录", code=code
+                )
+                email_sender.send_via_resend(
+                    resend_key, resend_from, email_norm, subject, text_body,
+                    html_body=html_body, api_base=resend_base, timeout=10,
+                )
+            else:
+                _send_smtp_code(
+                    smtp_host, smtp_port, smtp_user, smtp_pass, smtp_from,
+                    email_norm, org_row["name"], code, tls_mode=smtp_tls_mode,
+                )
         except Exception:
             with lock:
                 conn = db_fn()

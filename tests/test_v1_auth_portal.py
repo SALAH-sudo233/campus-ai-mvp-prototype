@@ -60,7 +60,7 @@ class V1AuthAndPortalTests(unittest.TestCase):
             code, cfg = server.get("/api/v1/config")
             self.assertEqual(code, 200, cfg)
             self.assertEqual(cfg["productName"], "浣溪AI Lab")
-            self.assertEqual([m["id"] for m in cfg["allowedModels"]], ["deepseek-flash", "deepseek-v4-pro"])
+            self.assertEqual([m["id"] for m in cfg["allowedModels"]], [m["id"] for m in config.V1_ALLOWED_MODELS])
             suffixes = {c["slug"]: c["emailSuffix"] for c in cfg["colleges"]}
             self.assertEqual(suffixes["hust-software"], "@hust.edu.cn")
             self.assertEqual(suffixes["whu-cs"], "@whu.edu.cn")
@@ -640,6 +640,105 @@ class V1AuthAndPortalTests(unittest.TestCase):
             code, rev2 = server.post("/api/v1/key/reveal", {}, token)
             self.assertEqual(code, 200, rev2)
             self.assertEqual(rev2["key"], plain2)
+
+    def test_resend_send_code_success_and_failure_rollback(self):
+        import http.server
+        import json
+        import re
+
+        state = {"status": 200, "requests": []}
+
+        class _ResendHandler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_POST(self):
+                length = int(self.headers.get("Content-Length") or 0)
+                raw = self.rfile.read(length) if length > 0 else b"{}"
+                state["requests"].append({
+                    "path": self.path,
+                    "auth": self.headers.get("Authorization"),
+                    "ua": self.headers.get("User-Agent"),
+                    "body": json.loads(raw.decode("utf-8")),
+                })
+                code_out = state["status"]
+                resp_bytes = json.dumps({"id": "em_v1_1"} if code_out < 300 else {"message": "fail"}).encode("utf-8")
+                self.send_response(code_out)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(resp_bytes)))
+                self.end_headers()
+                self.wfile.write(resp_bytes)
+
+        httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _ResendHandler)
+        port = httpd.server_address[1]
+        th = threading.Thread(target=httpd.serve_forever, daemon=True)
+        th.start()
+        try:
+            resend_base = f"http://127.0.0.1:{port}"
+            secret_key = "re_portal_secret_456"
+            with DemoServer(env_overrides={
+                "RESEND_API_KEY": secret_key,
+                "RESEND_FROM": "Huanxi Lab <noreply@aihuanxi.ai>",
+                "RESEND_API_BASE": resend_base,
+            }) as server:
+                code, sc = server.post("/api/v1/auth/email/send-code", {
+                    "orgSlug": "hust-software",
+                    "email": "alice.resend@hust.edu.cn",
+                })
+                self.assertEqual(code, 200, sc)
+                self.assertEqual(sc["deliveryMode"], "resend")
+                req_ok = state["requests"][-1]
+                self.assertEqual(req_ok["path"], "/emails")
+                self.assertEqual(req_ok["auth"], "Bearer " + secret_key)
+                self.assertEqual(req_ok["ua"], "Huanxi-Campus-OTP/1.0")
+                self.assertEqual(req_ok["body"]["to"], ["alice.resend@hust.edu.cn"])
+                self.assertTrue(req_ok["body"]["html"])
+                otp_code = re.search(r"\b(\d{6})\b", req_ok["body"]["text"]).group(1)
+
+                code, ver = server.post("/api/v1/auth/email/verify", {
+                    "orgSlug": "hust-software",
+                    "email": "alice.resend@hust.edu.cn",
+                    "code": otp_code,
+                })
+                self.assertEqual(code, 200, ver)
+
+                # Resend 失败 -> 503 且回滚 email_otp_codes；恢复后立即重试成功
+                state["status"] = 500
+                code, fail_sc = server.post("/api/v1/auth/email/send-code", {
+                    "orgSlug": "hust-software",
+                    "email": "bob.resend@hust.edu.cn",
+                })
+                self.assertEqual(code, 503, fail_sc)
+                self.assertNotIn(secret_key, json.dumps(fail_sc))
+                with sqlite3.connect(server.db_path) as conn:
+                    cnt = conn.execute(
+                        "SELECT COUNT(*) FROM email_otp_codes WHERE email_norm = 'bob.resend@hust.edu.cn'"
+                    ).fetchone()[0]
+                self.assertEqual(cnt, 0)
+
+                state["status"] = 200
+                code, retry_sc = server.post("/api/v1/auth/email/send-code", {
+                    "orgSlug": "hust-software",
+                    "email": "bob.resend@hust.edu.cn",
+                })
+                self.assertEqual(code, 200, retry_sc)
+                self.assertEqual(retry_sc["deliveryMode"], "resend")
+
+            # 配置了 RESEND_API_KEY 但缺失发件人时，不静默降级到 OTP_DEV_MODE
+            with DemoServer(env_overrides={
+                "RESEND_API_KEY": secret_key,
+                "RESEND_FROM": "",
+                "SMTP_FROM": "",
+                "OTP_DEV_MODE": "1",
+            }) as server:
+                code, inc = server.post("/api/v1/auth/email/send-code", {
+                    "orgSlug": "hust-software",
+                    "email": "carol.resend@hust.edu.cn",
+                })
+                self.assertEqual(code, 503, inc)
+        finally:
+            httpd.shutdown()
+            httpd.server_close()
 
 
 if __name__ == "__main__":

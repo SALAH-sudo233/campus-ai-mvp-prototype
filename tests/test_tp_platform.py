@@ -1549,6 +1549,139 @@ class TpPlatformTests(unittest.TestCase):
             with server.new_api.lock:
                 self.assertEqual(server.new_api.tokens[pid]["model_limits"], ",".join(chosen_update))
 
+    def test_resend_otp_email_delivery_status_and_rollback(self):
+        import http.server
+        import re
+        import threading
+
+        state = {"status": 200, "requests": []}
+
+        class _ResendHandler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_POST(self):
+                length = int(self.headers.get("Content-Length") or 0)
+                raw = self.rfile.read(length) if length > 0 else b"{}"
+                state["requests"].append({
+                    "path": self.path,
+                    "auth": self.headers.get("Authorization"),
+                    "ua": self.headers.get("User-Agent"),
+                    "ctype": self.headers.get("Content-Type"),
+                    "body": json.loads(raw.decode("utf-8")),
+                })
+                code_out = state["status"]
+                resp_bytes = json.dumps({"id": "em_mock_1"} if code_out < 300 else {"message": "rejected"}).encode("utf-8")
+                self.send_response(code_out)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(resp_bytes)))
+                self.end_headers()
+                self.wfile.write(resp_bytes)
+
+        httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _ResendHandler)
+        port = httpd.server_address[1]
+        th = threading.Thread(target=httpd.serve_forever, daemon=True)
+        th.start()
+        try:
+            resend_base = f"http://127.0.0.1:{port}"
+            secret_key = "re_test_secret_123"
+            with mock.patch.dict(os.environ, {
+                "RESEND_API_KEY": secret_key,
+                "RESEND_FROM": "",
+                "SMTP_FROM": "",
+                "DEMO_ALLOW_RESET": "0",
+            }, clear=False):
+                st_incomplete = tp_service._smtp_status()
+                self.assertFalse(st_incomplete["configured"])
+                self.assertEqual(st_incomplete["provider"], "")
+                err_incomplete = tp_service._send_tp_otp_email("u@hust.edu.cn", "teacher_register", "123456")
+                self.assertEqual(err_incomplete[0], 503)
+
+            with DemoServer(env_overrides={
+                "DEMO_ALLOW_RESET": "0",
+                "TP_ENFORCE_ADMISSION": "1",
+                "TP_REQUIRE_EMAIL_OTP": "1",
+                "RESEND_API_KEY": secret_key,
+                "RESEND_FROM": "浣溪 AI Lab <otp@mail.aihuanxi.ai>",
+                "RESEND_API_BASE": resend_base,
+            }) as server:
+                admin_tok = server.admin_token()
+                code, aboot = server.get("/api/tp/v1/admin/bootstrap", token=admin_tok)
+                self.assertEqual(code, 200, aboot)
+                smtp_st = aboot["smtpStatus"]
+                self.assertTrue(smtp_st["configured"])
+                self.assertEqual(smtp_st["provider"], "resend")
+                self.assertEqual(smtp_st["hostMasked"], "api.resend.com")
+                self.assertEqual(smtp_st["port"], 443)
+                self.assertEqual(smtp_st["tlsMode"], "https")
+                self.assertEqual(smtp_st["fromMasked"], "浣溪 AI Lab <ot***@mail.aihuanxi.ai>")
+                self.assertNotIn(secret_key, json.dumps(aboot))
+
+                code, wl = server.post("/api/tp/v1/admin/whitelist", {
+                    "email": "resend.prof@hust.edu.cn",
+                    "presetName": "严教授",
+                    "presetSchool": "华中科技大学",
+                }, token=admin_tok)
+                self.assertEqual(code, 201, wl)
+
+                code, sc = server.post("/api/tp/v1/auth/send-code", {
+                    "purpose": "teacher_register", "email": "resend.prof@hust.edu.cn",
+                })
+                self.assertEqual(code, 200, sc)
+                req_reg = state["requests"][-1]
+                self.assertEqual(req_reg["path"], "/emails")
+                self.assertEqual(req_reg["auth"], "Bearer " + secret_key)
+                self.assertEqual(req_reg["ua"], "Huanxi-Campus-OTP/1.0")
+                self.assertEqual(req_reg["body"]["from"], "浣溪 AI Lab <otp@mail.aihuanxi.ai>")
+                self.assertEqual(req_reg["body"]["to"], ["resend.prof@hust.edu.cn"])
+                self.assertTrue(req_reg["body"]["subject"])
+                self.assertTrue(req_reg["body"]["text"])
+                self.assertIn("<div", req_reg["body"]["html"])
+                otp_match = re.search(r"\b(\d{6})\b", req_reg["body"]["text"])
+                self.assertIsNotNone(otp_match)
+                otp_code = otp_match.group(1)
+
+                code, reg = server.post("/api/tp/v1/teacher/register", {
+                    "name": "严教授", "title": "教授", "school": "华中科技大学",
+                    "email": "resend.prof@hust.edu.cn", "password": "pass1234",
+                    "emailCode": otp_code,
+                })
+                self.assertEqual(code, 201, reg)
+
+                # 后台自检接口走 Resend
+                code, smtp_test = server.post("/api/tp/v1/admin/smtp/test", {
+                    "toEmail": "ops@hust.edu.cn",
+                }, token=admin_tok)
+                self.assertEqual(code, 200, smtp_test)
+                self.assertEqual(smtp_test["provider"], "resend")
+                req_test = state["requests"][-1]
+                self.assertEqual(req_test["path"], "/emails")
+                self.assertEqual(req_test["body"]["to"], ["ops@hust.edu.cn"])
+                self.assertTrue(req_test["body"]["html"])
+
+                # Resend 返回 422 时返回 502（不泄露密钥），回滚 OTP 后恢复 200 可立即重试
+                state["status"] = 422
+                code, fail_sc = server.post("/api/tp/v1/auth/send-code", {
+                    "purpose": "teacher_reset", "email": "resend.prof@hust.edu.cn",
+                })
+                self.assertEqual(code, 502, fail_sc)
+                self.assertNotIn(secret_key, json.dumps(fail_sc))
+                with server.connect("main") as conn:
+                    cnt = conn.execute(
+                        "SELECT COUNT(*) FROM tp_email_otps WHERE email_norm = 'resend.prof@hust.edu.cn' "
+                        "AND purpose = 'teacher_reset'"
+                    ).fetchone()[0]
+                self.assertEqual(cnt, 0)
+
+                state["status"] = 200
+                code, retry_sc = server.post("/api/tp/v1/auth/send-code", {
+                    "purpose": "teacher_reset", "email": "resend.prof@hust.edu.cn",
+                })
+                self.assertEqual(code, 200, retry_sc)
+        finally:
+            httpd.shutdown()
+            httpd.server_close()
+
 
 if __name__ == "__main__":
     unittest.main()

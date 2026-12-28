@@ -5,7 +5,6 @@
 """
 import contextlib
 import csv
-import email.message
 import hashlib
 import hmac
 import inspect
@@ -14,12 +13,12 @@ import json
 import os
 import re
 import secrets
-import smtplib
 import time
 import urllib.parse
 
 import authz
 import config
+import email_sender
 import org_service
 import portal_service
 import relay
@@ -163,17 +162,7 @@ def _email_matches_suffix(email_norm, domain_suffix):
 
 
 def _mask_email(email_str):
-    raw = str(email_str or "").strip()
-    if "@" not in raw:
-        return "***"
-    local, domain = raw.split("@", 1)
-    if len(local) <= 1:
-        masked_local = (local or "*") + "***"
-    elif len(local) == 2:
-        masked_local = local[0] + "***"
-    else:
-        masked_local = local[:2] + "***"
-    return masked_local + "@" + domain
+    return email_sender.mask_email(email_str)
 
 
 def _mask_host(host_str):
@@ -1124,19 +1113,7 @@ def _otp_code_hash(purpose, email_norm, code):
 
 
 def _smtp_config():
-    host = os.environ.get("SMTP_HOST", "").strip()
-    port_raw = os.environ.get("SMTP_PORT", "465").strip() or "465"
-    try:
-        port = int(port_raw)
-    except ValueError:
-        port = 465
-    tls_mode = os.environ.get("SMTP_TLS_MODE", "").strip().lower()
-    if tls_mode not in ("ssl", "starttls"):
-        tls_mode = "starttls" if port == 587 else "ssl"
-    user = os.environ.get("SMTP_USER", "").strip()
-    password = os.environ.get("SMTP_PASSWORD", "").strip()
-    sender = os.environ.get("SMTP_FROM", "").strip() or user
-    return host, port, tls_mode, user, password, sender
+    return email_sender.smtp_config()
 
 
 def _smtp_sink_path():
@@ -1146,11 +1123,26 @@ def _smtp_sink_path():
 
 
 def _smtp_status():
+    sink_ready = bool(_smtp_sink_path())
+    api_key, resend_sender, _ = email_sender.resend_config()
+    if api_key:
+        resend_ready = bool(resend_sender)
+        return {
+            "configured": resend_ready or sink_ready,
+            "provider": "resend" if resend_ready else ("sink" if sink_ready else ""),
+            "hostMasked": "api.resend.com" if resend_ready else "",
+            "fromMasked": _mask_email(resend_sender) if resend_ready else "",
+            "userMasked": "",
+            "port": 443,
+            "tlsMode": "https",
+        }
+
     host, port, tls_mode, user, password, sender = _smtp_config()
     smtp_ready = bool(host and sender and (not user or password))
-    sink_ready = bool(_smtp_sink_path())
+    provider = "smtp" if smtp_ready else ("sink" if sink_ready else "")
     return {
         "configured": smtp_ready or sink_ready,
+        "provider": provider,
         "hostMasked": _mask_host(host),
         "fromMasked": _mask_email(sender) if sender else "",
         "userMasked": _mask_email(user) if user else "",
@@ -1169,50 +1161,42 @@ def _send_tp_otp_email(recipient, purpose, code):
             fh.write(json.dumps({"to": recipient, "purpose": purpose, "code": code}, ensure_ascii=False) + "\n")
         return None
 
-    host, port, tls_mode, user, password, sender = _smtp_config()
-    if not host or not sender or (user and not password):
-        return 503, {"error": "邮件验证码发信服务（SMTP）尚未配置，请联系浣溪管理员配置发信通道"}
-
     purpose_labels = {
         "teacher_register": "教师账号注册验证",
         "student_register": "学生账号注册验证",
         "teacher_reset": "教师密码重置验证",
         "student_reset": "学生密码重置验证",
-        "smtp_test": "浣溪运营后台 SMTP 发信自检",
+        "smtp_test": "浣溪运营后台邮件发信自检",
     }
     label = purpose_labels.get(purpose, "邮箱验证")
-    msg = email.message.EmailMessage()
-    msg["From"] = sender
-    msg["To"] = recipient
-    if purpose == "smtp_test":
-        msg["Subject"] = "[%s] %s" % (config.V1_PRODUCT_NAME, label)
-        msg.set_content(
-            "这是一封来自 %s（浣溪运营后台）的 SMTP 发信通道测试邮件。\n"
-            "如果您收到此邮件，说明邮件验证码发信通道已配置成功。\n" % config.V1_PRODUCT_NAME
-        )
-    else:
-        msg["Subject"] = "[%s] %s验证码" % (config.V1_PRODUCT_NAME, label)
-        msg.set_content(
-            "您正在进行「%s」。\n\n"
-            "本次邮箱验证码为：%s\n"
-            "有效期 10 分钟，请勿向他人泄露。\n" % (label, code)
-        )
+    is_test = purpose == "smtp_test"
+    subject, text_body, html_body = email_sender.render_otp_email(
+        config.V1_PRODUCT_NAME, label, code=code, is_test=is_test
+    )
+
+    api_key, resend_sender, api_base = email_sender.resend_config()
+    if api_key:
+        if not resend_sender:
+            return 503, {"error": "邮件验证码发信服务（Resend）配置不完整，请配置 RESEND_FROM 或 SMTP_FROM"}
+        try:
+            email_sender.send_via_resend(
+                api_key, resend_sender, recipient, subject, text_body,
+                html_body=html_body, api_base=api_base, timeout=10,
+            )
+        except email_sender.EmailSendError:
+            return 502, {"error": "验证码邮件发送失败，请稍后重试或联系管理员检查 Resend 配置"}
+        return None
+
+    host, port, tls_mode, user, password, sender = _smtp_config()
+    if not host or not sender or (user and not password):
+        return 503, {"error": "邮件验证码发信服务尚未配置，请联系浣溪管理员配置 Resend 或 SMTP 发信通道"}
 
     try:
-        if tls_mode == "starttls":
-            with smtplib.SMTP(host, port, timeout=10) as client:
-                client.ehlo()
-                client.starttls()
-                client.ehlo()
-                if user and password:
-                    client.login(user, password)
-                client.send_message(msg)
-        else:
-            with smtplib.SMTP_SSL(host, port, timeout=10) as client:
-                if user and password:
-                    client.login(user, password)
-                client.send_message(msg)
-    except (smtplib.SMTPException, OSError, TimeoutError):
+        email_sender.send_via_smtp(
+            host, port, tls_mode, user, password, sender, recipient,
+            subject, text_body, html_body=html_body, timeout=10,
+        )
+    except email_sender.EmailSendError:
         return 502, {"error": "验证码邮件发送失败，请稍后重试或联系管理员检查 SMTP 配置"}
     return None
 
@@ -1365,7 +1349,7 @@ def auth_send_code(db_fn, lock, data, client_ip=""):
 
             if not _smtp_status()["configured"]:
                 conn.execute("ROLLBACK")
-                return 503, {"error": "邮件验证码发信服务（SMTP）尚未配置，请联系浣溪管理员配置发信通道"}
+                return 503, {"error": "邮件验证码发信服务尚未配置，请联系浣溪管理员配置 Resend 或 SMTP 发信通道"}
 
             latest = conn.execute(
                 "SELECT created_at FROM tp_email_otps WHERE email_norm = ? AND purpose = ? "
@@ -4229,7 +4213,13 @@ def admin_smtp_test(db_fn, lock, principal, data):
             raise
         finally:
             conn.close()
-    return 200, {"ok": True, "message": "测试邮件已发送至 %s" % to_email}
+    status = _smtp_status()
+    provider_label = "Resend" if status.get("provider") == "resend" else "SMTP"
+    return 200, {
+        "ok": True,
+        "provider": status.get("provider") or "",
+        "message": "测试邮件已通过 %s 发送至 %s" % (provider_label, to_email),
+    }
 
 
 def admin_list_applications(db_fn, principal):
