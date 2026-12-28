@@ -81,7 +81,7 @@ body {
   line-height: 1.5;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
-  overflow-x: hidden;
+  overflow-x: clip;
 }
 
 a {
@@ -923,6 +923,7 @@ body.is-immersive .teacher-layout {
   padding: 16px 12px 14px;
   position: sticky;
   top: var(--topbar-height);
+  align-self: start;
   height: calc(100vh - var(--topbar-height));
   overflow-y: auto;
 }
@@ -1120,6 +1121,7 @@ body.is-immersive .teacher-sidebar {
 
 .page-container {
   width: 100%;
+  min-width: 0;
   max-width: 1240px;
   margin: 0 auto;
   padding: 24px 28px 16px;
@@ -2798,6 +2800,8 @@ body.is-immersive .student-shell {
   padding: 18px 20px;
   box-shadow: var(--shadow-xs);
   margin-bottom: 18px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .apikey-top {
@@ -2881,6 +2885,8 @@ body.is-immersive .student-shell {
 
 .code-block-wrap {
   position: relative;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .code-block {
@@ -2888,12 +2894,14 @@ body.is-immersive .student-shell {
   background-color: #0F172A;
   color: #E2E8F0;
   border-radius: 10px;
-  padding: 13px 15px;
+  padding: 13px 88px 13px 15px;
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-size: 12px;
   line-height: 1.55;
   overflow-x: auto;
   white-space: pre;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .code-copy-btn {
@@ -2920,6 +2928,19 @@ body.is-immersive .student-shell {
   grid-template-columns: minmax(0, 1.65fr) minmax(290px, 1fr);
   gap: 16px;
   margin-bottom: 18px;
+  align-items: stretch;
+}
+
+.student-usage-grid > .chart-card,
+.student-usage-grid > .card {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.student-usage-grid > .chart-card > .chart-body,
+.student-usage-grid > .card > .card-padded {
+  flex: 1;
 }
 
 .detail-tabs-card {
@@ -3626,6 +3647,7 @@ body.is-immersive .student-console-layout {
   padding: 16px 12px 14px;
   position: sticky;
   top: var(--topbar-height);
+  align-self: start;
   height: calc(100vh - var(--topbar-height));
   overflow-y: auto;
 }
@@ -4257,6 +4279,8 @@ body.is-immersive .student-sidebar {
   display: flex;
   flex-direction: column;
   gap: 10px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .inline-snippet-top {

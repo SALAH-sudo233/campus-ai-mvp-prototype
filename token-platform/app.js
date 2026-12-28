@@ -3382,7 +3382,9 @@
         "# 或终端设置环境变量后启动 dsh：\n" +
         "export DEEPSEEK_BASE_URL=\"" + rootBaseUrl + "\"\n" +
         "export DEEPSEEK_API_KEY=\"" + keyStr + "\"\n" +
-        "# Windows PowerShell: $env:DEEPSEEK_BASE_URL=\"" + rootBaseUrl + "\"; $env:DEEPSEEK_API_KEY=\"" + keyStr + "\"\n" +
+        "# Windows PowerShell：\n" +
+        "# $env:DEEPSEEK_BASE_URL=\"" + rootBaseUrl + "\"\n" +
+        "# $env:DEEPSEEK_API_KEY=\"" + keyStr + "\"\n" +
         "dsh",
       cursor:
         "// 课程专属配置：" + cls.courseName + " · " + cls.className + "（" + cls.claimCode + "）\n" +
