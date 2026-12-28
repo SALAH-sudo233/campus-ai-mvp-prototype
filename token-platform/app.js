@@ -2363,6 +2363,60 @@
     };
   }
 
+  function renderGroupedModelCheckboxes(models, selectedIds, opts) {
+    var options = opts || {};
+    var cbClass = options.cbClass || "guard-model-cb";
+    var cbActionAttr = options.cbAction ? (' data-action="' + escapeHtml(options.cbAction) + '"') : "";
+    var disabledAttr = options.disabled ? " disabled" : "";
+    var gridCls = options.wide ? "model-checkbox-grid is-wide" : "model-checkbox-grid is-modal";
+
+    var selectedMap = {};
+    (selectedIds || []).forEach(function (id) {
+      if (id) selectedMap[id] = true;
+    });
+
+    var deepseekList = [];
+    var glmList = [];
+    var otherList = [];
+    (models || []).forEach(function (m) {
+      if (!m || !m.id) return;
+      if (m.id.indexOf("glm-") === 0) glmList.push(m);
+      else if (m.id.indexOf("deepseek-") === 0) deepseekList.push(m);
+      else otherList.push(m);
+    });
+
+    var groups = [];
+    if (deepseekList.length) groups.push({ title: "DeepSeek 系列", items: deepseekList });
+    if (glmList.length) groups.push({ title: "GLM 系列", items: glmList });
+    if (otherList.length) groups.push({ title: "其他模型", items: otherList });
+
+    return (
+      '<div class="model-groups-stack">' +
+        groups.map(function (grp) {
+          var chipsHtml = grp.items.map(function (m) {
+            var checked = selectedMap[m.id] ? " checked" : "";
+            var titleText = (m.label || m.short || m.id) + " · " + m.id;
+            return (
+              '<label class="checkbox-label model-checkbox-chip" title="' + escapeHtml(titleText) + '">' +
+                '<input type="checkbox" class="' + escapeHtml(cbClass) + '"' + cbActionAttr + ' value="' + escapeHtml(m.id) + '"' + checked + disabledAttr + '>' +
+                '<span class="model-checkbox-text">' +
+                  '<span class="model-checkbox-name">' + escapeHtml(m.short || m.id) + '</span>' +
+                  '<span class="model-checkbox-id mono">' + escapeHtml(m.id) + '</span>' +
+                '</span>' +
+              '</label>'
+            );
+          }).join("");
+          return (
+            '<div class="model-group-block">' +
+              '<div class="model-group-title">' + escapeHtml(grp.title) + '</div>' +
+              '<div class="' + gridCls + '">' + chipsHtml + '</div>' +
+            '</div>'
+          );
+        }).join("") +
+      '</div>'
+    );
+  }
+
   function renderClassAnalyticsTab(cls) {
     var roster = getRoster(cls.id);
     var cstAnalytics = getClassStats(cls);
@@ -2438,8 +2492,15 @@
               );
             }).join(""));
 
-    var disabledAttr = isArchived ? " disabled" : "";
+    var isArchivedFlag = isArchived;
     var supportedModels = getSupportedModels();
+    var selectedAllowedIds = cls.allowedModels || [];
+    var modelGroupsHtml = renderGroupedModelCheckboxes(supportedModels, selectedAllowedIds, {
+      cbClass: "guard-model-cb",
+      cbAction: "guard-model-toggle",
+      disabled: isArchivedFlag,
+      wide: true
+    });
 
     return (
       '<div class="flex-between" style="margin-bottom:14px;">' +
@@ -2462,45 +2523,6 @@
             renderTrendSvgChart(trendData, "class-trend-chart") +
           '</div>' +
         '</div>' +
-        '<div class="guardrail-card">' +
-          '<div class="card-header">' +
-            '<div>' +
-              '<div class="card-title">本班模型与预警配置</div>' +
-              '<div class="card-sub">' + (isArchived ? "已结课归档 · 配置只读" : "保存后即时同步该课学生端") + '</div>' +
-            '</div>' +
-          '</div>' +
-          '<form class="guardrail-body" data-action="save-guardrails" data-class-id="' + escapeHtml(cls.id) + '">' +
-            '<div class="guardrail-row">' +
-              '<div class="guardrail-label"><span>本课可用模型白名单</span><span class="mono text-xs text-muted">已选 ' + (cls.allowedModels || []).length + ' / ' + supportedModels.length + '</span></div>' +
-              '<div class="model-checkbox-grid is-compact">' +
-                supportedModels.map(function (m) {
-                  var checked = (cls.allowedModels || []).indexOf(m.id) >= 0 ? " checked" : "";
-                  return (
-                    '<label class="checkbox-label model-checkbox-chip">' +
-                      '<input type="checkbox" class="guard-model-cb" value="' + escapeHtml(m.id) + '"' + checked + disabledAttr + '>' +
-                      '<span class="model-checkbox-text">' +
-                        '<span class="model-checkbox-name">' + escapeHtml(m.short) + '</span>' +
-                        '<span class="model-checkbox-id mono">' + escapeHtml(m.id) + '</span>' +
-                      '</span>' +
-                    '</label>'
-                  );
-                }).join("") +
-              '</div>' +
-            '</div>' +
-            '<div class="guardrail-row">' +
-              '<div class="guardrail-label"><span>低余量预警阈值</span><span class="mono text-xs">' + escapeHtml(cls.lowBalanceWarnPct || 15) + '%</span></div>' +
-              '<div class="guardrail-input-group">' +
-                '<input type="number" class="form-input mono" id="guard-warn-pct" min="5" max="50" step="1" value="' + escapeHtml(cls.lowBalanceWarnPct || 15) + '" required' + disabledAttr + '>' +
-                '<span class="guardrail-unit">% 以下标黄告急</span>' +
-              '</div>' +
-            '</div>' +
-            (!isArchived
-              ? '<div style="padding-top:12px;"><button type="submit" class="btn btn-primary btn-block">保存本班配置</button></div>'
-              : '') +
-          '</form>' +
-        '</div>' +
-      '</div>' +
-      '<div class="analytics-subgrid">' +
         '<div class="card">' +
           '<div class="card-header">' +
             '<div>' +
@@ -2512,6 +2534,38 @@
             modelDist.html +
           '</div>' +
         '</div>' +
+      '</div>' +
+      '<div class="guardrail-card" style="margin-top:16px;">' +
+        '<div class="card-header">' +
+          '<div>' +
+            '<div class="card-title">本班模型与预警配置</div>' +
+            '<div class="card-sub">' + (isArchivedFlag ? "已结课归档 · 配置只读" : "保存后即时同步该课学生端") + '</div>' +
+          '</div>' +
+          '<span class="guardrail-count-badge mono" id="guard-model-count" data-total="' + supportedModels.length + '">已选 ' + selectedAllowedIds.length + ' / ' + supportedModels.length + '</span>' +
+        '</div>' +
+        '<form class="guardrail-form" data-action="save-guardrails" data-class-id="' + escapeHtml(cls.id) + '">' +
+          '<div class="guardrail-body">' +
+            modelGroupsHtml +
+          '</div>' +
+          '<div class="guardrail-footer">' +
+            '<div class="guardrail-warn-inline">' +
+              '<span class="guardrail-warn-label">低余量预警阈值</span>' +
+              '<input type="number" class="form-input mono guardrail-warn-input" id="guard-warn-pct" min="5" max="50" step="1" value="' + escapeHtml(cls.lowBalanceWarnPct || 15) + '" required' + (isArchivedFlag ? " disabled" : "") + '>' +
+              '<span class="guardrail-unit">% 以下标黄告急</span>' +
+            '</div>' +
+            (!isArchivedFlag
+              ? '<button type="submit" class="btn btn-primary">保存本班配置</button>'
+              : '<span class="text-xs text-muted">已结课班级配置仅作历史只读展示</span>') +
+          '</div>' +
+        '</form>' +
+      '</div>' +
+      '<div class="analytics-subgrid">' +
+        '<div class="card">' +
+          '<div class="card-header">' +
+            '<div><div class="card-title">本班学生消耗排行 Top 6</div></div>' +
+          '</div>' +
+          '<div class="rank-list">' + rankHtml + '</div>' +
+        '</div>' +
         '<div class="card">' +
           '<div class="card-header">' +
             '<div>' +
@@ -2521,12 +2575,6 @@
           '</div>' +
           '<div class="rank-list">' + zeroHtml + '</div>' +
         '</div>' +
-      '</div>' +
-      '<div class="card" style="margin-top:16px;">' +
-        '<div class="card-header">' +
-          '<div><div class="card-title">本班学生消耗排行 Top 6</div></div>' +
-        '</div>' +
-        '<div class="rank-list">' + rankHtml + '</div>' +
       '</div>'
     );
   }
@@ -3746,20 +3794,13 @@
     if (m.type === "create-class") {
       var ccModels = getSupportedModels();
       var ccSelectedModels = Array.isArray(m.allowedModels) ? m.allowedModels : getSupportedModelIds();
-      var ccModelsHtml = ccModels.map(function (mod) {
-        var checked = ccSelectedModels.indexOf(mod.id) >= 0 ? " checked" : "";
-        return (
-          '<label class="checkbox-label model-checkbox-chip">' +
-            '<input type="checkbox" class="cc-model-cb" value="' + escapeHtml(mod.id) + '"' + checked + '>' +
-            '<span class="model-checkbox-text">' +
-              '<span class="model-checkbox-name">' + escapeHtml(mod.short) + '</span>' +
-              '<span class="model-checkbox-id mono">' + escapeHtml(mod.id) + '</span>' +
-            '</span>' +
-          '</label>'
-        );
-      }).join("");
+      var ccModelsHtml = renderGroupedModelCheckboxes(ccModels, ccSelectedModels, {
+        cbClass: "cc-model-cb",
+        disabled: false,
+        wide: false
+      });
       title = "新建教学班级";
-      sizeCls = "modal-md";
+      sizeCls = "modal-lg";
       bodyHtml =
         '<form id="modal-create-class-form" novalidate data-action="submit-create-class">' +
           '<div class="notice-banner is-info" style="margin-bottom:14px;">' +
@@ -3787,7 +3828,7 @@
           '</div>' +
           '<div class="form-field" style="margin-top:4px;">' +
             '<label class="form-label">允许调用模型<span class="required-mark">*</span></label>' +
-            '<div class="model-checkbox-grid">' + ccModelsHtml + '</div>' +
+            ccModelsHtml +
           '</div>' +
           '<div class="quota-ref-hint">' + formatHintHtml(cfg.quotaRefHint || "") + '</div>' +
           '<div class="form-error hidden" id="cc-error" style="margin-top:10px;"></div>' +
@@ -5698,6 +5739,16 @@
 
     if (action === "reward-recalc") {
       updateRewardModalTotal();
+      return;
+    }
+
+    if (action === "guard-model-toggle") {
+      var countBadge = document.getElementById("guard-model-count");
+      if (countBadge) {
+        var checkedCount = document.querySelectorAll(".guard-model-cb:checked").length;
+        var totalCount = countBadge.getAttribute("data-total") || document.querySelectorAll(".guard-model-cb").length;
+        countBadge.textContent = "已选 " + checkedCount + " / " + totalCount;
+      }
       return;
     }
 
