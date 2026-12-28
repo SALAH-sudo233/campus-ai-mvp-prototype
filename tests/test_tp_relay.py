@@ -926,6 +926,157 @@ class TpRelayTests(unittest.TestCase):
                 self.assertEqual(ctel["class_model_usage"][mname], 150 * idx)
             self.assertEqual(set(ctel["class_model_usage"].keys()), set(all_seven))
 
+    def test_claim_and_rotate_concurrent_archiving_or_pause_compensation(self):
+        with FakeNewApi() as fake, tempfile.TemporaryDirectory() as tmp, hard_quota_env(fake):
+            main_db = os.path.join(tmp, "main.sqlite")
+            relay_db = os.path.join(tmp, "relay.sqlite")
+            migrations.migrate(main_db)
+            relay.init(relay_db)
+
+            def db_fn():
+                conn = sqlite3.connect(main_db, timeout=15)
+                conn.row_factory = sqlite3.Row
+                conn.isolation_level = None
+                return conn
+
+            conn = db_fn()
+            try:
+                tp_service.ensure_tables(conn)
+            finally:
+                conn.close()
+
+            lock = threading.RLock()
+            hash_pw = lambda pw, salt: relay.digest(salt.hex() + ":" + pw)
+            _, t_reg = tp_service.teacher_register(db_fn, lock, hash_pw, relay.digest, {
+                "name": "陈老师", "title": "教授", "school": "华中科技大学",
+                "email": "chen.race@hust.edu.cn", "password": "pass1234",
+            })
+            t_user = tp_service.require_tp_user(db_fn, relay.digest, t_reg["token"], expected_role="teacher")
+            _, cls_res = tp_service.teacher_create_class(db_fn, lock, t_user, {
+                "courseName": "并发系统", "className": "CONC-1", "suggestedPerStudent": 300000,
+            })
+            cid, ccode = cls_res["cls"]["id"], cls_res["cls"]["claimCode"]
+
+            _, imp = tp_service.teacher_import_roster(db_fn, lock, t_user, cid, {
+                "rawText": "race1@hust.edu.cn,竞态生1\nrace2@hust.edu.cn,竞态生2",
+                "mode": "allocate", "perStudentQuota": 300000,
+            })
+            m1_id, m2_id = imp["members"][0]["id"], imp["members"][1]["id"]
+
+            def reg_stu(name, email):
+                _, sr = tp_service.student_register(db_fn, lock, hash_pw, relay.digest, {
+                    "name": name, "school": "华中科技大学", "email": email, "password": "pass1234",
+                })
+                return tp_service.require_tp_user(db_fn, relay.digest, sr["token"], expected_role="student")
+
+            s1 = reg_stu("竞态生1", "race1@hust.edu.cn")
+            s2 = reg_stu("竞态生2", "race2@hust.edu.cn")
+
+            # 1) student_claim 锁外发 Key 期间遇到班级进入 archiving -> 二次拦截 409、不返明文并补偿吊销上游 Key
+            orig_issue = tp_service._relay_issue_key
+
+            def _issue_then_archiving(*args, **kwargs):
+                res = orig_issue(*args, **kwargs)
+                c = db_fn()
+                try:
+                    c.execute("UPDATE tp_classes SET lifecycle = 'archiving' WHERE id = ?", (cid,))
+                    c.commit()
+                finally:
+                    c.close()
+                return res
+
+            with mock.patch.object(tp_service, "_relay_issue_key", side_effect=_issue_then_archiving):
+                c_claim, r_claim = tp_service.student_claim(db_fn, lock, relay_db, s1, {"claimCode": ccode})
+            self.assertEqual(c_claim, 409, r_claim)
+            self.assertNotIn("initialPlainKey", r_claim)
+            self.assertEqual(len(fake.tokens), 0)
+            ref1 = tp_service.course_owner_ref_of(cid, "race1@hust.edu.cn")
+            self.assertEqual(relay.status_for_owner(relay_db, ref1), "none")
+            with relay.connect(relay_db) as rconn:
+                rk_states = [
+                    r[0] for r in rconn.execute(
+                        "SELECT state FROM relay_keys WHERE owner_ref = ?", (ref1,)
+                    ).fetchall()
+                ]
+            self.assertEqual(rk_states, ["revoked"])
+
+            # archiving 期间所有班级写操作一律阻断，但重试 archive_settle 可幂等收敛为 archived
+            self.assertEqual(tp_service.teacher_import_roster(db_fn, lock, t_user, cid, {
+                "rawText": "race3@hust.edu.cn,竞态生3", "mode": "zero",
+            })[0], 409)
+            self.assertEqual(tp_service.teacher_lab_reward(db_fn, lock, relay_db, t_user, cid, {
+                "memberIds": [m2_id], "rewardTokens": 1000,
+            })[0], 409)
+            c_settle, r_settle = tp_service.teacher_archive_settle(db_fn, lock, relay_db, t_user, cid)
+            self.assertEqual(c_settle, 200, r_settle)
+            self.assertEqual(r_settle["cls"]["lifecycle"], "archived")
+
+            # 2) 新建班级 CONC-2 测试 student_claim 遇暂停 -> 403 且禁用上游 Key；student_rotate_key 遇暂停 -> 403 且禁用新 Key
+            _, cls2 = tp_service.teacher_create_class(db_fn, lock, t_user, {
+                "courseName": "并发系统2", "className": "CONC-2", "suggestedPerStudent": 300000,
+            })
+            cid2, ccode2 = cls2["cls"]["id"], cls2["cls"]["claimCode"]
+            _, imp2 = tp_service.teacher_import_roster(db_fn, lock, t_user, cid2, {
+                "rawText": "race1@hust.edu.cn,竞态生1\nrace2@hust.edu.cn,竞态生2",
+                "mode": "allocate", "perStudentQuota": 300000,
+            })
+            m2_1_id, m2_2_id = imp2["members"][0]["id"], imp2["members"][1]["id"]
+
+            def _issue_then_pause(*args, **kwargs):
+                res = orig_issue(*args, **kwargs)
+                c = db_fn()
+                try:
+                    c.execute("UPDATE tp_class_members SET status = 'paused', pause_reason = 'manual' WHERE id = ?", (m2_1_id,))
+                    c.commit()
+                finally:
+                    c.close()
+                return res
+
+            with mock.patch.object(tp_service, "_relay_issue_key", side_effect=_issue_then_pause):
+                c_pclaim, r_pclaim = tp_service.student_claim(db_fn, lock, relay_db, s1, {"claimCode": ccode2})
+            self.assertEqual(c_pclaim, 403, r_pclaim)
+            self.assertNotIn("initialPlainKey", r_pclaim)
+            ref2_1 = tp_service.course_owner_ref_of(cid2, "race1@hust.edu.cn")
+            with relay.connect(relay_db) as rconn:
+                pid2_1 = int(rconn.execute(
+                    "SELECT provider_token_id FROM relay_keys WHERE owner_ref = ? AND state = 'active'", (ref2_1,)
+                ).fetchone()[0])
+            self.assertEqual(fake.tokens[pid2_1]["status"], 2)
+
+            # 竞态生2正常认领后，在 rotate 锁外期间被老师暂停 -> 403、不返新明文、不更新 masked、上游新 Key 被禁用
+            c_ok2, r_ok2 = tp_service.student_claim(db_fn, lock, relay_db, s2, {"claimCode": ccode2})
+            self.assertEqual(c_ok2, 200, r_ok2)
+            old_masked = r_ok2["apiKeyMasked"]
+
+            orig_rotate = tp_service._relay_rotate_key
+
+            def _rotate_then_pause(*args, **kwargs):
+                res = orig_rotate(*args, **kwargs)
+                c = db_fn()
+                try:
+                    c.execute("UPDATE tp_class_members SET status = 'paused', pause_reason = 'manual' WHERE id = ?", (m2_2_id,))
+                    c.commit()
+                finally:
+                    c.close()
+                return res
+
+            with mock.patch.object(tp_service, "_relay_rotate_key", side_effect=_rotate_then_pause):
+                c_prot, r_prot = tp_service.student_rotate_key(db_fn, lock, relay_db, s2, cid2)
+            self.assertEqual(c_prot, 403, r_prot)
+            self.assertNotIn("key", r_prot)
+            ref2_2 = tp_service.course_owner_ref_of(cid2, "race2@hust.edu.cn")
+            with relay.connect(relay_db) as rconn:
+                pid2_2 = int(rconn.execute(
+                    "SELECT provider_token_id FROM relay_keys WHERE owner_ref = ? AND state = 'active'", (ref2_2,)
+                ).fetchone()[0])
+            self.assertEqual(fake.tokens[pid2_2]["status"], 2)
+            c = db_fn()
+            try:
+                cur_masked = c.execute("SELECT api_key_masked FROM tp_class_members WHERE id = ?", (m2_2_id,)).fetchone()[0]
+            finally:
+                c.close()
+            self.assertEqual(cur_masked, old_masked)
+
 
 if __name__ == "__main__":
     unittest.main()

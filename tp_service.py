@@ -2271,9 +2271,9 @@ def teacher_import_roster(db_fn, lock, teacher_user, class_id, data):
         try:
             conn.execute("BEGIN IMMEDIATE")
             cls_row = _require_owned_class(conn, tid, class_id)
-            if cls_row["lifecycle"] == "archived":
+            if cls_row["lifecycle"] != "active":
                 conn.execute("ROLLBACK")
-                return 409, {"error": "已结课班级不可再导入学生"}
+                return 409, {"error": "已结课或正在归档的班级不可再导入学生"}
             if req_id:
                 cached = _check_idempotency(conn, "import:%s:%s:%s" % (tid, class_id, req_id))
                 if cached is not None:
@@ -2388,8 +2388,8 @@ def teacher_batch_align(db_fn, lock, relay_db, teacher_user, class_id, data):
     conn = db_fn()
     try:
         cls_row = _require_owned_class(conn, tid, class_id)
-        if cls_row["lifecycle"] == "archived":
-            return 409, {"error": "已结课班级不可调整额度"}
+        if cls_row["lifecycle"] != "active":
+            return 409, {"error": "已结课或正在归档的班级不可调整额度"}
         members = conn.execute("SELECT * FROM tp_class_members WHERE class_id = ?", (class_id,)).fetchall()
     finally:
         conn.close()
@@ -2406,9 +2406,9 @@ def teacher_batch_align(db_fn, lock, relay_db, teacher_user, class_id, data):
         try:
             conn.execute("BEGIN IMMEDIATE")
             cls_row = _require_owned_class(conn, tid, class_id)
-            if cls_row["lifecycle"] == "archived":
+            if cls_row["lifecycle"] != "active":
                 conn.execute("ROLLBACK")
-                return 409, {"error": "已结课班级不可调整额度"}
+                return 409, {"error": "已结课或正在归档的班级不可调整额度"}
             if req_id:
                 cached = _check_idempotency(conn, "batch_align:%s:%s:%s" % (tid, class_id, req_id))
                 if cached is not None:
@@ -2512,9 +2512,9 @@ def teacher_lab_reward(db_fn, lock, relay_db, teacher_user, class_id, data):
         try:
             conn.execute("BEGIN IMMEDIATE")
             cls_row = _require_owned_class(conn, tid, class_id)
-            if cls_row["lifecycle"] == "archived":
+            if cls_row["lifecycle"] != "active":
                 conn.execute("ROLLBACK")
-                return 409, {"error": "已结课班级不可追加配额"}
+                return 409, {"error": "已结课或正在归档的班级不可追加配额"}
             if req_id:
                 cached = _check_idempotency(conn, "lab_reward:%s:%s:%s" % (tid, class_id, req_id))
                 if cached is not None:
@@ -2604,8 +2604,8 @@ def teacher_adjust_member(db_fn, lock, relay_db, teacher_user, class_id, member_
     conn = db_fn()
     try:
         cls_row = _require_owned_class(conn, tid, class_id)
-        if cls_row["lifecycle"] == "archived":
-            return 409, {"error": "已结课班级不可调整配额"}
+        if cls_row["lifecycle"] != "active":
+            return 409, {"error": "已结课或正在归档的班级不可调整配额"}
         m_pre = conn.execute(
             "SELECT * FROM tp_class_members WHERE id = ? AND class_id = ?", (member_id, class_id)
         ).fetchone()
@@ -2622,9 +2622,9 @@ def teacher_adjust_member(db_fn, lock, relay_db, teacher_user, class_id, member_
         try:
             conn.execute("BEGIN IMMEDIATE")
             cls_row = _require_owned_class(conn, tid, class_id)
-            if cls_row["lifecycle"] == "archived":
+            if cls_row["lifecycle"] != "active":
                 conn.execute("ROLLBACK")
-                return 409, {"error": "已结课班级不可调整配额"}
+                return 409, {"error": "已结课或正在归档的班级不可调整配额"}
             if req_id:
                 cached = _check_idempotency(conn, "adjust:%s:%s:%s" % (tid, member_id, req_id))
                 if cached is not None:
@@ -2749,9 +2749,9 @@ def teacher_reclaim_unclaimed(db_fn, lock, teacher_user, class_id, member_id, da
         try:
             conn.execute("BEGIN IMMEDIATE")
             cls_row = _require_owned_class(conn, tid, class_id)
-            if cls_row["lifecycle"] == "archived":
+            if cls_row["lifecycle"] != "active":
                 conn.execute("ROLLBACK")
-                return 409, {"error": "已结课班级不可操作"}
+                return 409, {"error": "已结课或正在归档的班级不可操作"}
             if req_id:
                 cached = _check_idempotency(conn, "reclaim:%s:%s:%s" % (tid, member_id, req_id))
                 if cached is not None:
@@ -2819,9 +2819,9 @@ def teacher_toggle_pause(db_fn, lock, relay_db, teacher_user, class_id, member_i
         try:
             conn.execute("BEGIN IMMEDIATE")
             cls_row = _require_owned_class(conn, tid, class_id)
-            if cls_row["lifecycle"] == "archived":
+            if cls_row["lifecycle"] != "active":
                 conn.execute("ROLLBACK")
-                return 409, {"error": "已结课班级不可切换 Key 状态"}
+                return 409, {"error": "已结课或正在归档的班级不可切换 Key 状态"}
             m = conn.execute(
                 "SELECT * FROM tp_class_members WHERE id = ? AND class_id = ?", (member_id, class_id)
             ).fetchone()
@@ -2892,9 +2892,9 @@ def teacher_update_guardrails(db_fn, lock, relay_db, teacher_user, class_id, dat
         try:
             conn.execute("BEGIN IMMEDIATE")
             cls_row = _require_owned_class(conn, tid, class_id)
-            if cls_row["lifecycle"] == "archived":
+            if cls_row["lifecycle"] != "active":
                 conn.execute("ROLLBACK")
-                return 409, {"error": "已结课班级护栏配置只读"}
+                return 409, {"error": "已结课或正在归档的班级配置只读"}
             conn.execute(
                 "UPDATE tp_classes SET daily_limit_per_student = ?, low_balance_warn_pct = ?, "
                 "allowed_models_json = ?, updated_at = ? WHERE id = ?",
@@ -2928,25 +2928,42 @@ def teacher_archive_settle(db_fn, lock, relay_db, teacher_user, class_id, data=N
     req_id = str((data or {}).get("requestId") or "").strip()[:64] or None
     now = time.time()
 
-    conn = db_fn()
-    try:
-        cls_row = _require_owned_class(conn, tid, class_id)
-        if cls_row["lifecycle"] == "archived":
+    # 第 1 步：在锁内抢占进入 archiving 中间态，阻断并发新认领/轮换/调额并收集成员快照
+    with lock:
+        conn = db_fn()
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            cls_row = _require_owned_class(conn, tid, class_id)
+            if cls_row["lifecycle"] == "archived":
+                members = conn.execute("SELECT * FROM tp_class_members WHERE class_id = ?", (class_id,)).fetchall()
+                pool_stats = _compute_pool_stats(conn, tid)
+                conn.execute("COMMIT")
+                return 200, {
+                    "ok": True,
+                    "alreadyArchived": True,
+                    "reclaimedTotal": int(cls_row["reclaimed_on_archive"] or 0),
+                    "originalAllocated": int(cls_row["orig_allocated_snapshot"] or 0),
+                    "cls": _class_dict(cls_row, stats=_class_stats_from_members(cls_row, members)),
+                    "poolStats": pool_stats,
+                }
+            if cls_row["lifecycle"] not in ("active", "archiving"):
+                conn.execute("ROLLBACK")
+                return 409, {"error": "当前班级状态不可结课归档"}
+            if cls_row["lifecycle"] == "active":
+                conn.execute(
+                    "UPDATE tp_classes SET lifecycle = 'archiving', updated_at = ? WHERE id = ?",
+                    (now, class_id),
+                )
             members = conn.execute("SELECT * FROM tp_class_members WHERE class_id = ?", (class_id,)).fetchall()
-            pool_stats = _compute_pool_stats(conn, tid)
-            return 200, {
-                "ok": True,
-                "alreadyArchived": True,
-                "reclaimedTotal": int(cls_row["reclaimed_on_archive"] or 0),
-                "originalAllocated": int(cls_row["orig_allocated_snapshot"] or 0),
-                "cls": _class_dict(cls_row, stats=_class_stats_from_members(cls_row, members)),
-                "poolStats": pool_stats,
-            }
-        members = conn.execute("SELECT * FROM tp_class_members WHERE class_id = ?", (class_id,)).fetchall()
-    finally:
-        conn.close()
+            conn.execute("COMMIT")
+        except BaseException:
+            if conn.in_transaction:
+                conn.execute("ROLLBACK")
+            raise
+        finally:
+            conn.close()
 
-    # 第 1 步：触发遥测同步，并在锁外逐个读取最终用量 + 软删除 New-API Key
+    # 第 2 步：触发遥测同步，并在锁外逐个读取最终用量 + 软删除 New-API Key
     _telemetry_sync_once(relay_db)
     real_used_by_member = {}
     for m in members:
@@ -2958,7 +2975,7 @@ def teacher_archive_settle(db_fn, lock, relay_db, teacher_user, class_id, data=N
         else:
             real_used_by_member[m["id"]] = 0
 
-    # 第 2 步：事务内收敛 total_quota = settled_used，保证 4 项资金恒等式与流水代数和严格相等
+    # 第 3 步：事务内收敛 total_quota = settled_used，保证 4 项资金恒等式与流水代数和严格相等
     with lock:
         conn = db_fn()
         try:
@@ -3253,9 +3270,9 @@ def student_claim(db_fn, lock, relay_db, student_user, data):
             if not cls_row:
                 conn.execute("ROLLBACK")
                 return 404, {"error": "未找到班级认领码「%s」，请向任课教师核实" % claim_code}
-            if cls_row["lifecycle"] == "archived":
+            if cls_row["lifecycle"] != "active":
                 conn.execute("ROLLBACK")
-                return 409, {"error": "「%s」已结课归档，无法新认领" % cls_row["class_name"]}
+                return 409, {"error": "「%s」正在结课或已归档，无法新认领" % cls_row["class_name"]}
 
             member = conn.execute(
                 "SELECT * FROM tp_class_members WHERE class_id = ? AND student_email_norm = ?",
@@ -3317,22 +3334,49 @@ def student_claim(db_fn, lock, relay_db, student_user, data):
 
     masked = key_res.get("hint")
     plain = key_res.get("plaintext")
-    if masked:
-        with lock:
-            conn = db_fn()
-            try:
-                conn.execute("BEGIN IMMEDIATE")
-                conn.execute(
-                    "UPDATE tp_class_members SET api_key_masked = ?, updated_at = ? WHERE id = ?",
-                    (masked, time.time(), member_id),
-                )
+    compensate = None
+    with lock:
+        conn = db_fn()
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            cls_now = conn.execute(
+                "SELECT lifecycle FROM tp_classes WHERE id = ?", (class_id,)
+            ).fetchone()
+            m_now = conn.execute(
+                "SELECT status, student_user_id FROM tp_class_members WHERE id = ?", (member_id,)
+            ).fetchone()
+            if (
+                not cls_now
+                or cls_now["lifecycle"] != "active"
+                or not m_now
+                or m_now["status"] == "archived"
+                or (m_now["student_user_id"] and m_now["student_user_id"] != sid)
+            ):
+                conn.execute("ROLLBACK")
+                compensate = "revoke"
+            elif m_now["status"] == "paused":
+                conn.execute("ROLLBACK")
+                compensate = "pause"
+            else:
+                if masked:
+                    conn.execute(
+                        "UPDATE tp_class_members SET api_key_masked = ?, updated_at = ? WHERE id = ?",
+                        (masked, time.time(), member_id),
+                    )
                 conn.execute("COMMIT")
-            except BaseException:
-                if conn.in_transaction:
-                    conn.execute("ROLLBACK")
-                raise
-            finally:
-                conn.close()
+        except BaseException:
+            if conn.in_transaction:
+                conn.execute("ROLLBACK")
+            raise
+        finally:
+            conn.close()
+
+    if compensate == "revoke":
+        _relay_revoke_and_archive_owner(relay_db, owner_ref)
+        return 409, {"error": "班级已结课归档或名额已变更，认领已取消"}
+    if compensate == "pause":
+        _relay_set_owner_key_status(relay_db, owner_ref, False)
+        return 403, {"error": "该课程专属 API Key 已被任课教师暂停，请联系任课教师确认"}
 
     return 200, {
         "ok": True,
@@ -3448,8 +3492,8 @@ def student_get_course(db_fn, relay_db, student_user, class_id, headers=None):
 
 
 def _check_active_course_key_or_error(row):
-    if row["lifecycle"] == "archived" or row["status"] == "archived":
-        return 403, {"error": "该课程已结课归档，本课专属 API Key 已停用"}
+    if row["lifecycle"] != "active" or row["status"] == "archived":
+        return 403, {"error": "该课程已结课归档或正在归档，本课专属 API Key 已停用"}
     if row["status"] == "paused":
         return 423, {"error": "该课程专属 API Key 已被任课教师暂停"}
     if row["status"] != "active":
@@ -3510,23 +3554,44 @@ def student_reveal_key(db_fn, lock, relay_db, student_user, class_id):
     if not existing_masked:
         hint_to_backfill = revealed.get("hint") or relay.active_hint(relay_db, owner_ref)
 
+    compensate = None
     with lock:
         conn = db_fn()
         try:
             conn.execute("BEGIN IMMEDIATE")
-            if hint_to_backfill:
-                _sql_backfill_member_key_hint(conn, member_id, hint_to_backfill)
-            org_service.audit(
-                conn, sid, "tp_student", None, "tp.key.reveal", "tp_class_member", member_id,
-                metadata={"classId": class_id, "hint": revealed.get("hint")},
-            )
-            conn.execute("COMMIT")
+            cls_now = conn.execute(
+                "SELECT lifecycle FROM tp_classes WHERE id = ?", (class_id,)
+            ).fetchone()
+            m_now = conn.execute(
+                "SELECT status FROM tp_class_members WHERE id = ?", (member_id,)
+            ).fetchone()
+            if not cls_now or cls_now["lifecycle"] != "active" or not m_now or m_now["status"] == "archived":
+                conn.execute("ROLLBACK")
+                compensate = "revoke"
+            elif m_now["status"] == "paused":
+                conn.execute("ROLLBACK")
+                compensate = "pause"
+            else:
+                if hint_to_backfill:
+                    _sql_backfill_member_key_hint(conn, member_id, hint_to_backfill)
+                org_service.audit(
+                    conn, sid, "tp_student", None, "tp.key.reveal", "tp_class_member", member_id,
+                    metadata={"classId": class_id, "hint": revealed.get("hint")},
+                )
+                conn.execute("COMMIT")
         except BaseException:
             if conn.in_transaction:
                 conn.execute("ROLLBACK")
             raise
         finally:
             conn.close()
+
+    if compensate == "revoke":
+        _relay_revoke_and_archive_owner(relay_db, owner_ref)
+        return 403, {"error": "该课程已结课归档或名额已移除，本课专属 API Key 已停用"}
+    if compensate == "pause":
+        _relay_set_owner_key_status(relay_db, owner_ref, False)
+        return 423, {"error": "该课程专属 API Key 已被任课教师暂停"}
 
     return 200, {"ok": True, "key": revealed["key"]}
 
@@ -3555,25 +3620,46 @@ def student_rotate_key(db_fn, lock, relay_db, student_user, class_id, data=None)
         return 503, {"error": "密钥重置暂未就绪，请稍后重试", "status": key_res.get("status")}
 
     hint = key_res.get("hint")
+    compensate = None
     with lock:
         conn = db_fn()
         try:
             conn.execute("BEGIN IMMEDIATE")
-            conn.execute(
-                "UPDATE tp_class_members SET api_key_masked = ?, updated_at = ? WHERE id = ?",
-                (hint, time.time(), member_id),
-            )
-            org_service.audit(
-                conn, sid, "tp_student", None, "tp.key.rotate", "tp_class_member", member_id,
-                request_id=rid, metadata={"classId": class_id, "hint": hint},
-            )
-            conn.execute("COMMIT")
+            cls_now = conn.execute(
+                "SELECT lifecycle FROM tp_classes WHERE id = ?", (class_id,)
+            ).fetchone()
+            m_now = conn.execute(
+                "SELECT status FROM tp_class_members WHERE id = ?", (member_id,)
+            ).fetchone()
+            if not cls_now or cls_now["lifecycle"] != "active" or not m_now or m_now["status"] == "archived":
+                conn.execute("ROLLBACK")
+                compensate = "revoke"
+            elif m_now["status"] == "paused":
+                conn.execute("ROLLBACK")
+                compensate = "pause"
+            else:
+                conn.execute(
+                    "UPDATE tp_class_members SET api_key_masked = ?, updated_at = ? WHERE id = ?",
+                    (hint, time.time(), member_id),
+                )
+                org_service.audit(
+                    conn, sid, "tp_student", None, "tp.key.rotate", "tp_class_member", member_id,
+                    request_id=rid, metadata={"classId": class_id, "hint": hint},
+                )
+                conn.execute("COMMIT")
         except BaseException:
             if conn.in_transaction:
                 conn.execute("ROLLBACK")
             raise
         finally:
             conn.close()
+
+    if compensate == "revoke":
+        _relay_revoke_and_archive_owner(relay_db, owner_ref)
+        return 409, {"error": "课程已结课归档或名额已移除，密钥轮换已取消"}
+    if compensate == "pause":
+        _relay_set_owner_key_status(relay_db, owner_ref, False)
+        return 403, {"error": "该课程专属 API Key 已被任课教师暂停，密钥重置未生效"}
 
     return 200, {"ok": True, "key": key_res["plaintext"], "hint": hint}
 
@@ -3583,8 +3669,8 @@ def student_rotate_key(db_fn, lock, relay_db, student_user, class_id, data=None)
 # ==============================================================================
 
 def _require_platform_admin(principal):
-    if not principal or principal.get("role") != authz.PLATFORM_ADMIN:
-        raise authz.AuthzError(403, "仅平台管理员可访问浣溪运营后台")
+    if not principal or principal.get("role") != authz.PLATFORM_ADMIN or principal.get("demo"):
+        raise authz.AuthzError(403, "仅正式平台管理员可访问浣溪运营后台")
 
 
 def _edu_domain_dict(row, teachers=None, students=None):

@@ -351,18 +351,21 @@
     });
   }
 
-  function downloadCsv(filename, rows) {
-    var lines = rows.map(function (row) {
-      return row.map(function (cell) {
-        var str = String(cell === null || cell === undefined ? "" : cell);
-        if (str.indexOf(",") >= 0 || str.indexOf('"') >= 0 || str.indexOf("\n") >= 0) {
-          return '"' + str.replace(/"/g, '""') + '"';
-        }
-        return str;
-      }).join(",");
-    });
-    var csvContent = "\uFEFF" + lines.join("\n");
-    var blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+  function csvEscape(cell) {
+    if (typeof cell === "number" && isFinite(cell)) {
+      return String(cell);
+    }
+    var str = String(cell === null || cell === undefined ? "" : cell);
+    if (str && (str[0] === "=" || str[0] === "+" || str[0] === "-" || str[0] === "@" || str[0] === "\t" || str[0] === "\r")) {
+      str = "'" + str;
+    }
+    if (str.indexOf(",") >= 0 || str.indexOf('"') >= 0 || str.indexOf("\n") >= 0 || str.indexOf("\r") >= 0) {
+      return '"' + str.replace(/"/g, '""') + '"';
+    }
+    return str;
+  }
+
+  function triggerBlobDownload(blob, filename) {
     var url = URL.createObjectURL(blob);
     var a = document.createElement("a");
     a.href = url;
@@ -373,6 +376,68 @@
     setTimeout(function () {
       URL.revokeObjectURL(url);
     }, 1000);
+  }
+
+  function downloadCsv(filename, rows) {
+    var lines = rows.map(function (row) {
+      return row.map(csvEscape).join(",");
+    });
+    var csvContent = "\uFEFF" + lines.join("\n");
+    var blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+    triggerBlobDownload(blob, filename);
+  }
+
+  function parseCsvFilename(contentDisposition, fallbackFilename) {
+    if (contentDisposition) {
+      var starMatch = /filename\*\s*=\s*UTF-8''([^;]+)/i.exec(contentDisposition);
+      if (starMatch && starMatch[1]) {
+        try {
+          return decodeURIComponent(starMatch[1].trim().replace(/^"|"$/g, ""));
+        } catch (e) {}
+      }
+      var match = /filename\s*=\s*"?([^";]+)"?/i.exec(contentDisposition);
+      if (match && match[1]) {
+        return match[1].trim();
+      }
+    }
+    return fallbackFilename;
+  }
+
+  function downloadBackendCsv(path, fallbackFilename, successMsg) {
+    var url = API_PREFIX + path;
+    var headers = {};
+    var tok = getStoredToken("teacher");
+    if (tok) headers.Authorization = "Bearer " + tok;
+
+    return fetch(url, {
+      method: "GET",
+      headers: headers
+    }).then(function (resp) {
+      if (!resp.ok) {
+        if (resp.status === 401) {
+          clearStoredToken("teacher");
+          realState.teacher = null;
+          realState.classes = [];
+          realState.ledgerLogs = [];
+          realState.quotaApplications = [];
+          realState.classDetailsById = {};
+          state.authView = true;
+          renderApp();
+        }
+        return resp.json().catch(function () {
+          return {};
+        }).then(function (data) {
+          throw new Error((data && (data.error || data.message)) || ("导出失败 (" + resp.status + ")"));
+        });
+      }
+      var fname = parseCsvFilename(resp.headers.get("Content-Disposition"), fallbackFilename);
+      return resp.blob().then(function (blob) {
+        triggerBlobDownload(blob, fname);
+        if (successMsg) showToast(successMsg, "success");
+      });
+    }).catch(function (err) {
+      showToast((err && err.message) || "导出 CSV 失败", "error");
+    });
   }
 
   function getTokenStorageKey(role) {
@@ -5372,6 +5437,14 @@
       var expCid = actionEl.getAttribute("data-class-id") || state.openedClassId;
       var expCls = getClassById(expCid);
       if (!expCls) return;
+      if (!IS_PROTO_DEBUG) {
+        downloadBackendCsv(
+          "/api/tp/v1/teacher/classes/" + encodeURIComponent(expCls.id) + "/export.csv",
+          (expCls.claimCode || expCls.id) + "-token-usage.csv",
+          "已导出「" + expCls.className + "」用量账单 CSV"
+        );
+        return;
+      }
       var csvRows = [["班级", "姓名", "邮箱", "状态", "总配额", "累计已消耗", "今日消耗", "调用次数"]];
       getRoster(expCls.id).forEach(function (s) {
         var statusZh = s.status;
@@ -5407,9 +5480,15 @@
     }
 
     if (action === "export-ledger-csv") {
-      var tLogsRaw = IS_PROTO_DEBUG
-        ? db.ledgerLogs.filter(function (l) { return l.teacherId === state.currentTeacherId; })
-        : (realState.ledgerLogs || []);
+      if (!IS_PROTO_DEBUG) {
+        downloadBackendCsv(
+          "/api/tp/v1/teacher/pool/ledger.csv",
+          "tp-pool-ledger.csv",
+          "已导出总池收支流水 CSV"
+        );
+        return;
+      }
+      var tLogsRaw = db.ledgerLogs.filter(function (l) { return l.teacherId === state.currentTeacherId; });
       var tLogs = getCleanPoolLedgerLogs(tLogsRaw);
       var lRows = [["时间", "收支方向", "流水类型", "所属班级/总池", "涉及对象", "总池变动(Token)", "操作人", "备注"]];
       tLogs.forEach(function (l) {

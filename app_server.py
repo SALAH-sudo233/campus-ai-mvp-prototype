@@ -803,6 +803,10 @@ def _demo_login_enabled():
     return os.environ.get("DEMO_ALLOW_LOGIN") == "1"
 
 
+def _legacy_roster_register_enabled():
+    return os.environ.get("ALLOW_LEGACY_ROSTER_REGISTER", "0").strip() == "1"
+
+
 def _admin_principal(token):
     if not token:
         return None
@@ -1520,9 +1524,6 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         raise authz.AuthzError(401, "请先登录管理后台")
 
     def _client_ip(self):
-        xff = self.headers.get("X-Forwarded-For", "").strip()
-        if xff:
-            return xff.split(",")[0].strip()[:64]
         xri = self.headers.get("X-Real-IP", "").strip()
         if xri:
             return xri[:64]
@@ -2810,6 +2811,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             if path == "/api/demo/login":
                 return self._send(*do_demo_login(data.get("role")))
             if path == "/api/register":
+                if not _legacy_roster_register_enabled():
+                    return self._send(404, {"error": "旧版学号直注接口已下线，请使用邮箱验证码注册"})
                 return self._send(*do_register(mode, identity, password, rid, target_org))
             if path == "/api/login":
                 return self._send(*do_login(mode, identity, password, rid, target_org))

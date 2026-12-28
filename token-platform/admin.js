@@ -181,17 +181,28 @@
   /* ========================================================================
      Token 存储与 API 请求
      ======================================================================== */
-  function getStoredToken() {
+  function purgeLegacyAdminLocalStorage() {
     try {
-      return (window.localStorage && window.localStorage.getItem(TOKEN_KEY)) || "";
+      if (window.localStorage) {
+        window.localStorage.removeItem(TOKEN_KEY);
+        window.localStorage.removeItem(USER_KEY);
+      }
+    } catch (e) {}
+  }
+
+  function getStoredToken() {
+    purgeLegacyAdminLocalStorage();
+    try {
+      return (window.sessionStorage && window.sessionStorage.getItem(TOKEN_KEY)) || "";
     } catch (e) {
       return "";
     }
   }
 
   function getStoredUsername() {
+    purgeLegacyAdminLocalStorage();
     try {
-      return (window.localStorage && window.localStorage.getItem(USER_KEY)) || "";
+      return (window.sessionStorage && window.sessionStorage.getItem(USER_KEY)) || "";
     } catch (e) {
       return "";
     }
@@ -200,12 +211,13 @@
   function saveAuthSession(token, username) {
     state.token = token || "";
     state.username = username || "admin";
+    purgeLegacyAdminLocalStorage();
     try {
-      if (window.localStorage) {
-        if (token) window.localStorage.setItem(TOKEN_KEY, token);
-        else window.localStorage.removeItem(TOKEN_KEY);
-        if (username) window.localStorage.setItem(USER_KEY, username);
-        else window.localStorage.removeItem(USER_KEY);
+      if (window.sessionStorage) {
+        if (token) window.sessionStorage.setItem(TOKEN_KEY, token);
+        else window.sessionStorage.removeItem(TOKEN_KEY);
+        if (username) window.sessionStorage.setItem(USER_KEY, username);
+        else window.sessionStorage.removeItem(USER_KEY);
       }
     } catch (e) {}
   }
@@ -216,10 +228,11 @@
     state.bootstrap = null;
     state.modal = null;
     state.modalBusy = false;
+    purgeLegacyAdminLocalStorage();
     try {
-      if (window.localStorage) {
-        window.localStorage.removeItem(TOKEN_KEY);
-        window.localStorage.removeItem(USER_KEY);
+      if (window.sessionStorage) {
+        window.sessionStorage.removeItem(TOKEN_KEY);
+        window.sessionStorage.removeItem(USER_KEY);
       }
     } catch (e) {}
   }

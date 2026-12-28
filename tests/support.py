@@ -129,6 +129,7 @@ class DemoServer:
             "ADMIN_PASSWORD": self.admin_value,
             "DEMO_ALLOW_RESET": "1",
             "DEMO_ALLOW_LOGIN": "0",
+            "ALLOW_LEGACY_ROSTER_REGISTER": "1",
             "TP_ENFORCE_ADMISSION": "0",
             "TP_REQUIRE_EMAIL_OTP": "0",
             "NEW_API_ENABLED": "1" if self.new_api_enabled else "0",

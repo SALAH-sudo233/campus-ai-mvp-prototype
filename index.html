@@ -2712,7 +2712,7 @@ codex
       if (bar) {
         bar.innerHTML = cats.map(c => {
           const a = v1ActiveCmsCat === c;
-          return `<button onclick="selectV1CmsCat('${c}')" class="px-3.5 py-1.5 rounded-full text-xs font-medium border transition" style="${a ? 'background:#27254C; color:#FFFFFF; box-shadow:0 8px 24px rgba(39,37,76,0.20); border-color:#0A2540;' : 'background:#FFFFFF; color:var(--ink); border-color:var(--border);'}">${c}</button>`;
+          return `<button type="button" data-cms-cat="${escapeHtml(c)}" onclick="selectV1CmsCat(this.dataset.cmsCat)" class="px-3.5 py-1.5 rounded-full text-xs font-medium border transition" style="${a ? 'background:#27254C; color:#FFFFFF; box-shadow:0 8px 24px rgba(39,37,76,0.20); border-color:#0A2540;' : 'background:#FFFFFF; color:var(--ink); border-color:var(--border);'}">${escapeHtml(c)}</button>`;
         }).join('');
       }
 
@@ -2757,19 +2757,19 @@ codex
         const href = buildHref({ challenge: ch.id });
         const actionRow = ch.status === 'ongoing'
           ? `
-            <a href="${href}" target="_blank" rel="noopener" class="cpa-ghost-pill flex-1 py-2 text-xs font-medium text-center no-underline">详情与实时榜</a>
-            <button onclick="openPublishModal('${ch.tag}')" class="cpa-pill-btn flex-1 py-2 text-xs font-medium">带标签参赛 →</button>
+            <a href="${escapeHtml(href)}" target="_blank" rel="noopener" class="cpa-ghost-pill flex-1 py-2 text-xs font-medium text-center no-underline">详情与实时榜</a>
+            <button type="button" data-publish-tag="${escapeHtml(ch.tag)}" onclick="openPublishModal(this.dataset.publishTag)" class="cpa-pill-btn flex-1 py-2 text-xs font-medium">带标签参赛 →</button>
           `
           : ch.status === 'judging'
             ? `
-              <a href="${href}" target="_blank" rel="noopener" class="cpa-ghost-pill flex-1 py-2 text-xs font-medium text-center no-underline">查看结算进度与作品榜 →</a>
+              <a href="${escapeHtml(href)}" target="_blank" rel="noopener" class="cpa-ghost-pill flex-1 py-2 text-xs font-medium text-center no-underline">查看结算进度与作品榜 →</a>
             `
             : `
-              <a href="${href}" target="_blank" rel="noopener" class="cpa-ghost-pill flex-1 py-2 text-xs font-semibold text-center no-underline" style="background:#F1F1FD; color:#624AFF; border-color:#D2C4FF;">🏆 查看获奖名单公示 →</a>
+              <a href="${escapeHtml(href)}" target="_blank" rel="noopener" class="cpa-ghost-pill flex-1 py-2 text-xs font-semibold text-center no-underline" style="background:#F1F1FD; color:#624AFF; border-color:#D2C4FF;">🏆 查看获奖名单公示 →</a>
             `;
         return `
           <div class="cpa-card lesson-card group overflow-hidden flex flex-col justify-between">
-            <a href="${href}" target="_blank" rel="noopener" class="w-full block no-underline text-inherit">
+            <a href="${escapeHtml(href)}" target="_blank" rel="noopener" class="w-full block no-underline text-inherit">
               <div class="aspect-video cover-box w-full overflow-hidden relative bg-slate-100">
                 <img src="${ch.cover}" alt="${ch.title}" class="cover-img group-hover:scale-[1.03] transition duration-300" onerror="handleCoverError(this)" />
                 <span class="absolute top-3 left-3 px-2.5 py-0.5 rounded-full text-[11px] font-semibold shadow-sm z-10" style="${ch.statusStyle}">${ch.statusBadge}</span>
@@ -2797,7 +2797,7 @@ codex
       const g = OFFICIAL_GUIDES.find(x => x.id === activeOfficialTool) || OFFICIAL_GUIDES[0];
       const tabsHtml = OFFICIAL_GUIDES.map(item => {
         const a = item.id === g.id;
-        return `<button onclick="selectOfficialTool('${item.id}')" class="px-2.5 py-1 rounded-full font-medium border transition" style="${a ? 'background:#27254C; color:#FFFFFF; box-shadow:0 8px 24px rgba(39,37,76,0.20); border-color:#0A2540;' : 'background:#FFFFFF; color:#64748B; border-color:var(--border);'}">${escapeHtml(item.name)}</button>`;
+        return `<button type="button" data-official-tool="${escapeHtml(item.id)}" onclick="selectOfficialTool(this.dataset.officialTool)" class="px-2.5 py-1 rounded-full font-medium border transition" style="${a ? 'background:#27254C; color:#FFFFFF; box-shadow:0 8px 24px rgba(39,37,76,0.20); border-color:#0A2540;' : 'background:#FFFFFF; color:#64748B; border-color:var(--border);'}">${escapeHtml(item.name)}</button>`;
       }).join('');
       const relayBaseUrl = String(getRelayBaseUrl() || '').replace(/\/+$/, '');
       const relayRootUrl = relayBaseUrl.replace(/\/v1$/i, '');
@@ -2875,7 +2875,7 @@ codex
             <textarea id="${inputId}" rows="3" placeholder="${placeholder}" class="w-full p-3.5 rounded-xl border border-slate-200 text-xs focus:outline-none focus:border-[#624AFF] bg-slate-50/60 focus:bg-white transition"></textarea>
             <div class="flex items-center justify-between gap-2 text-xs">
               <span class="text-[11px]" style="color:var(--muted);">当前身份：<strong style="color:var(--ink);">${escapeHtml(appState === 'guest' ? '访客浏览中' : ((getCurrentUser() && getCurrentUser().name) || '待核验同学'))}</strong> · ${escapeHtml(appState === 'guest' ? '登录后参与交流' : ((getCurrentUser() && getCurrentUser().orgName) || '试点学院'))}</span>
-              <button onclick="submitDiscussionComment('${threadKey}')" class="cpa-pill-btn px-4 py-1.5 text-xs font-medium">发表评论</button>
+              <button type="button" data-thread-key="${escapeHtml(threadKey)}" onclick="submitDiscussionComment(this.dataset.threadKey)" class="cpa-pill-btn px-4 py-1.5 text-xs font-medium">发表评论</button>
             </div>
           </div>
 
@@ -2892,8 +2892,8 @@ codex
                   </div>
                   <p class="text-xs leading-relaxed" style="color:var(--ink);">${escapeHtml(c.body)}</p>
                   <div class="flex items-center gap-4 pt-0.5 text-[11px]" style="color:var(--muted);">
-                    <button onclick="toggleCommentLike('${threadKey}', ${idx})" class="hover:text-[#624AFF] transition mono" style="${c.liked ? 'color:var(--accent-ink); font-weight:600;' : ''}">👍 ${c.likes}</button>
-                    <button onclick="replyToComment('${threadKey}', '${escapeHtml(c.author)}')" class="hover:text-[#624AFF] transition">回复</button>
+                    <button type="button" data-thread-key="${escapeHtml(threadKey)}" data-comment-idx="${Number(idx)}" onclick="toggleCommentLike(this.dataset.threadKey, Number(this.dataset.commentIdx))" class="hover:text-[#624AFF] transition mono" style="${c.liked ? 'color:var(--accent-ink); font-weight:600;' : ''}">👍 ${Number(c.likes || 0)}</button>
+                    <button type="button" data-thread-key="${escapeHtml(threadKey)}" data-reply-author="${escapeHtml(c.author)}" onclick="replyToComment(this.dataset.threadKey, this.dataset.replyAuthor)" class="hover:text-[#624AFF] transition">回复</button>
                   </div>
                 </div>
               </div>
@@ -2942,7 +2942,8 @@ codex
       const inputId = 'commentInput-' + threadKey.replace(/[^a-z0-9_-]/gi, '-');
       const input = document.getElementById(inputId);
       if (!input) return;
-      input.value = `@${author} ` + input.value.replace(new RegExp(`^@${author}\\s*`), '');
+      const escapedAuthor = String(author || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      input.value = `@${author} ` + input.value.replace(new RegExp(`^@${escapedAuthor}\\s*`), '');
       input.focus();
     }
 
@@ -3032,20 +3033,20 @@ codex
       topBar.innerHTML = `
         <div class="max-w-6xl mx-auto px-4 sm:px-6 h-[60px] flex items-center justify-between gap-3">
           <div class="flex items-center gap-2 text-xs min-w-0">
-            <a href="${buildHref({ tab: 'token' })}" onclick="return navPortalFromDetail(event, 'token')" class="flex items-center gap-2 font-bold shrink-0 no-underline" style="color:var(--ink);">
+            <a href="${escapeHtml(buildHref({ tab: 'token' }))}" onclick="return navPortalFromDetail(event, 'token')" class="flex items-center gap-2 font-bold shrink-0 no-underline" style="color:var(--ink);">
               <span class="w-7 h-7 rounded-xl inline-flex items-center justify-center text-xs text-white" style="background:linear-gradient(135deg,#27254C,#624AFF);">✦</span>
               <span class="hidden sm:inline">浣溪AI Lab</span>
             </a>
             <span class="text-slate-300">/</span>
-            <a href="${buildHref({ tab: 'studio' })}" onclick="return navPortalFromDetail(event, 'studio')" class="hover:text-[#624AFF] font-medium shrink-0 no-underline" style="color:var(--muted);">学习与挑战</a>
+            <a href="${escapeHtml(buildHref({ tab: 'studio' }))}" onclick="return navPortalFromDetail(event, 'studio')" class="hover:text-[#624AFF] font-medium shrink-0 no-underline" style="color:var(--muted);">学习与挑战</a>
             <span class="text-slate-300">/</span>
-            <a href="${buildHref({ tab: 'studio', cat: l.cat })}" onclick="return navPortalFromDetail(event, 'studio', { cat: '${l.cat}' })" class="px-2.5 py-0.5 rounded-full font-medium shrink-0 no-underline" style="background:#F1F1FD; color:#624AFF;">${l.cat}</a>
+            <a href="${escapeHtml(buildHref({ tab: 'studio', cat: l.cat }))}" data-studio-cat="${escapeHtml(l.cat)}" onclick="return navPortalFromDetail(event, 'studio', { cat: this.dataset.studioCat })" class="px-2.5 py-0.5 rounded-full font-medium shrink-0 no-underline" style="background:#F1F1FD; color:#624AFF;">${escapeHtml(l.cat)}</a>
             <span class="text-slate-300 hidden md:inline">/</span>
-            <span class="font-semibold truncate hidden md:inline max-w-[260px]" style="color:var(--ink);">${l.title}</span>
+            <span class="font-semibold truncate hidden md:inline max-w-[260px]" style="color:var(--ink);">${escapeHtml(l.title)}</span>
           </div>
           <div class="flex items-center gap-2 shrink-0">
-            <a href="${biliUrl}" target="_blank" rel="noopener noreferrer" class="cpa-ghost-pill px-3.5 py-1.5 text-xs font-medium bg-white no-underline">B 站原视频 ↗</a>
-            <button onclick="openPublishModal('${l.tag}')" class="cpa-pill-btn px-4 py-1.5 text-xs font-semibold">交作品赢 Token →</button>
+            <a href="${escapeHtml(biliUrl)}" target="_blank" rel="noopener noreferrer" class="cpa-ghost-pill px-3.5 py-1.5 text-xs font-medium bg-white no-underline">B 站原视频 ↗</a>
+            <button type="button" data-publish-tag="${escapeHtml(l.tag)}" onclick="openPublishModal(this.dataset.publishTag)" class="cpa-pill-btn px-4 py-1.5 text-xs font-semibold">交作品赢 Token →</button>
           </div>
         </div>
       `;
@@ -3056,22 +3057,22 @@ codex
             <div class="cpa-card overflow-hidden bg-white">
               <div class="aspect-video w-full bg-[#27254C]">
                 <iframe
-                  src="${embedUrl}"
+                  src="${escapeHtml(embedUrl)}"
                   class="w-full h-full border-0 block"
                   scrolling="no"
                   allowfullscreen="true"
                   referrerpolicy="no-referrer"
-                  title="${l.title}"></iframe>
+                  title="${escapeHtml(l.title)}"></iframe>
               </div>
               <div class="p-5 sm:p-6 space-y-3">
                 <div class="flex flex-wrap items-center gap-2 text-xs">
-                  <span class="px-2.5 py-0.5 rounded-full font-medium" style="background:#F1F1FD; color:var(--primary);">${l.cat}</span>
-                  <span class="font-medium" style="color:var(--ink);">@${l.author}</span>
-                  <span class="mono" style="color:var(--muted);">· 时长 ${l.duration}</span>
-                  <a href="${buildHref({ challenge: relCh.id })}" target="_blank" rel="noopener" class="mono hover:underline no-underline" style="color:var(--accent-ink);">${l.tag} ↗</a>
+                  <span class="px-2.5 py-0.5 rounded-full font-medium" style="background:#F1F1FD; color:var(--primary);">${escapeHtml(l.cat)}</span>
+                  <span class="font-medium" style="color:var(--ink);">@${escapeHtml(l.author)}</span>
+                  <span class="mono" style="color:var(--muted);">· 时长 ${escapeHtml(l.duration)}</span>
+                  <a href="${escapeHtml(buildHref({ challenge: relCh.id }))}" target="_blank" rel="noopener" class="mono hover:underline no-underline" style="color:var(--accent-ink);">${escapeHtml(l.tag)} ↗</a>
                 </div>
-                <h1 class="text-xl sm:text-2xl font-bold tracking-tight">${l.title}</h1>
-                <p class="text-xs sm:text-[13px] leading-relaxed" style="color:var(--muted);">${l.summary}</p>
+                <h1 class="text-xl sm:text-2xl font-bold tracking-tight">${escapeHtml(l.title)}</h1>
+                <p class="text-xs sm:text-[13px] leading-relaxed" style="color:var(--muted);">${escapeHtml(l.summary)}</p>
               </div>
             </div>
 
@@ -3079,7 +3080,7 @@ codex
             <div class="cpa-card p-5 sm:p-6 space-y-4 bg-white">
               <div class="flex flex-wrap items-center justify-between gap-2">
                 <h2 class="text-sm font-bold">本节实操步骤与配套 Prompt</h2>
-                <button onclick="copyLessonCode('${l.id}')" class="cpa-ghost-pill px-3.5 py-1 text-xs font-semibold" style="color:var(--primary); border-color:#D2C4FF;">一键复制本节 Prompt</button>
+                <button type="button" data-lesson-id="${escapeHtml(l.id)}" onclick="copyLessonCode(this.dataset.lessonId)" class="cpa-ghost-pill px-3.5 py-1 text-xs font-semibold" style="color:var(--primary); border-color:#D2C4FF;">一键复制本节 Prompt</button>
               </div>
               <ol class="space-y-2 text-xs leading-relaxed" style="color:var(--ink);">
                 ${(l.steps || []).map((st, idx) => `
@@ -3096,27 +3097,27 @@ codex
           </div>
 
           <div class="lg:col-span-4 space-y-4 lg:sticky lg:top-20">
-            <a href="${buildHref({ challenge: relCh.id })}" target="_blank" rel="noopener" class="rounded-3xl p-5 block space-y-2.5 text-white no-underline group" style="background:linear-gradient(135deg,#27254C 0%,#624AFF 100%); box-shadow:0 12px 26px rgba(98,74,255,0.18);">
+            <a href="${escapeHtml(buildHref({ challenge: relCh.id }))}" target="_blank" rel="noopener" class="rounded-3xl p-5 block space-y-2.5 text-white no-underline group" style="background:linear-gradient(135deg,#27254C 0%,#624AFF 100%); box-shadow:0 12px 26px rgba(98,74,255,0.18);">
               <div class="flex items-center justify-between text-[11px]">
                 <span class="px-2 py-0.5 rounded-full font-semibold bg-white/15">关联主题挑战赛</span>
-                <span class="mono text-indigo-200">${relCh.deadline}</span>
+                <span class="mono text-indigo-200">${escapeHtml(relCh.deadline)}</span>
               </div>
-              <div class="text-sm font-bold leading-snug group-hover:underline">${relCh.title} ↗</div>
-              <div class="text-xs text-indigo-100">${relCh.shortPoolText} · 学完即可带标签提交作品冲奖</div>
+              <div class="text-sm font-bold leading-snug group-hover:underline">${escapeHtml(relCh.title)} ↗</div>
+              <div class="text-xs text-indigo-100">${escapeHtml(relCh.shortPoolText)} · 学完即可带标签提交作品冲奖</div>
             </a>
 
             <div class="cpa-card p-5 space-y-3.5 bg-white">
               <div class="flex items-center justify-between">
                 <span class="text-xs font-bold">其他精选教程</span>
-                <a href="${buildHref({ tab: 'studio' })}" onclick="return navPortalFromDetail(event, 'studio')" class="text-[11px] font-medium hover:underline no-underline" style="color:var(--primary);">全部教程 &gt;</a>
+                <a href="${escapeHtml(buildHref({ tab: 'studio' }))}" onclick="return navPortalFromDetail(event, 'studio')" class="text-[11px] font-medium hover:underline no-underline" style="color:var(--primary);">全部教程 &gt;</a>
               </div>
               <div class="space-y-3">
                 ${others.map(o => `
-                  <a href="${buildHref({ lesson: o.id })}" onclick="return navDetailInPlace(event, { kind: 'lesson', id: '${o.id}' })" class="flex items-center gap-3 group no-underline text-inherit">
-                    <img src="${o.cover}" alt="${o.title}" class="w-24 h-14 rounded-lg object-cover border border-slate-200 bg-slate-100 shrink-0" onerror="handleCoverError(this)" />
+                  <a href="${escapeHtml(buildHref({ lesson: o.id }))}" data-detail-kind="lesson" data-detail-id="${escapeHtml(o.id)}" onclick="return navDetailInPlace(event, { kind: this.dataset.detailKind, id: this.dataset.detailId })" class="flex items-center gap-3 group no-underline text-inherit">
+                    <img src="${escapeHtml(o.cover)}" alt="${escapeHtml(o.title)}" class="w-24 h-14 rounded-lg object-cover border border-slate-200 bg-slate-100 shrink-0" onerror="handleCoverError(this)" />
                     <div class="min-w-0">
-                      <div class="text-xs font-semibold leading-snug line-clamp-2 group-hover:text-[#624AFF] transition">${o.title}</div>
-                      <div class="text-[11px] mono mt-1" style="color:var(--muted);">${o.author} · ${o.duration}</div>
+                      <div class="text-xs font-semibold leading-snug line-clamp-2 group-hover:text-[#624AFF] transition">${escapeHtml(o.title)}</div>
+                      <div class="text-[11px] mono mt-1" style="color:var(--muted);">${escapeHtml(o.author)} · ${escapeHtml(o.duration)}</div>
                     </div>
                   </a>
                 `).join('')}
@@ -3137,7 +3138,7 @@ codex
               <h2 class="text-sm font-bold">本场参赛作品实时榜（共 <span class="mono">${works.length}</span> 件）</h2>
               <span class="mono text-[11px] px-2 py-0.5 rounded-full" style="background:var(--bg-subtle); color:var(--muted);">${ch.tag}</span>
             </div>
-            <a href="${buildHref({ tab: 'square', tag: ch.tag })}" onclick="return navPortalFromDetail(event, 'square', { tag: '${ch.tag}' })" class="text-xs font-medium hover:underline no-underline" style="color:var(--primary);">在作品广场筛选查看 →</a>
+            <a href="${escapeHtml(buildHref({ tab: 'square', tag: ch.tag }))}" data-square-tag="${escapeHtml(ch.tag)}" onclick="return navPortalFromDetail(event, 'square', { tag: this.dataset.squareTag })" class="text-xs font-medium hover:underline no-underline" style="color:var(--primary);">在作品广场筛选查看 →</a>
           </div>
 
           <div class="space-y-3">
@@ -3191,7 +3192,7 @@ codex
       const entryCount = getChallengeWorks(ch.tag).length;
 
       const topRightAction = ch.status === 'ongoing'
-        ? `<button onclick="openPublishModal('${ch.tag}')" class="cpa-pill-btn px-4 py-1.5 text-xs font-semibold">+ 带标签参赛赢 Token</button>`
+        ? `<button type="button" data-publish-tag="${escapeHtml(ch.tag)}" onclick="openPublishModal(this.dataset.publishTag)" class="cpa-pill-btn px-4 py-1.5 text-xs font-semibold">+ 带标签参赛赢 Token</button>`
         : ch.status === 'judging'
           ? `<span class="px-3.5 py-1.5 rounded-full text-xs font-semibold" style="background:var(--warn-soft); color:var(--warn); border:1px solid #FDE68A;">⏳ 评奖结算中</span>`
           : `<span class="px-3.5 py-1.5 rounded-full text-xs font-semibold" style="background:#F1F1FD; color:var(--primary); border:1px solid #D2C4FF;">🏆 已开奖公示</span>`;
@@ -3199,14 +3200,14 @@ codex
       topBar.innerHTML = `
         <div class="max-w-6xl mx-auto px-4 sm:px-6 h-[60px] flex items-center justify-between gap-3">
           <div class="flex items-center gap-2 text-xs min-w-0">
-            <a href="${buildHref({ tab: 'token' })}" onclick="return navPortalFromDetail(event, 'token')" class="flex items-center gap-2 font-bold shrink-0 no-underline" style="color:var(--ink);">
+            <a href="${escapeHtml(buildHref({ tab: 'token' }))}" onclick="return navPortalFromDetail(event, 'token')" class="flex items-center gap-2 font-bold shrink-0 no-underline" style="color:var(--ink);">
               <span class="w-7 h-7 rounded-xl inline-flex items-center justify-center text-xs text-white" style="background:linear-gradient(135deg,#27254C,#624AFF);">✦</span>
               <span class="hidden sm:inline">浣溪AI Lab</span>
             </a>
             <span class="text-slate-300">/</span>
-            <a href="${buildHref({ tab: 'studio' })}" onclick="return navPortalFromDetail(event, 'studio')" class="hover:text-[#624AFF] font-medium shrink-0 no-underline" style="color:var(--muted);">学习与挑战</a>
+            <a href="${escapeHtml(buildHref({ tab: 'studio' }))}" onclick="return navPortalFromDetail(event, 'studio')" class="hover:text-[#624AFF] font-medium shrink-0 no-underline" style="color:var(--muted);">学习与挑战</a>
             <span class="text-slate-300">/</span>
-            <span class="font-semibold truncate max-w-[260px]" style="color:var(--ink);">${ch.title}</span>
+            <span class="font-semibold truncate max-w-[260px]" style="color:var(--ink);">${escapeHtml(ch.title)}</span>
           </div>
           <div class="flex items-center gap-2 shrink-0">
             ${topRightAction}
@@ -3321,10 +3322,10 @@ codex
 
                 <div class="pt-1 flex flex-wrap items-center gap-2.5">
                   ${ch.status === 'ongoing' ? `
-                    <button onclick="openPublishModal('${ch.tag}')" class="cpa-pill-btn px-5 py-2 text-xs font-semibold">带标签参赛赢 Token →</button>
-                    <button onclick="copyText('${ch.tag}', '挑战标签 ${ch.tag} 已复制')" class="cpa-ghost-pill px-4 py-2 text-xs font-medium">复制挑战标签</button>
+                    <button type="button" data-publish-tag="${escapeHtml(ch.tag)}" onclick="openPublishModal(this.dataset.publishTag)" class="cpa-pill-btn px-5 py-2 text-xs font-semibold">带标签参赛赢 Token →</button>
+                    <button type="button" data-copy-text="${escapeHtml(ch.tag)}" data-copy-tip="${escapeHtml(`挑战标签 ${ch.tag} 已复制`)}" onclick="copyText(this.dataset.copyText, this.dataset.copyTip)" class="cpa-ghost-pill px-4 py-2 text-xs font-medium">复制挑战标签</button>
                   ` : `
-                    <a href="${buildHref({ tab: 'square', tag: ch.tag })}" onclick="return navPortalFromDetail(event, 'square', { tag: '${ch.tag}' })" class="cpa-ghost-pill px-4 py-2 text-xs font-medium no-underline">去作品广场筛选本场作品 →</a>
+                    <a href="${escapeHtml(buildHref({ tab: 'square', tag: ch.tag }))}" data-square-tag="${escapeHtml(ch.tag)}" onclick="return navPortalFromDetail(event, 'square', { tag: this.dataset.squareTag })" class="cpa-ghost-pill px-4 py-2 text-xs font-medium no-underline">去作品广场筛选本场作品 →</a>
                   `}
                 </div>
               </div>
@@ -3361,11 +3362,11 @@ codex
               <div class="text-xs font-bold">其他主题挑战赛</div>
               <div class="space-y-3">
                 ${otherChallenges.map(oc => `
-                  <a href="${buildHref({ challenge: oc.id })}" onclick="return navDetailInPlace(event, { kind: 'challenge', id: '${oc.id}' })" class="flex items-center gap-3 group no-underline text-inherit">
-                    <img src="${oc.cover}" alt="${oc.title}" class="w-24 h-14 rounded-lg object-cover border border-slate-200 bg-slate-100 shrink-0" onerror="handleCoverError(this)" />
+                  <a href="${escapeHtml(buildHref({ challenge: oc.id }))}" data-detail-kind="challenge" data-detail-id="${escapeHtml(oc.id)}" onclick="return navDetailInPlace(event, { kind: this.dataset.detailKind, id: this.dataset.detailId })" class="flex items-center gap-3 group no-underline text-inherit">
+                    <img src="${escapeHtml(oc.cover)}" alt="${escapeHtml(oc.title)}" class="w-24 h-14 rounded-lg object-cover border border-slate-200 bg-slate-100 shrink-0" onerror="handleCoverError(this)" />
                     <div class="min-w-0">
-                      <div class="text-xs font-semibold leading-snug line-clamp-2 group-hover:text-[#624AFF] transition">${oc.title}</div>
-                      <div class="text-[11px] mono mt-1" style="color:var(--accent-ink);">${oc.shortPoolText} · ${oc.deadline}</div>
+                      <div class="text-xs font-semibold leading-snug line-clamp-2 group-hover:text-[#624AFF] transition">${escapeHtml(oc.title)}</div>
+                      <div class="text-[11px] mono mt-1" style="color:var(--accent-ink);">${escapeHtml(oc.shortPoolText)} · ${escapeHtml(oc.deadline)}</div>
                     </div>
                   </a>
                 `).join('')}
@@ -3413,9 +3414,9 @@ codex
         <div class="max-w-6xl mx-auto px-4 sm:px-6 min-h-[60px] py-2 flex flex-wrap items-center justify-between gap-3">
           <div class="flex items-center gap-2 text-xs min-w-0">
             ${fromCh ? `
-              <a href="${buildHref({ challenge: fromCh.id })}" onclick="return navDetailInPlace(event, { kind: 'challenge', id: '${fromCh.id}' })" class="cpa-ghost-pill px-3 py-1.5 font-medium bg-white shrink-0 no-underline" style="color:var(--primary); border-color:#D2C4FF;">← 返回挑战赛</a>
+              <a href="${escapeHtml(buildHref({ challenge: fromCh.id }))}" data-detail-kind="challenge" data-detail-id="${escapeHtml(fromCh.id)}" onclick="return navDetailInPlace(event, { kind: this.dataset.detailKind, id: this.dataset.detailId })" class="cpa-ghost-pill px-3 py-1.5 font-medium bg-white shrink-0 no-underline" style="color:var(--primary); border-color:#D2C4FF;">← 返回挑战赛</a>
             ` : `
-              <a href="${buildHref({ tab: 'square' })}" onclick="return navPortalFromDetail(event, 'square')" class="cpa-ghost-pill px-3 py-1.5 font-medium bg-white shrink-0 no-underline">← 作品广场</a>
+              <a href="${escapeHtml(buildHref({ tab: 'square' }))}" onclick="return navPortalFromDetail(event, 'square')" class="cpa-ghost-pill px-3 py-1.5 font-medium bg-white shrink-0 no-underline">← 作品广场</a>
             `}
             <span class="text-slate-300 hidden sm:inline">|</span>
             <div class="min-w-0 hidden sm:flex items-center gap-2">
@@ -3430,7 +3431,7 @@ codex
               <button onclick="setWorkDetailMode('overview')" class="px-3 py-1 rounded-full font-semibold transition" style="${workTab === 'overview' ? 'background:#FFFFFF; color:#624AFF; box-shadow:0 2px 6px rgba(39,37,76,0.06);' : 'color:#64748B;'}">介绍与交流</button>
               <button onclick="setWorkDetailMode('preview')" class="px-3 py-1 rounded-full font-semibold transition" style="${workTab === 'preview' ? 'background:#FFFFFF; color:#624AFF; box-shadow:0 2px 6px rgba(39,37,76,0.06);' : 'color:#64748B;'}">${w.type === 'Web' ? '在线预览体验' : '安装包说明'}</button>
             </div>
-            <button id="workDetailTopVoteBtn" onclick="toggleVote('${escapeHtml(w.id)}')" class="px-3.5 py-1.5 rounded-full mono text-xs font-semibold border transition" style="${w.voted ? 'background:#F1F1FD; color:#624AFF; border-color:#D2C4FF;' : 'background:#FFFFFF; color:var(--ink); border-color:var(--border);'}">${w.voted ? '✓ 已赞' : '▲ 点赞'} ${w.likes}</button>
+            <button type="button" id="workDetailTopVoteBtn" data-vote-work-id="${escapeHtml(w.id)}" onclick="toggleVote(this.dataset.voteWorkId)" class="px-3.5 py-1.5 rounded-full mono text-xs font-semibold border transition" style="${w.voted ? 'background:#F1F1FD; color:#624AFF; border-color:#D2C4FF;' : 'background:#FFFFFF; color:var(--ink); border-color:var(--border);'}">${w.voted ? '✓ 已赞' : '▲ 点赞'} ${Number(w.likes || 0)}</button>
           </div>
         </div>
       `;
@@ -3449,8 +3450,8 @@ codex
                 <span class="px-2 py-0.5 rounded-full text-[11px] font-medium shrink-0" style="background:var(--accent-soft); color:var(--accent-ink);">${w.type === 'Web' ? '● 静态托管运行中' : '● 安装包已通过安全扫描'}</span>
               </div>
               <div class="flex items-center gap-2">
-                <button onclick="copyWorkUrl('${escapeHtml(w.id)}')" class="cpa-ghost-pill px-3 py-1 text-xs font-medium bg-white">复制地址</button>
-                <button onclick="showToast('正在${w.type === 'Web' ? '打开演示预览' : '下载安装包'}')" class="cpa-pill-btn px-4 py-1 text-xs font-semibold">${w.type === 'Web' ? '全屏运行 ↗' : '立即下载安装包 ↓'}</button>
+                <button type="button" data-copy-work-id="${escapeHtml(w.id)}" onclick="copyWorkUrl(this.dataset.copyWorkId)" class="cpa-ghost-pill px-3 py-1 text-xs font-medium bg-white">复制地址</button>
+                <button type="button" data-toast-msg="${escapeHtml(`正在${w.type === 'Web' ? '打开演示预览' : '下载安装包'}`)}" onclick="showToast(this.dataset.toastMsg)" class="cpa-pill-btn px-4 py-1 text-xs font-semibold">${w.type === 'Web' ? '全屏运行 ↗' : '立即下载安装包 ↓'}</button>
               </div>
             </div>
             <div class="p-6 sm:p-8 bg-gradient-to-b from-[#F8F9FE] to-white space-y-6">
@@ -3493,7 +3494,7 @@ codex
                   <p class="text-xs sm:text-[13px] leading-relaxed" style="color:var(--muted);">${escapeHtml(w.desc)}</p>
                   <div class="pt-3 flex flex-wrap items-center justify-between gap-3 border-t border-slate-100">
                     <div class="flex flex-wrap items-center gap-2.5">
-                      <button id="workDetailVoteBtn" onclick="toggleVote('${escapeHtml(w.id)}')" class="px-4 py-2 rounded-full text-xs font-semibold border transition" style="${w.voted ? 'background:#F1F1FD; color:#624AFF; border-color:#D2C4FF;' : 'background:#FFFFFF; color:var(--ink); border-color:var(--border);'}">${w.voted ? '✓ 已点赞' : '▲ 点赞支持'}（${w.likes}）</button>
+                      <button type="button" id="workDetailVoteBtn" data-vote-work-id="${escapeHtml(w.id)}" onclick="toggleVote(this.dataset.voteWorkId)" class="px-4 py-2 rounded-full text-xs font-semibold border transition" style="${w.voted ? 'background:#F1F1FD; color:#624AFF; border-color:#D2C4FF;' : 'background:#FFFFFF; color:var(--ink); border-color:var(--border);'}">${w.voted ? '✓ 已点赞' : '▲ 点赞支持'}（${Number(w.likes || 0)}）</button>
                       <button onclick="setWorkDetailMode('preview')" class="cpa-pill-btn px-5 py-2 text-xs font-semibold">${w.type === 'Web' ? '切换到在线预览体验 →' : '查看安装包说明 ↓'}</button>
                     </div>
                     <span class="mono text-[11px] truncate max-w-[240px]" style="color:var(--muted);">${escapeHtml(w.url)}</span>
@@ -3523,11 +3524,11 @@ codex
                 </div>
                 <div class="space-y-3">
                   ${others.map(o => `
-                    <a href="${buildHref({ work: o.id })}" onclick="return navDetailInPlace(event, { kind: 'work', id: '${escapeHtml(o.id)}' })" class="flex items-center gap-3 group no-underline text-inherit">
+                    <a href="${escapeHtml(buildHref({ work: o.id }))}" data-detail-kind="work" data-detail-id="${escapeHtml(o.id)}" onclick="return navDetailInPlace(event, { kind: this.dataset.detailKind, id: this.dataset.detailId })" class="flex items-center gap-3 group no-underline text-inherit">
                       <img src="${escapeHtml(o.cover)}" alt="${escapeHtml(o.title)}" class="w-24 h-14 rounded-lg object-cover border border-slate-200 bg-slate-100 shrink-0" onerror="handleCoverError(this)" />
                       <div class="min-w-0">
                         <div class="text-xs font-semibold leading-snug line-clamp-2 group-hover:text-[#624AFF] transition">${escapeHtml(o.title)}</div>
-                        <div class="text-[11px] mono mt-1" style="color:var(--muted);">@${escapeHtml(o.author)} · ▲ ${o.likes}</div>
+                        <div class="text-[11px] mono mt-1" style="color:var(--muted);">@${escapeHtml(o.author)} · ▲ ${Number(o.likes || 0)}</div>
                       </div>
                     </a>
                   `).join('')}
@@ -3695,7 +3696,7 @@ codex
       ];
       document.getElementById('tagFilters').innerHTML = tags.map(t => {
         const active = activeSquareTag === t.k;
-        return `<button onclick="selectSquareTag('${t.k}')" class="px-3.5 py-1.5 rounded-full text-xs font-medium border transition" style="${active ? 'background:#27254C; color:#FFFFFF; box-shadow:0 8px 24px rgba(39,37,76,0.20); border-color:#0A2540;' : 'background:#FFFFFF; color:var(--ink); border-color:var(--border);'}">${t.label}</button>`;
+        return `<button type="button" data-square-tag="${escapeHtml(t.k)}" onclick="selectSquareTag(this.dataset.squareTag)" class="px-3.5 py-1.5 rounded-full text-xs font-medium border transition" style="${active ? 'background:#27254C; color:#FFFFFF; box-shadow:0 8px 24px rgba(39,37,76,0.20); border-color:#0A2540;' : 'background:#FFFFFF; color:var(--ink); border-color:var(--border);'}">${escapeHtml(t.label)}</button>`;
       }).join('');
 
       let list = [...squareWorks];

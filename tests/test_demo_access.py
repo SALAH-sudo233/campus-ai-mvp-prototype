@@ -1,7 +1,10 @@
 import json
+import os
 import sqlite3
 import unittest
+from unittest import mock
 
+import app_server
 import config
 from tests.support import DemoServer, register
 
@@ -62,6 +65,24 @@ class DemoBoundaryHttpTests(unittest.TestCase):
             self.assertEqual(server.get("/api/me", real["token"])[0], 401)
             with sqlite3.connect(server.db_path) as conn:
                 self.assertEqual(conn.execute("SELECT COUNT(*) FROM students").fetchone()[0], 0)
+
+    def test_demo_platform_admin_blocked_from_tp_admin_and_legacy_register_disabled(self):
+        # 未设置 ALLOW_LEGACY_ROSTER_REGISTER 时默认关闭
+        with mock.patch.dict(os.environ, {}, clear=True):
+            self.assertFalse(app_server._legacy_roster_register_enabled())
+
+        with DemoServer(env_overrides={"DEMO_ALLOW_LOGIN": "1", "ALLOW_LEGACY_ROSTER_REGISTER": "0"}) as server:
+            code, reg_off = register(server, "2024001086")
+            self.assertEqual(code, 404, reg_off)
+
+            code, demo_adm = server.post("/api/demo/login", {"role": "platform_admin"})
+            self.assertEqual(code, 200, demo_adm)
+            demo_tok = demo_adm["token"]
+
+            code, boot = server.get("/api/tp/v1/admin/bootstrap", token=demo_tok)
+            self.assertEqual(code, 403, boot)
+            code, smtp_t = server.post("/api/tp/v1/admin/smtp/test", {"toEmail": "ops@hust.edu.cn"}, token=demo_tok)
+            self.assertEqual(code, 403, smtp_t)
 
 
 if __name__ == "__main__":

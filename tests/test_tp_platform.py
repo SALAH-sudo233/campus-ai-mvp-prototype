@@ -1682,6 +1682,48 @@ class TpPlatformTests(unittest.TestCase):
             httpd.shutdown()
             httpd.server_close()
 
+    def test_forged_xff_cannot_bypass_otp_ip_rate_limit(self):
+        with tempfile.TemporaryDirectory() as sink_dir:
+            sink_file = os.path.join(sink_dir, "otp.jsonl")
+            with DemoServer(env_overrides={
+                "TP_ENFORCE_ADMISSION": "1",
+                "TP_REQUIRE_EMAIL_OTP": "1",
+                "TP_SMTP_SINK_FILE": sink_file,
+            }) as server:
+                admin_tok = server.admin_token()
+                wl_lines = "\n".join(f"ip{i}@hust.edu.cn,测试{i}" for i in range(1, 17))
+                code, wl = server.post("/api/tp/v1/admin/whitelist", {"rawText": wl_lines}, token=admin_tok)
+                self.assertEqual(code, 201, wl)
+
+                for i in range(1, 16):
+                    req = urllib.request.Request(
+                        server.base + "/api/tp/v1/auth/send-code",
+                        data=json.dumps({"purpose": "teacher_register", "email": f"ip{i}@hust.edu.cn"}).encode("utf-8"),
+                        headers={
+                            "Content-Type": "application/json",
+                            "X-Forwarded-For": f"198.51.100.{i}",
+                        },
+                        method="POST",
+                    )
+                    with urllib.request.urlopen(req, timeout=10) as resp:
+                        self.assertEqual(resp.status, 200)
+
+                # 第 16 次伪造全新 X-Forwarded-For 仍受真实 client_ip (127.0.0.1) 限流 -> 429
+                req16 = urllib.request.Request(
+                    server.base + "/api/tp/v1/auth/send-code",
+                    data=json.dumps({"purpose": "teacher_register", "email": "ip16@hust.edu.cn"}).encode("utf-8"),
+                    headers={
+                        "Content-Type": "application/json",
+                        "X-Forwarded-For": "203.0.113.99",
+                    },
+                    method="POST",
+                )
+                try:
+                    with urllib.request.urlopen(req16, timeout=10) as resp:
+                        self.fail(f"expected 429, got {resp.status}")
+                except urllib.error.HTTPError as exc:
+                    self.assertEqual(exc.code, 429)
+
 
 if __name__ == "__main__":
     unittest.main()
