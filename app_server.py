@@ -601,6 +601,24 @@ def do_login(mode, identity, password, request_id, org_id=None):
     if problem or not isinstance(password, str) or not password:
         return 401, {"error": "账号或密码错误"}
     owner_ref = owner_ref_of(mode, identity)
+    now = time.time()
+
+    # 1) 无锁短读：校验锁定状态与盐/哈希，读取后立即关闭连接
+    conn = db()
+    try:
+        fail = conn.execute("SELECT failures, locked_until FROM login_failures WHERE owner_ref = ?",
+                            (owner_ref,)).fetchone()
+        if fail and fail["locked_until"] > now:
+            return 429, {"error": "尝试次数过多，请 %d 秒后再试" % (int(fail["locked_until"] - now) + 1)}
+        row_pre = conn.execute("SELECT pw_salt FROM students WHERE owner_ref = ?", (owner_ref,)).fetchone()
+    finally:
+        conn.close()
+
+    # 2) 在锁外且不持有任何 DB 连接时算 scrypt
+    salt = bytes.fromhex(row_pre["pw_salt"]) if row_pre else b"\x00" * 16
+    candidate = hash_password(password, salt)
+
+    # 3) 短写事务：二次校验锁定状态与密码哈希，记失败或签发 session
     with LOCK:
         conn = db()
         try:
@@ -612,8 +630,6 @@ def do_login(mode, identity, password, request_id, org_id=None):
                 conn.execute("ROLLBACK")
                 return 429, {"error": "尝试次数过多，请 %d 秒后再试" % (int(fail["locked_until"] - now) + 1)}
             row = conn.execute("SELECT * FROM students WHERE owner_ref = ?", (owner_ref,)).fetchone()
-            salt = bytes.fromhex(row["pw_salt"]) if row else b"\x00" * 16
-            candidate = hash_password(password, salt)
             ok = row is not None and hmac.compare_digest(candidate, row["pw_hash"])
             if not ok:
                 failures = (fail["failures"] if fail else 0) + 1

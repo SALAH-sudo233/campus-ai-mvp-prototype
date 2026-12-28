@@ -27,10 +27,10 @@ ReadWritePaths=/var/lib/campus-prototype
 CapabilityBoundingSet=
 AmbientCapabilities=
 
-MemoryMax=256M
-CPUQuota=50%
-TasksMax=64
-LimitNOFILE=1024
+MemoryMax=1G
+CPUQuota=180%
+TasksMax=256
+LimitNOFILE=8192
 
 [Install]
 WantedBy=multi-user.target

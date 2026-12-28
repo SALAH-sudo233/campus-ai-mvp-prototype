@@ -57,8 +57,20 @@ OTP_TTL_SECONDS = 600
 OTP_COOLDOWN_SECONDS = 60
 OTP_WINDOW_SECONDS = 900
 OTP_MAX_PER_EMAIL_WINDOW = 5
-OTP_MAX_PER_IP_WINDOW = 15
+OTP_MAX_PER_IP_WINDOW = 120
 OTP_MAX_ATTEMPTS = 5
+
+
+def _otp_max_per_ip_window():
+    raw = os.environ.get("OTP_MAX_PER_IP_WINDOW", "").strip()
+    if raw:
+        try:
+            val = int(raw)
+            if val > 0:
+                return val
+        except ValueError:
+            pass
+    return OTP_MAX_PER_IP_WINDOW
 OTP_PURPOSES = ("teacher_register", "student_register", "teacher_reset", "student_reset")
 BARE_PUBLIC_SUFFIXES = frozenset({
     "edu.cn", "ac.cn", "com.cn", "net.cn", "org.cn", "gov.cn", "mil.cn",
@@ -647,12 +659,33 @@ def _normalize_model_usage(raw_mu):
     return out
 
 
-def _telemetry_sync_once(relay_db):
+def _telemetry_sync_min_interval():
+    raw = os.environ.get("RELAY_TELEMETRY_SYNC_MIN_INTERVAL", "5").strip()
+    if not raw:
+        return 5.0
+    try:
+        return max(0.0, float(raw))
+    except ValueError:
+        return 5.0
+
+
+def _telemetry_sync_once(relay_db, force=False):
     if relay_telemetry and callable(getattr(relay_telemetry, "sync_once", None)):
         try:
-            relay_telemetry.sync_once(relay_db, nginx_v1_log_path=os.environ.get("NGINX_V1_LOG_PATH"))
+            fn = relay_telemetry.sync_once
+            params = inspect.signature(fn).parameters
+            if "min_interval_sec" in params:
+                iv = 0.0 if force else _telemetry_sync_min_interval()
+                return fn(
+                    relay_db,
+                    nginx_v1_log_path=os.environ.get("NGINX_V1_LOG_PATH"),
+                    min_interval_sec=iv,
+                    non_blocking=not force,
+                )
+            return fn(relay_db, nginx_v1_log_path=os.environ.get("NGINX_V1_LOG_PATH"))
         except Exception:
             pass
+    return None
 
 
 def _telemetry_get_course_member(relay_db, owner_ref, now=None, recent_limit=30):
@@ -725,6 +758,7 @@ def _telemetry_get_class(relay_db, owner_refs, now=None):
             "completion_tokens_total": int(mt.get("completion_tokens_total") or 0),
             "call_count": int(mt.get("call_count") or 0),
             "last_call_at": mt.get("last_call_at"),
+            "model_usage": _normalize_model_usage(mt.get("model_usage")),
         }
         mu = _normalize_model_usage(mt.get("model_usage"))
         for m in SUPPORTED_MODELS:
@@ -1374,7 +1408,7 @@ def auth_send_code(db_fn, lock, data, client_ip=""):
                     "SELECT COUNT(*) FROM tp_email_otps WHERE client_ip = ? AND created_at >= ?",
                     (ip_str, now - OTP_WINDOW_SECONDS),
                 ).fetchone()[0]
-                if ip_count >= OTP_MAX_PER_IP_WINDOW:
+                if ip_count >= _otp_max_per_ip_window():
                     conn.execute("ROLLBACK")
                     return 429, {"error": "当前网络请求验证码过于频繁，请稍后再试"}
 
@@ -1673,6 +1707,21 @@ def teacher_login(db_fn, lock, hash_password_fn, token_digest_fn, data):
     fail_key = "tp_t:" + email_norm
     now = time.time()
 
+    # 1) 无锁短读：校验锁定并取出盐值，关闭连接后再计算 scrypt
+    conn = db_fn()
+    try:
+        locked = _check_lockout(conn, fail_key, now)
+        if locked:
+            return locked
+        row_pre = conn.execute("SELECT pw_salt FROM tp_teachers WHERE email_norm = ?", (email_norm,)).fetchone()
+    finally:
+        conn.close()
+
+    # 2) 在锁外且不持有任何 DB 连接时计算 scrypt
+    salt = bytes.fromhex(row_pre["pw_salt"]) if row_pre else b"\x00" * 16
+    candidate = hash_password_fn(password, salt)
+
+    # 3) 短写事务：二次校验锁定与密码哈希，记失败或签发 session
     with lock:
         conn = db_fn()
         try:
@@ -1682,8 +1731,6 @@ def teacher_login(db_fn, lock, hash_password_fn, token_digest_fn, data):
                 conn.execute("ROLLBACK")
                 return locked
             row = conn.execute("SELECT * FROM tp_teachers WHERE email_norm = ?", (email_norm,)).fetchone()
-            salt = bytes.fromhex(row["pw_salt"]) if row else b"\x00" * 16
-            candidate = hash_password_fn(password, salt)
             if not row or not hmac.compare_digest(candidate, row["pw_hash"]):
                 _record_login_failure(conn, fail_key, now)
                 conn.execute("COMMIT")
@@ -1789,6 +1836,24 @@ def student_login(db_fn, lock, hash_password_fn, token_digest_fn, data):
     fail_key = "tp_s:" + ident
     now = time.time()
 
+    # 1) 无锁短读：校验锁定并取出盐值，关闭连接后再计算 scrypt
+    conn = db_fn()
+    try:
+        locked = _check_lockout(conn, fail_key, now)
+        if locked:
+            return locked
+        row_pre = conn.execute(
+            "SELECT pw_salt FROM tp_students WHERE email_norm = ?",
+            (ident,),
+        ).fetchone()
+    finally:
+        conn.close()
+
+    # 2) 在锁外且不持有任何 DB 连接时计算 scrypt
+    salt = bytes.fromhex(row_pre["pw_salt"]) if row_pre else b"\x00" * 16
+    candidate = hash_password_fn(password, salt)
+
+    # 3) 短写事务：二次校验锁定与密码哈希，记失败或签发 session
     with lock:
         conn = db_fn()
         try:
@@ -1801,8 +1866,6 @@ def student_login(db_fn, lock, hash_password_fn, token_digest_fn, data):
                 "SELECT * FROM tp_students WHERE email_norm = ?",
                 (ident,),
             ).fetchone()
-            salt = bytes.fromhex(row["pw_salt"]) if row else b"\x00" * 16
-            candidate = hash_password_fn(password, salt)
             if not row or not hmac.compare_digest(candidate, row["pw_hash"]):
                 _record_login_failure(conn, fail_key, now)
                 conn.execute("COMMIT")
@@ -2084,14 +2147,15 @@ def teacher_get_class(db_fn, relay_db, teacher_user, class_id):
         finally:
             conn.close()
 
-    # 若已结课归档，使用成员级遥测拼接 14 天历史趋势与模型分布，成员总消耗取归档快照
+    # 一次性通过 get_class_telemetry 获取全班成员汇总及各自模型分布（零 N+1 查询）
+    per_owner = ctel.get("per_owner") or {}
     roster = []
     agg_models = {m: 0 for m in SUPPORTED_MODELS}
     for m in members:
         mu = None
         if m["status"] != "pending_claim":
-            mt = _telemetry_get_course_member(relay_db, m["course_owner_ref"], recent_limit=0)
-            mu = _normalize_model_usage(mt.get("model_usage"))
+            ot = per_owner.get(m["course_owner_ref"]) or {}
+            mu = _normalize_model_usage(ot.get("model_usage"))
             for mk in SUPPORTED_MODELS:
                 agg_models[mk] += mu[mk]
         roster.append(_member_dict(m, cls_row, model_usage=mu))
@@ -2964,7 +3028,7 @@ def teacher_archive_settle(db_fn, lock, relay_db, teacher_user, class_id, data=N
             conn.close()
 
     # 第 2 步：触发遥测同步，并在锁外逐个读取最终用量 + 软删除 New-API Key
-    _telemetry_sync_once(relay_db)
+    _telemetry_sync_once(relay_db, force=True)
     real_used_by_member = {}
     for m in members:
         if m["status"] in ("active", "paused"):

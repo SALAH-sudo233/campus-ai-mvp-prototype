@@ -1683,12 +1683,19 @@ class TpPlatformTests(unittest.TestCase):
             httpd.server_close()
 
     def test_forged_xff_cannot_bypass_otp_ip_rate_limit(self):
+        import auth_otp_service
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("OTP_MAX_PER_IP_WINDOW", None)
+            self.assertEqual(tp_service._otp_max_per_ip_window(), 120)
+            self.assertEqual(auth_otp_service._otp_max_per_ip_window(), 120)
+
         with tempfile.TemporaryDirectory() as sink_dir:
             sink_file = os.path.join(sink_dir, "otp.jsonl")
             with DemoServer(env_overrides={
                 "TP_ENFORCE_ADMISSION": "1",
                 "TP_REQUIRE_EMAIL_OTP": "1",
                 "TP_SMTP_SINK_FILE": sink_file,
+                "OTP_MAX_PER_IP_WINDOW": "15",
             }) as server:
                 admin_tok = server.admin_token()
                 wl_lines = "\n".join(f"ip{i}@hust.edu.cn,测试{i}" for i in range(1, 17))
@@ -1723,6 +1730,112 @@ class TpPlatformTests(unittest.TestCase):
                         self.fail(f"expected 429, got {resp.status}")
                 except urllib.error.HTTPError as exc:
                     self.assertEqual(exc.code, 429)
+
+    def test_lockless_scrypt_login_lockout_and_disabled(self):
+        import threading
+        import relay
+
+        class _TrackingLock:
+            def __init__(self):
+                self._inner = threading.RLock()
+                self.held = False
+
+            def __enter__(self):
+                self._inner.acquire()
+                self.held = True
+                return self
+
+            def __exit__(self, *args):
+                self.held = False
+                self._inner.release()
+
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {
+            "TP_ENFORCE_ADMISSION": "0",
+            "TP_REQUIRE_EMAIL_OTP": "0",
+        }, clear=False):
+            main_db = os.path.join(tmp, "main.sqlite")
+            migrations.migrate(main_db)
+
+            def db_fn():
+                conn = sqlite3.connect(main_db, timeout=15)
+                conn.row_factory = sqlite3.Row
+                conn.isolation_level = None
+                return conn
+
+            conn = db_fn()
+            try:
+                tp_service.ensure_tables(conn)
+            finally:
+                conn.close()
+
+            lock = _TrackingLock()
+            hash_calls = []
+
+            def tracked_hash(pw, salt):
+                hash_calls.append(lock.held)
+                return relay.digest(salt.hex() + ":" + pw)
+
+            _, t_reg = tp_service.teacher_register(db_fn, lock, tracked_hash, relay.digest, {
+                "name": "锁测试老师", "title": "教授", "school": "华中科技大学",
+                "email": "lock.t@hust.edu.cn", "password": "pass1234",
+            })
+            tid = t_reg["teacher"]["id"]
+            hash_calls.clear()
+
+            # 正确登录时 scrypt 在锁外计算
+            c_ok, r_ok = tp_service.teacher_login(db_fn, lock, tracked_hash, relay.digest, {
+                "email": "lock.t@hust.edu.cn", "password": "pass1234",
+            })
+            self.assertEqual(c_ok, 200, r_ok)
+            self.assertEqual(hash_calls, [False])
+
+            # 停用拦截（正确密码 -> 403）
+            conn = db_fn()
+            try:
+                conn.execute("UPDATE tp_teachers SET status = 'disabled' WHERE id = ?", (tid,))
+                conn.commit()
+            finally:
+                conn.close()
+            c_dis, _ = tp_service.teacher_login(db_fn, lock, tracked_hash, relay.digest, {
+                "email": "lock.t@hust.edu.cn", "password": "pass1234",
+            })
+            self.assertEqual(c_dis, 403)
+
+            # 恢复后 5 次错密触发 429 锁定，且 scrypt 全程无锁
+            conn = db_fn()
+            try:
+                conn.execute("UPDATE tp_teachers SET status = 'active' WHERE id = ?", (tid,))
+                conn.commit()
+            finally:
+                conn.close()
+            hash_calls.clear()
+            for _ in range(5):
+                c_bad, _ = tp_service.teacher_login(db_fn, lock, tracked_hash, relay.digest, {
+                    "email": "lock.t@hust.edu.cn", "password": "wrong",
+                })
+                self.assertEqual(c_bad, 401)
+            self.assertEqual(hash_calls, [False] * 5)
+            c_lock, _ = tp_service.teacher_login(db_fn, lock, tracked_hash, relay.digest, {
+                "email": "lock.t@hust.edu.cn", "password": "pass1234",
+            })
+            self.assertEqual(c_lock, 429)
+
+            # 学生登录无锁 scrypt + 锁定校验
+            _, cls_res = tp_service.teacher_create_class(db_fn, lock, tp_service.require_tp_user(
+                db_fn, relay.digest, r_ok["token"], expected_role="teacher"
+            ), {"courseName": "C", "className": "C1", "suggestedPerStudent": 1000})
+            tp_service.teacher_import_roster(db_fn, lock, tp_service.require_tp_user(
+                db_fn, relay.digest, r_ok["token"], expected_role="teacher"
+            ), cls_res["cls"]["id"], {"rawText": "lock.s@hust.edu.cn,生", "mode": "zero"})
+            tp_service.student_register(db_fn, lock, tracked_hash, relay.digest, {
+                "name": "生", "school": "华中科技大学", "email": "lock.s@hust.edu.cn", "password": "stud1234",
+            })
+            hash_calls.clear()
+            c_sok, _ = tp_service.student_login(db_fn, lock, tracked_hash, relay.digest, {
+                "email": "lock.s@hust.edu.cn", "password": "stud1234",
+            })
+            self.assertEqual(c_sok, 200)
+            self.assertEqual(hash_calls, [False])
 
 
 if __name__ == "__main__":

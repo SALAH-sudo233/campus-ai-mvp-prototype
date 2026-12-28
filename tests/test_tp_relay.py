@@ -1077,6 +1077,115 @@ class TpRelayTests(unittest.TestCase):
                 c.close()
             self.assertEqual(cur_masked, old_masked)
 
+    def test_class_telemetry_no_n_plus_1_and_sync_throttle(self):
+        with FakeNewApi() as fake, tempfile.TemporaryDirectory() as tmp, hard_quota_env(
+            fake,
+            RELAY_TELEMETRY_SYNC_MIN_INTERVAL="0",
+        ):
+            main_db = os.path.join(tmp, "main.sqlite")
+            relay_db = os.path.join(tmp, "relay.sqlite")
+            migrations.migrate(main_db)
+            relay.init(relay_db)
+
+            def db_fn():
+                conn = sqlite3.connect(main_db, timeout=15)
+                conn.row_factory = sqlite3.Row
+                conn.isolation_level = None
+                return conn
+
+            conn = db_fn()
+            try:
+                tp_service.ensure_tables(conn)
+            finally:
+                conn.close()
+
+            lock = threading.RLock()
+            hash_pw = lambda pw, salt: relay.digest(salt.hex() + ":" + pw)
+            _, t_reg = tp_service.teacher_register(db_fn, lock, hash_pw, relay.digest, {
+                "name": "优化师", "title": "教授", "school": "华中科技大学",
+                "email": "opt.cls@hust.edu.cn", "password": "pass1234",
+            })
+            t_user = tp_service.require_tp_user(db_fn, relay.digest, t_reg["token"], expected_role="teacher")
+            _, cls_res = tp_service.teacher_create_class(db_fn, lock, t_user, {
+                "courseName": "高性能系统", "className": "PERF-1", "suggestedPerStudent": 500000,
+            })
+            cid, ccode = cls_res["cls"]["id"], cls_res["cls"]["claimCode"]
+            _, imp = tp_service.teacher_import_roster(db_fn, lock, t_user, cid, {
+                "rawText": "p1@hust.edu.cn,生1\np2@hust.edu.cn,生2",
+                "mode": "allocate", "perStudentQuota": 500000,
+            })
+
+            for nm, em in (("生1", "p1@hust.edu.cn"), ("生2", "p2@hust.edu.cn")):
+                _, sr = tp_service.student_register(db_fn, lock, hash_pw, relay.digest, {
+                    "name": nm, "school": "华中科技大学", "email": em, "password": "pass1234",
+                })
+                su = tp_service.require_tp_user(db_fn, relay.digest, sr["token"], expected_role="student")
+                tp_service.student_claim(db_fn, lock, relay_db, su, {"claimCode": ccode})
+
+            ref1 = tp_service.course_owner_ref_of(cid, "p1@hust.edu.cn")
+            ref2 = tp_service.course_owner_ref_of(cid, "p2@hust.edu.cn")
+            with relay.connect(relay_db) as rconn:
+                tname1 = rconn.execute("SELECT token_name FROM relay_keys WHERE owner_ref = ?", (ref1,)).fetchone()[0]
+                tname2 = rconn.execute("SELECT token_name FROM relay_keys WHERE owner_ref = ?", (ref2,)).fetchone()[0]
+
+            now_ts = int(time.time())
+            fake.add_log(tname1, model_name="deepseek-flash", prompt_tokens=100, completion_tokens=50, quota=150, created_at=now_ts)
+            fake.add_log(tname2, model_name="glm-5.4", prompt_tokens=300, completion_tokens=100, quota=400, created_at=now_ts + 1)
+
+            # 1) 验证 sync_once 节流与强制刷新及并发非阻塞跳过
+            r1 = relay_telemetry.sync_once(relay_db, min_interval_sec=5.0, non_blocking=True)
+            self.assertEqual(r1["newapi_events"], 2)
+            r2 = relay_telemetry.sync_once(relay_db, min_interval_sec=5.0, non_blocking=True)
+            self.assertEqual(r2, {"skipped": True, "reason": "throttled"})
+
+            fake.add_log(tname1, model_name="glm-5.3", prompt_tokens=40, completion_tokens=10, quota=50, created_at=now_ts + 2)
+            r3 = relay_telemetry.sync_once(relay_db, min_interval_sec=0.0, non_blocking=False)
+            self.assertEqual(r3["newapi_events"], 1)
+
+            # 持 _SYNC_LOCK 时 non_blocking=True 立即返回 in_progress
+            with relay_telemetry._SYNC_LOCK:
+                r_busy = relay_telemetry.sync_once(relay_db, min_interval_sec=0.0, non_blocking=True)
+            self.assertEqual(r_busy, {"skipped": True, "reason": "in_progress"})
+
+            # 2) 验证 get_class_telemetry 聚合每成员 model_usage 且 teacher_get_class 零 N+1
+            ctel = relay_telemetry.get_class_telemetry(relay_db, [ref1, ref2], now=now_ts + 10)
+            self.assertEqual(ctel["per_owner"][ref1]["model_usage"]["deepseek-flash"], 150)
+            self.assertEqual(ctel["per_owner"][ref1]["model_usage"]["glm-5.3"], 50)
+            self.assertEqual(ctel["per_owner"][ref2]["model_usage"]["glm-5.4"], 400)
+
+            with mock.patch.object(
+                tp_service, "_telemetry_get_course_member",
+                side_effect=AssertionError("teacher_get_class must not trigger N+1"),
+            ):
+                c_cls, d_cls = tp_service.teacher_get_class(db_fn, relay_db, t_user, cid)
+            self.assertEqual(c_cls, 200)
+            by_em = {r["email"]: r for r in d_cls["roster"]}
+            self.assertEqual(by_em["p1@hust.edu.cn"]["modelUsage"]["deepseek-flash"], 150)
+            self.assertEqual(by_em["p1@hust.edu.cn"]["modelUsage"]["glm-5.3"], 50)
+            self.assertEqual(by_em["p2@hust.edu.cn"]["modelUsage"]["glm-5.4"], 400)
+            self.assertEqual(d_cls["modelUsage"]["glm-5.4"], 400)
+
+            # 归档后调用 teacher_get_class 同样零 N+1 查询
+            tp_service.teacher_archive_settle(db_fn, lock, relay_db, t_user, cid)
+            with mock.patch.object(
+                tp_service, "_telemetry_get_course_member",
+                side_effect=AssertionError("archived teacher_get_class must not trigger N+1"),
+            ):
+                c_arch, d_arch = tp_service.teacher_get_class(db_fn, relay_db, t_user, cid)
+            self.assertEqual(c_arch, 200)
+            self.assertEqual(d_arch["modelUsage"]["glm-5.4"], 400)
+
+            # 3) init_telemetry 缓存命中，且删库重建后可自动重初始化
+            with mock.patch.object(relay, "connect", wraps=relay.connect) as conn_spy:
+                relay_telemetry.init_telemetry(relay_db)
+                self.assertEqual(conn_spy.call_count, 0)
+            for suffix in ("", "-wal", "-shm"):
+                p = relay_db + suffix
+                if os.path.exists(p):
+                    os.remove(p)
+            relay_telemetry.init_telemetry(relay_db)
+            self.assertTrue(os.path.exists(relay_db))
+
 
 if __name__ == "__main__":
     unittest.main()

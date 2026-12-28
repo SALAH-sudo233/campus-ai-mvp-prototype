@@ -740,6 +740,60 @@ class V1AuthAndPortalTests(unittest.TestCase):
             httpd.shutdown()
             httpd.server_close()
 
+    def test_staff_login_lockless_scrypt(self):
+        class _TrackingLock:
+            def __init__(self):
+                self._inner = threading.RLock()
+                self.held = False
+
+            def __enter__(self):
+                self._inner.acquire()
+                self.held = True
+                return self
+
+            def __exit__(self, *args):
+                self.held = False
+                self._inner.release()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = os.path.join(tmp, "main.sqlite")
+            migrations.migrate(db_path)
+
+            def db_fn():
+                conn = sqlite3.connect(db_path, timeout=15)
+                conn.row_factory = sqlite3.Row
+                conn.isolation_level = None
+                return conn
+
+            lock = _TrackingLock()
+            salt = b"\x01" * 16
+            pw_hash = relay.digest(salt.hex() + ":staffpass")
+            conn = db_fn()
+            try:
+                conn.execute("INSERT INTO users (id, display_name, created_at) VALUES ('u_staff1', '运营员', 1000)")
+                conn.execute("INSERT INTO platform_admins (user_id, created_at) VALUES ('u_staff1', 1000)")
+                conn.execute(
+                    "INSERT INTO user_credentials (user_id, username, pw_salt, pw_hash, updated_at) "
+                    "VALUES ('u_staff1', 'ops_staff', ?, ?, 1000)",
+                    (salt.hex(), pw_hash),
+                )
+                conn.commit()
+            finally:
+                conn.close()
+
+            hash_calls = []
+
+            def tracked_hash(pw, s):
+                hash_calls.append(lock.held)
+                return relay.digest(s.hex() + ":" + pw)
+
+            code, res = auth_otp_service.staff_login(
+                db_fn, lock, "ops_staff", "staffpass", tracked_hash, relay.digest,
+                admin_username="", admin_password="", admin_session_seconds=3600,
+            )
+            self.assertEqual(code, 200, res)
+            self.assertEqual(hash_calls, [False])
+
 
 if __name__ == "__main__":
     unittest.main()

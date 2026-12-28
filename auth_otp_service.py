@@ -15,8 +15,20 @@ OTP_TTL_SECONDS = 600
 OTP_COOLDOWN_SECONDS = 60
 OTP_WINDOW_SECONDS = 900
 OTP_MAX_PER_EMAIL_WINDOW = 5
-OTP_MAX_PER_IP_WINDOW = 15
+OTP_MAX_PER_IP_WINDOW = 120
 OTP_MAX_ATTEMPTS = 5
+
+
+def _otp_max_per_ip_window():
+    raw = os.environ.get("OTP_MAX_PER_IP_WINDOW", "").strip()
+    if raw:
+        try:
+            val = int(raw)
+            if val > 0:
+                return val
+        except ValueError:
+            pass
+    return OTP_MAX_PER_IP_WINDOW
 LOCK_SECONDS = 60
 REMEMBER_SESSION_SECONDS = 30 * 86400
 DEFAULT_SESSION_SECONDS = 8 * 3600
@@ -144,7 +156,7 @@ def send_code(db_fn, lock, org_slug, email, client_ip=None):
                     "SELECT COUNT(*) FROM email_otp_codes WHERE client_ip = ? AND created_at >= ?",
                     (client_ip, now - OTP_WINDOW_SECONDS),
                 ).fetchone()[0]
-                if ip_count >= OTP_MAX_PER_IP_WINDOW:
+                if ip_count >= _otp_max_per_ip_window():
                     conn.execute("ROLLBACK")
                     return 429, {"error": "当前网络请求验证码过于频繁，请稍后再试"}
 
@@ -476,6 +488,37 @@ def staff_login(db_fn, lock, username, password, hash_password_fn, token_digest_
     fail_key = "staff:" + uname.lower()
     now = time.time()
 
+    # 1) 无锁短读：校验锁定并取出数据库凭据（关闭连接后再算 scrypt）
+    env_admin_match = bool(
+        admin_username
+        and admin_password
+        and hmac.compare_digest(uname, admin_username)
+        and hmac.compare_digest(pwd, admin_password)
+    )
+    conn = db_fn()
+    try:
+        fail = conn.execute(
+            "SELECT failures, locked_until FROM login_failures WHERE owner_ref = ?",
+            (fail_key,),
+        ).fetchone()
+        if fail and float(fail["locked_until"] or 0) > now:
+            wait_sec = int(float(fail["locked_until"]) - now) + 1
+            return 429, {"error": f"尝试次数过多，请 {wait_sec} 秒后再试"}
+        cred_pre = None if env_admin_match else conn.execute(
+            "SELECT c.*, u.disabled_at FROM user_credentials c JOIN users u ON u.id = c.user_id "
+            "WHERE c.username = ?",
+            (uname,),
+        ).fetchone()
+    finally:
+        conn.close()
+
+    # 2) 在锁外且不持有任何 DB 连接时执行 scrypt
+    candidate = None
+    if not env_admin_match and cred_pre and not cred_pre["disabled_at"]:
+        salt = bytes.fromhex(cred_pre["pw_salt"])
+        candidate = hash_password_fn(pwd, salt)
+
+    # 3) 短写事务：二次确认未锁定/未停用后落盘失败计数或签发 session
     with lock:
         conn = db_fn()
         try:
@@ -513,75 +556,72 @@ def staff_login(db_fn, lock, username, password, hash_password_fn, token_digest_
                         "username": uname,
                     }
 
-            # 2) 数据库内 staff 凭据（scrypt）
+            # 2) 数据库内 staff 凭据（使用锁外预计算哈希）
             cred = conn.execute(
                 "SELECT c.*, u.disabled_at FROM user_credentials c JOIN users u ON u.id = c.user_id "
                 "WHERE c.username = ?",
                 (uname,),
             ).fetchone()
-            if cred and not cred["disabled_at"]:
-                salt = bytes.fromhex(cred["pw_salt"])
-                candidate = hash_password_fn(pwd, salt)
-                if hmac.compare_digest(candidate, cred["pw_hash"]):
-                    user_id = cred["user_id"]
-                    is_platform = conn.execute(
-                        "SELECT 1 FROM platform_admins WHERE user_id = ?", (user_id,)
-                    ).fetchone() is not None
-                    if is_platform:
-                        token = secrets.token_urlsafe(32)
-                        conn.execute("DELETE FROM admin_sessions WHERE expires_at < ?", (now,))
+            if cred and not cred["disabled_at"] and candidate is not None and hmac.compare_digest(candidate, cred["pw_hash"]):
+                user_id = cred["user_id"]
+                is_platform = conn.execute(
+                    "SELECT 1 FROM platform_admins WHERE user_id = ?", (user_id,)
+                ).fetchone() is not None
+                if is_platform:
+                    token = secrets.token_urlsafe(32)
+                    conn.execute("DELETE FROM admin_sessions WHERE expires_at < ?", (now,))
+                    conn.execute(
+                        "INSERT INTO admin_sessions (token_hash, user_id, role, expires_at, demo) "
+                        "VALUES (?, ?, ?, ?, 0)",
+                        (token_digest_fn(token), user_id, authz.PLATFORM_ADMIN, now + admin_session_seconds),
+                    )
+                    conn.execute("DELETE FROM login_failures WHERE owner_ref = ?", (fail_key,))
+                    conn.execute("COMMIT")
+                    return 200, {
+                        "ok": True,
+                        "token": token,
+                        "role": authz.PLATFORM_ADMIN,
+                        "orgId": None,
+                        "orgSlug": None,
+                        "orgName": "浣溪平台管理中心",
+                        "username": uname,
+                    }
+                membership = conn.execute(
+                    "SELECT m.*, o.slug AS org_slug, o.name AS org_name FROM org_memberships m "
+                    "JOIN organizations o ON o.id = m.org_id "
+                    "WHERE m.user_id = ? AND m.admission_status = 'active' "
+                    "AND m.role IN ('org_operator', 'org_admin', 'college_viewer') LIMIT 1",
+                    (user_id,),
+                ).fetchone()
+                if membership:
+                    owner_ref = "staff:" + user_id
+                    student = conn.execute("SELECT 1 FROM students WHERE owner_ref = ?", (owner_ref,)).fetchone()
+                    if not student:
                         conn.execute(
-                            "INSERT INTO admin_sessions (token_hash, user_id, role, expires_at, demo) "
-                            "VALUES (?, ?, ?, ?, 0)",
-                            (token_digest_fn(token), user_id, authz.PLATFORM_ADMIN, now + admin_session_seconds),
+                            "INSERT INTO students (owner_ref, mode, identity, pw_salt, pw_hash, balance, "
+                            "spent, created_at, user_id, org_id) VALUES (?, 'staff', ?, ?, ?, 0, 0, ?, ?, ?)",
+                            (owner_ref, uname, secrets.token_hex(16), secrets.token_hex(32),
+                             now, user_id, membership["org_id"]),
                         )
-                        conn.execute("DELETE FROM login_failures WHERE owner_ref = ?", (fail_key,))
-                        conn.execute("COMMIT")
-                        return 200, {
-                            "ok": True,
-                            "token": token,
-                            "role": authz.PLATFORM_ADMIN,
-                            "orgId": None,
-                            "orgSlug": None,
-                            "orgName": "浣溪平台管理中心",
-                            "username": uname,
-                        }
-                    membership = conn.execute(
-                        "SELECT m.*, o.slug AS org_slug, o.name AS org_name FROM org_memberships m "
-                        "JOIN organizations o ON o.id = m.org_id "
-                        "WHERE m.user_id = ? AND m.admission_status = 'active' "
-                        "AND m.role IN ('org_operator', 'org_admin', 'college_viewer') LIMIT 1",
-                        (user_id,),
-                    ).fetchone()
-                    if membership:
-                        owner_ref = "staff:" + user_id
-                        student = conn.execute("SELECT 1 FROM students WHERE owner_ref = ?", (owner_ref,)).fetchone()
-                        if not student:
-                            conn.execute(
-                                "INSERT INTO students (owner_ref, mode, identity, pw_salt, pw_hash, balance, "
-                                "spent, created_at, user_id, org_id) VALUES (?, 'staff', ?, ?, ?, 0, 0, ?, ?, ?)",
-                                (owner_ref, uname, secrets.token_hex(16), secrets.token_hex(32),
-                                 now, user_id, membership["org_id"]),
-                            )
-                        token = secrets.token_urlsafe(32)
-                        conn.execute("DELETE FROM sessions WHERE expires_at < ?", (now,))
-                        conn.execute(
-                            "INSERT INTO sessions (token_hash, owner_ref, user_id, org_id, expires_at, demo) "
-                            "VALUES (?, ?, ?, ?, ?, 0)",
-                            (token_digest_fn(token), owner_ref, user_id, membership["org_id"],
-                             now + DEFAULT_SESSION_SECONDS),
-                        )
-                        conn.execute("DELETE FROM login_failures WHERE owner_ref = ?", (fail_key,))
-                        conn.execute("COMMIT")
-                        return 200, {
-                            "ok": True,
-                            "token": token,
-                            "role": membership["role"],
-                            "orgId": membership["org_id"],
-                            "orgSlug": membership["org_slug"],
-                            "orgName": membership["org_name"],
-                            "username": uname,
-                        }
+                    token = secrets.token_urlsafe(32)
+                    conn.execute("DELETE FROM sessions WHERE expires_at < ?", (now,))
+                    conn.execute(
+                        "INSERT INTO sessions (token_hash, owner_ref, user_id, org_id, expires_at, demo) "
+                        "VALUES (?, ?, ?, ?, ?, 0)",
+                        (token_digest_fn(token), owner_ref, user_id, membership["org_id"],
+                         now + DEFAULT_SESSION_SECONDS),
+                    )
+                    conn.execute("DELETE FROM login_failures WHERE owner_ref = ?", (fail_key,))
+                    conn.execute("COMMIT")
+                    return 200, {
+                        "ok": True,
+                        "token": token,
+                        "role": membership["role"],
+                        "orgId": membership["org_id"],
+                        "orgSlug": membership["org_slug"],
+                        "orgName": membership["org_name"],
+                        "username": uname,
+                    }
 
             _, locked_until = _record_login_failure(conn, fail_key, now)
             conn.execute("COMMIT")

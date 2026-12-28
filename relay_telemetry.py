@@ -10,11 +10,30 @@ import threading
 import time
 
 import config
+import db_backend
 import relay
+
+
+_INIT_LOCK = threading.Lock()
+_INITIALIZED_TELEMETRY_DBS = set()
+_SYNC_LOCK = threading.Lock()
+_LAST_SYNC_AT = {}
 
 
 def _default_model_ids():
     return [m["id"] for m in getattr(config, "V1_ALLOWED_MODELS", ())] or ["deepseek-flash", "deepseek-v4-pro"]
+
+
+def _telemetry_cache_key(relay_db):
+    pair = db_backend.targets()
+    if pair is not None:
+        return ("pg", str(pair[1]))
+    abs_path = os.path.abspath(str(relay_db))
+    try:
+        st_ino = int(os.stat(abs_path).st_ino)
+    except OSError:
+        return None
+    return ("sqlite", abs_path, st_ino)
 
 
 TELEMETRY_STATEMENTS = [
@@ -78,25 +97,37 @@ def _ensure_column(conn, table, column, ddl_type):
 
 
 def init_telemetry(relay_db):
-    """幂等初始化遥测相关数据库表与索引（逐条 execute 兼容 SQLite 与 PostgreSQL）。"""
-    conn = relay.connect(relay_db)
-    try:
-        has_keys = conn.execute(
-            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'relay_keys'"
-        ).fetchone()
-    finally:
-        conn.close()
-    if has_keys is None:
-        relay.init(relay_db)
-    conn = relay.connect(relay_db)
-    try:
-        for stmt in TELEMETRY_STATEMENTS:
-            conn.execute(stmt)
-        _ensure_column(conn, "relay_usage_events", "client_app", "TEXT")
-        _ensure_column(conn, "relay_recent_health", "model", "TEXT")
-        _ensure_column(conn, "relay_recent_health", "client_app", "TEXT")
-    finally:
-        conn.close()
+    """幂等初始化遥测相关数据库表与索引（进程内缓存去重，兼容 SQLite 文件重建与 PG）。"""
+    key = _telemetry_cache_key(relay_db)
+    if key is not None:
+        with _INIT_LOCK:
+            if key in _INITIALIZED_TELEMETRY_DBS:
+                return
+    with _INIT_LOCK:
+        key = _telemetry_cache_key(relay_db)
+        if key is not None and key in _INITIALIZED_TELEMETRY_DBS:
+            return
+        conn = relay.connect(relay_db)
+        try:
+            has_keys = conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'relay_keys'"
+            ).fetchone()
+        finally:
+            conn.close()
+        if has_keys is None:
+            relay.init(relay_db)
+        conn = relay.connect(relay_db)
+        try:
+            for stmt in TELEMETRY_STATEMENTS:
+                conn.execute(stmt)
+            _ensure_column(conn, "relay_usage_events", "client_app", "TEXT")
+            _ensure_column(conn, "relay_recent_health", "model", "TEXT")
+            _ensure_column(conn, "relay_recent_health", "client_app", "TEXT")
+        finally:
+            conn.close()
+        new_key = _telemetry_cache_key(relay_db)
+        if new_key is not None:
+            _INITIALIZED_TELEMETRY_DBS.add(new_key)
 
 
 def _meta_get(conn, key, default=None):
@@ -299,8 +330,36 @@ def _event_id_for_newapi_log(item):
     return "newapi_h:" + relay.digest(raw)[:24]
 
 
-def sync_once(relay_db, nginx_v1_log_path=None):
-    """增量同步 New-API 消费日志与可选 Nginx 429/5xx JSON 日志。"""
+def sync_once(relay_db, nginx_v1_log_path=None, min_interval_sec=0.0, non_blocking=False):
+    """增量同步 New-API 消费日志与可选 Nginx 429/5xx JSON 日志（支持进程内节流与防重入）。"""
+    sync_key = str(relay_db)
+    try:
+        min_iv = max(0.0, float(min_interval_sec or 0.0))
+    except (TypeError, ValueError):
+        min_iv = 0.0
+
+    if min_iv > 0:
+        last_at = _LAST_SYNC_AT.get(sync_key)
+        if last_at is not None and (time.monotonic() - last_at) < min_iv:
+            return {"skipped": True, "reason": "throttled"}
+
+    acquired = _SYNC_LOCK.acquire(blocking=not bool(non_blocking))
+    if not acquired:
+        return {"skipped": True, "reason": "in_progress"}
+
+    try:
+        if min_iv > 0:
+            last_at = _LAST_SYNC_AT.get(sync_key)
+            if last_at is not None and (time.monotonic() - last_at) < min_iv:
+                return {"skipped": True, "reason": "throttled"}
+        res = _sync_once_impl(relay_db, nginx_v1_log_path=nginx_v1_log_path)
+        _LAST_SYNC_AT[sync_key] = time.monotonic()
+        return res
+    finally:
+        _SYNC_LOCK.release()
+
+
+def _sync_once_impl(relay_db, nginx_v1_log_path=None):
     init_telemetry(relay_db)
 
     conn = relay.connect(relay_db)
@@ -890,6 +949,7 @@ def get_class_telemetry(relay_db, owner_refs, now=None):
             seen.add(val)
             refs.append(val)
 
+    default_models = _default_model_ids()
     per_owner = {
         ref: {
             "used_tokens": 0,
@@ -898,6 +958,7 @@ def get_class_telemetry(relay_db, owner_refs, now=None):
             "completion_tokens_total": 0,
             "call_count": 0,
             "last_call_at": None,
+            "model_usage": {m: 0 for m in default_models},
         }
         for ref in refs
     }
@@ -906,7 +967,7 @@ def get_class_telemetry(relay_db, owner_refs, now=None):
         {"date": label, "prompt": 0, "completion": 0, "total": 0, "activeStudents": 0, "calls": 0}
         for label in day_labels
     ]
-    class_model_usage = {m: 0 for m in _default_model_ids()}
+    class_model_usage = {m: 0 for m in default_models}
 
     if not refs:
         return {
@@ -948,14 +1009,20 @@ def get_class_telemetry(relay_db, owner_refs, now=None):
                 per_owner[r["owner_ref"]]["today_used_tokens"] = int(r["today_used_tokens"] or 0)
 
             model_rows = conn.execute(
-                "SELECT model, COALESCE(SUM(total_tokens), 0) AS tokens "
-                "FROM relay_usage_events WHERE owner_ref IN (%s) GROUP BY model" % placeholders,
+                "SELECT owner_ref, model, COALESCE(SUM(total_tokens), 0) AS tokens "
+                "FROM relay_usage_events WHERE owner_ref IN (%s) GROUP BY owner_ref, model" % placeholders,
                 chunk_tuple,
             ).fetchall()
             for r in model_rows:
                 mname = str(r["model"] or "").strip()
-                if mname:
-                    class_model_usage[mname] = class_model_usage.get(mname, 0) + int(r["tokens"] or 0)
+                if not mname:
+                    continue
+                tok = int(r["tokens"] or 0)
+                class_model_usage[mname] = class_model_usage.get(mname, 0) + tok
+                owner_entry = per_owner.get(r["owner_ref"])
+                if owner_entry is not None:
+                    om = owner_entry["model_usage"]
+                    om[mname] = om.get(mname, 0) + tok
 
             trend_rows = conn.execute(
                 "SELECT owner_ref, prompt_tokens, completion_tokens, total_tokens, created_at "
