@@ -1056,7 +1056,7 @@
     <div class="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-sm p-6 space-y-4">
       <div class="space-y-1.5">
         <h3 class="text-sm font-bold">确认重置 API 密钥？</h3>
-        <p class="text-xs leading-relaxed" style="color:var(--muted);">重置后旧密钥 <span id="resetOldKeyHint" class="mono">当前有效密钥</span> 将<strong>立即失效</strong>，需同步更新到 Claude Code / Cursor / Python 配置中。重置后剩余额度按已消耗自动继承，本操作将记入平台安全审计日志。</p>
+        <p class="text-xs leading-relaxed" style="color:var(--muted);">重置后旧密钥 <span id="resetOldKeyHint" class="mono">当前有效密钥</span> 将<strong>立即失效</strong>，需同步更新到 DeepSeek Harness / Cursor / Codex / Claude Code 配置中。重置后剩余额度按已消耗自动继承，本操作将记入平台安全审计日志。</p>
       </div>
       <div class="flex justify-end gap-2">
         <button onclick="closeResetKeyModal()" class="cpa-ghost-pill px-4 py-1.5 text-xs font-medium">取消</button>
@@ -1172,28 +1172,32 @@
         time: '07:00',
         cover: './media/demo_cms_codex.jpg',
         bvid: 'BV1XtoKB2Ewr',
-        summary: 'DeepSeek Harness 默认使用 Messages 协议（会自动追加 /v1/messages 且不剥离 /v1），API 地址必须填不带 /v1 的根地址 {{RELAY_ROOT_URL}}。',
+        summary: 'DeepSeek Harness 调用 DeepSeek 模型默认使用 Messages 协议，API 地址必须填不带 /v1 的根地址 {{RELAY_ROOT_URL}}（在「设置 -> 模型 -> DeepSeek」配置）；若需调用 GLM 系列，请在「添加自定义提供方」选 OpenAI 兼容协议（openai-completions）并填含 /v1 的 {{RELAY_BASE_URL}}。',
         steps: [
-          '桌面端 / Web 端在「设置 -> 模型服务 (DeepSeek)」填写 API 地址 {{RELAY_ROOT_URL}}（不带 /v1）、API 密钥 {{API_KEY}}，模型选择 deepseek-flash 或 deepseek-v4-pro',
-          '命令行也可写入 ~/.dsh/settings.yaml（llm-deepseek.baseURL: "{{RELAY_ROOT_URL}}"）或设置 DEEPSEEK_BASE_URL（不带 /v1）与 DEEPSEEK_API_KEY',
-          '点击下方「复制接入提示词」将自动注入个人密钥并复制到剪贴板，启动 dsh 即可开始创作'
+          '桌面端 / Web 端在「设置 -> 模型 -> DeepSeek」填写 API 地址 {{RELAY_ROOT_URL}}（不带 /v1）、API 密钥 {{API_KEY}}；额外快照模型（deepseek-v4.1-flash-1214 / 1017）可在「模型目录 -> 添加模型」添加',
+          '如需调用 glm-5.4 / glm-5.3 / glm-5.3-flash，请在「设置 -> 模型 -> 添加自定义提供方」选 OpenAI 兼容协议（openai-completions），API 地址填 {{RELAY_BASE_URL}}（含 /v1）',
+          '命令行也可写入 ~/.dsh/settings.yaml 或设置 DEEPSEEK_BASE_URL 与 DEEPSEEK_API_KEY，然后运行 dsh web（或 dsh --profile headless "你的任务"）'
         ],
-        code: `# ① 桌面端 / Web 端「设置 -> 模型服务 (DeepSeek)」参数（注意：地址不带 /v1）
+        code: `# ① 桌面端 / Web 端「设置 -> 模型 -> DeepSeek」（注意：地址不带 /v1）
 API 地址：{{RELAY_ROOT_URL}}
 API 密钥：{{API_KEY}}
 推荐模型：deepseek-flash（主力）/ deepseek-v4-pro（深度推理）
-# 更多可选模型：deepseek-v4.1-flash-1214、deepseek-v4.1-flash-1017、glm-5.4、glm-5.3、glm-5.3-flash
+# 快照模型（deepseek-v4.1-flash-1214 / 1017）可在「模型目录 -> 添加模型」添加
+# 若调用 glm-5.4 / glm-5.3 / glm-5.3-flash：请在「设置 -> 模型 -> 添加自定义提供方」
+# 选择 OpenAI 兼容协议（openai-completions），API 地址填含 /v1 的 {{RELAY_BASE_URL}}
 
-# ② CLI 配置文件 ~/.dsh/settings.yaml
+# ② CLI 配置文件 ~/.dsh/settings.yaml（DeepSeek 默认协议）
 llm-deepseek:
   baseURL: "{{RELAY_ROOT_URL}}"
 
-# ③ 终端环境变量（macOS / Linux）
+# ③ 终端环境变量并启动（macOS / Linux）
 export DEEPSEEK_BASE_URL="{{RELAY_ROOT_URL}}"
 export DEEPSEEK_API_KEY="{{API_KEY}}"
 # Windows PowerShell：
-# $env:DEEPSEEK_BASE_URL="{{RELAY_ROOT_URL}}"; $env:DEEPSEEK_API_KEY="{{API_KEY}}"
-dsh`
+# $env:DEEPSEEK_BASE_URL="{{RELAY_ROOT_URL}}"
+# $env:DEEPSEEK_API_KEY="{{API_KEY}}"
+dsh web
+# 或命令行单次执行：dsh --profile headless "你的任务"`
       },
       {
         id: 'og-cursor',
@@ -1204,17 +1208,20 @@ dsh`
         time: '28:06',
         cover: './media/demo_cms_agent.jpg',
         bvid: 'BV1iQQYB7EpN',
-        summary: '在 Cursor Settings -> Models -> OpenAI API Key 填入含 /v1 的网关地址与个人密钥，并添加 deepseek-flash 与 deepseek-v4-pro。',
+        summary: '在 Cursor Settings -> Models -> API Keys 开启 OpenAI API Key 与 Override OpenAI Base URL，填入含 /v1 的 {{RELAY_BASE_URL}} 与个人密钥（注意：Cursor 经云端转发，正式使用需 https:// 域名，临时 http://IP 暂不支持；如遇协议异常可在 Settings -> Network -> HTTP Compatibility Mode 切为 HTTP/1.1）。',
         steps: [
-          '打开 Cursor Settings -> Models -> OpenAI API Key，开启 Override OpenAI Base URL',
-          'Base URL 填 {{RELAY_BASE_URL}}（含 /v1），OpenAI API Key 填个人密钥',
-          'Add Custom Model 添加 deepseek-flash（主力）与 deepseek-v4-pro（深度推理）'
+          '打开 Cursor Settings -> Models -> API Keys，开启 OpenAI API Key 与 Override OpenAI Base URL 开关',
+          'Base URL 填 {{RELAY_BASE_URL}}（含 /v1；需 https:// 域名，暂不支持 http://IP），在 Add Custom Model 添加并勾选 deepseek-flash 等模型',
+          '若遇到请求连接或协议异常，可在 Settings -> Network -> HTTP Compatibility Mode 切换为 HTTP/1.1'
         ],
-        code: `【Cursor Settings -> Models -> OpenAI API Key】
+        code: `【Cursor Settings -> Models -> API Keys】
+开启 OpenAI API Key 与 Override OpenAI Base URL 开关：
 Override OpenAI Base URL : {{RELAY_BASE_URL}}
 OpenAI API Key           : {{API_KEY}}
-Add Custom Model         : deepseek-flash, deepseek-v4-pro
+Add Custom Model（添加并勾选）: deepseek-flash, deepseek-v4-pro
 # 亦支持添加：deepseek-v4.1-flash-1214, deepseek-v4.1-flash-1017, glm-5.4, glm-5.3, glm-5.3-flash
+# 注意：Cursor 经云端转发自定义 Base URL，正式使用需要 https:// 域名（临时 http://IP 地址暂不支持）
+# 若遇协议异常，可在 Settings -> Network -> HTTP Compatibility Mode 切为 HTTP/1.1
 
 【首作测试提示词（粘贴到 Cursor 对话框）】
 请帮我在当前目录创建一个「论文精读卡片生成器」Web 页面：支持粘贴论文摘要，自动提炼核心痛点、方法创新与复现清单，并可一键导出 Markdown。`
@@ -1232,7 +1239,7 @@ Add Custom Model         : deepseek-flash, deepseek-v4-pro
         steps: [
           '将下方配置写入 ~/.codex/config.toml（Windows 为 %USERPROFILE%\\.codex\\config.toml）',
           'base_url 保持含 /v1 的 {{RELAY_BASE_URL}}，wire_api 必须为 "responses"',
-          '终端设置 CAMPUS_API_KEY 后运行 codex（可用 codex -m deepseek-v4-pro 切换深度推理模型）'
+          '终端设置 CAMPUS_API_KEY 后运行 codex（可用 codex -m deepseek-v4-pro 切换模型）'
         ],
         code: `# ① 写入 ~/.codex/config.toml（Windows: %USERPROFILE%\\.codex\\config.toml）
 model = "deepseek-flash"
@@ -1248,7 +1255,9 @@ wire_api = "responses"
 export CAMPUS_API_KEY="{{API_KEY}}"
 codex
 # Windows PowerShell：
-# $env:CAMPUS_API_KEY="{{API_KEY}}"; codex
+# $env:CAMPUS_API_KEY="{{API_KEY}}"
+# codex
+# 若终端提示 "Model metadata for ... not found" 属第三方模型正常提示，可忽略。
 # 切换模型（亦支持 deepseek-v4.1-flash-1214 / deepseek-v4.1-flash-1017 / glm-5.4 / glm-5.3 / glm-5.3-flash）：
 # codex -m deepseek-v4-pro`
       },
@@ -1261,11 +1270,11 @@ codex
         time: '111:11',
         cover: './media/demo_cms_hackathon.jpg',
         bvid: 'BV1hKZGY6Emb',
-        summary: '写入 ~/.claude/settings.json（Windows 为 %USERPROFILE%\\.claude\\settings.json）：Claude Code 必须使用不带 /v1 的根地址 {{RELAY_ROOT_URL}}（否则会请求 /v1/v1/messages 报 404），并将全部子模型映射为 DeepSeek V4 以防回退被拦截。',
+        summary: '写入 ~/.claude/settings.json（Windows 为 %USERPROFILE%\\.claude\\settings.json）：Claude Code 必须使用不带 /v1 的根地址 {{RELAY_ROOT_URL}}；首次未登录过 Anthropic 账号时，还需在 ~/.claude.json（Windows：%USERPROFILE%\\.claude.json）写入 {"hasCompletedOnboarding": true} 跳过官方 OAuth 登录向导，随后运行 claude（可用 claude --model glm-5.4 切换模型）。',
         steps: [
           '安装官方 CLI：npm i -g @anthropic-ai/claude-code（需 Node.js 18+）',
-          '将下方 JSON 写入 ~/.claude/settings.json（macOS / Windows / Linux 通用永久生效，ANTHROPIC_BASE_URL 不带 /v1）',
-          '补齐 SONNET / HAIKU / OPUS 子模型映射后直接运行 claude 即可'
+          '将下方纯 JSON 写入 ~/.claude/settings.json（Windows：%USERPROFILE%\\.claude\\settings.json，ANTHROPIC_BASE_URL 不带 /v1）',
+          '首次未登录过 Anthropic 账号时，同步在 ~/.claude.json（Windows：%USERPROFILE%\\.claude.json）写入 {"hasCompletedOnboarding": true} 跳过登录向导，随后运行 claude（可用 claude --model glm-5.4 切换模型）'
         ],
         code: `{
   "env": {
@@ -2530,7 +2539,7 @@ codex
         const res = await studentApi.revealKey();
         if (res && res.key) {
           await PortalAPI.copyToClipboard(res.key);
-          showToast('API Key 已复制，可直接配置到 Claude Code / Cursor / Python');
+          showToast('API Key 已复制，可直接配置到 DeepSeek Harness / Cursor / Codex / Claude Code');
         } else {
           showToast('暂未获取到可用密钥');
         }

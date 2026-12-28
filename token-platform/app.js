@@ -3355,6 +3355,8 @@
 
   function buildCourseSnippets(cls, baseUrl, keyStr) {
     var models = (cls.allowedModels && cls.allowedModels.length) ? cls.allowedModels : ["deepseek-flash"];
+    var dsModels = models.filter(function (id) { return String(id || "").indexOf("glm-") !== 0; });
+    var glmModels = models.filter(function (id) { return String(id || "").indexOf("glm-") === 0; });
     var primaryModel = models.indexOf("deepseek-flash") >= 0 ? "deepseek-flash" : models[0];
     var reasoningModel = primaryModel;
     var reasoningPriority = ["deepseek-v4-pro", "glm-5.4", "glm-5.3"];
@@ -3368,30 +3370,69 @@
     var openAiBaseUrl = urls.openAiBaseUrl;
     var rootBaseUrl = urls.rootBaseUrl;
 
-    return {
-      dsh:
+    var dshSnippet = "";
+    if (dsModels.length === 0 && glmModels.length > 0) {
+      var glmYamlItems = glmModels.map(function (gm) {
+        return "        - id: \"" + gm + "\"";
+      }).join("\n");
+      dshSnippet =
+        "# 课程专属配置：" + cls.courseName + " · " + cls.className + "（" + cls.claimCode + "）\n" +
+        "# 本班仅开放 GLM 系列模型，DeepSeek Harness 需走 llm-pi-ai（OpenAI 兼容协议 + 含 /v1 地址）：\n" +
+        "# 1) 桌面端 / Web 端：打开「设置 -> 模型 -> 添加自定义提供方」\n" +
+        "#    协议选择 OpenAI 兼容（openai-completions），API 地址填：" + openAiBaseUrl + "\n" +
+        "#    API 密钥填：" + keyStr + "，可用模型：" + glmModels.join(" / ") + "\n\n" +
+        "# 2) CLI 配置文件（~/.dsh/settings.yaml）：\n" +
+        "llm-pi-ai:\n" +
+        "  providers:\n" +
+        "    campus-glm:\n" +
+        "      api: openai-completions\n" +
+        "      baseURL: \"" + openAiBaseUrl + "\"\n" +
+        "      apiKeyEnv: DEEPSEEK_API_KEY\n" +
+        "      models:\n" +
+        glmYamlItems + "\n" +
+        "agent-default-model:\n" +
+        "  provider: campus-glm\n" +
+        "  model: \"" + glmModels[0] + "\"\n\n" +
+        "# 3) 终端设置密钥并启动 Web 界面（或命令行单次执行：dsh --profile headless \"你的任务\"）：\n" +
+        "export DEEPSEEK_API_KEY=\"" + keyStr + "\"\n" +
+        "# Windows PowerShell：\n" +
+        "# $env:DEEPSEEK_API_KEY=\"" + keyStr + "\"\n" +
+        "dsh web";
+    } else {
+      var dshGlmNote = glmModels.length > 0
+        ? "\n\n# 提示：本班同时开放 GLM 系列（" + glmModels.join(" / ") + "），调用 GLM 需在「设置 -> 模型 -> 添加自定义提供方」\n" +
+          "#       选 OpenAI 兼容协议（openai-completions）并填含 /v1 地址：" + openAiBaseUrl
+        : "";
+      dshSnippet =
         "# 课程专属配置：" + cls.courseName + " · " + cls.className + "（" + cls.claimCode + "）\n" +
         "# DeepSeek Harness 默认使用 Messages 协议（自动追加 /v1/messages），API 地址必须填不带 /v1 的根地址：\n" +
-        "# 1) 桌面端 / Web 端：打开「设置 -> 模型服务 (DeepSeek)」填入：\n" +
+        "# 1) 桌面端 / Web 端：打开「设置 -> 模型 -> DeepSeek」填入（1214/1017 快照可在「模型目录 -> 添加模型」添加）：\n" +
         "API 地址 : " + rootBaseUrl + "\n" +
         "API 密钥 : " + keyStr + "\n" +
-        "可用模型 : " + models.join(" / ") + "\n\n" +
+        "可用模型 : " + dsModels.join(" / ") + "\n\n" +
         "# 2) CLI 配置文件（~/.dsh/settings.yaml）：\n" +
         "llm-deepseek:\n" +
         "  baseURL: \"" + rootBaseUrl + "\"\n\n" +
-        "# 或终端设置环境变量后启动 dsh：\n" +
+        "# 3) 终端设置环境变量并启动 Web 界面（或命令行单次执行：dsh --profile headless \"你的任务\"）：\n" +
         "export DEEPSEEK_BASE_URL=\"" + rootBaseUrl + "\"\n" +
         "export DEEPSEEK_API_KEY=\"" + keyStr + "\"\n" +
         "# Windows PowerShell：\n" +
         "# $env:DEEPSEEK_BASE_URL=\"" + rootBaseUrl + "\"\n" +
         "# $env:DEEPSEEK_API_KEY=\"" + keyStr + "\"\n" +
-        "dsh",
+        "dsh web" +
+        dshGlmNote;
+    }
+
+    return {
+      dsh: dshSnippet,
       cursor:
         "// 课程专属配置：" + cls.courseName + " · " + cls.className + "（" + cls.claimCode + "）\n" +
-        "// 在 Cursor Settings -> Models -> OpenAI API Key 填入（含 /v1）：\n" +
+        "// 在 Cursor Settings -> Models -> API Keys 开启 OpenAI API Key 与 Override OpenAI Base URL 开关：\n" +
         "Override OpenAI Base URL : " + openAiBaseUrl + "\n" +
         "OpenAI API Key           : " + keyStr + "\n" +
-        "Add Custom Model         : " + models.join(" , "),
+        "Add Custom Model         : " + models.join(" , ") + "（添加并启用模型）\n" +
+        "// 注意：Cursor 经云端转发自定义 Base URL，正式使用需 https:// 域名（临时 http://IP 地址暂不支持）；\n" +
+        "// 如遇协议异常可在 Settings -> Network -> HTTP Compatibility Mode 切换为 HTTP/1.1。",
       codex:
         "# 课程专属配置：" + cls.courseName + " · " + cls.className + "（" + cls.claimCode + "）\n" +
         "# 1) 写入 ~/.codex/config.toml（Windows 为 %USERPROFILE%\\.codex\\config.toml）：\n" +
@@ -3405,7 +3446,10 @@
         "# 2) 终端设置密钥并启动（切换推理模型：codex -m " + reasoningModel + "）：\n" +
         "export CAMPUS_API_KEY=\"" + keyStr + "\"\n" +
         "codex\n" +
-        "# Windows PowerShell: $env:CAMPUS_API_KEY=\"" + keyStr + "\"; codex",
+        "# Windows PowerShell：\n" +
+        "# $env:CAMPUS_API_KEY=\"" + keyStr + "\"\n" +
+        "# codex\n" +
+        "# 若终端提示 \"Model metadata for ... not found\" 属第三方模型正常提示，可忽略。",
       claude: JSON.stringify({
         env: {
           ANTHROPIC_BASE_URL: rootBaseUrl,
@@ -3533,12 +3577,18 @@
       var snippets = buildCourseSnippets(cls, baseUrl, snippetKey);
       if (!snippets[snippetTab]) snippetTab = "dsh";
       var gwUrls = resolveCourseGatewayUrls(baseUrl);
-      var isRootUrlTab = snippetTab === "dsh" || snippetTab === "claude";
+      var clsModelsForUrl = (cls.allowedModels && cls.allowedModels.length) ? cls.allowedModels : ["deepseek-flash"];
+      var isDshGlmOnly = clsModelsForUrl.every(function (id) { return String(id || "").indexOf("glm-") === 0; });
+      var isRootUrlTab = snippetTab === "claude" || (snippetTab === "dsh" && !isDshGlmOnly);
       var activeTabUrl = isRootUrlTab ? gwUrls.rootBaseUrl : gwUrls.openAiBaseUrl;
       var activeUrlLabel = isRootUrlTab ? "当前工具接口地址（不带 /v1）：" : "当前工具接口地址（含 /v1）：";
 
       var claudePathHintHtml = snippetTab === "claude"
-        ? '<div class="text-xs text-muted" style="margin-bottom:4px;">配置文件路径：写入 <code class="mono text-ink">~/.claude/settings.json</code>（Windows：<code class="mono text-ink">%USERPROFILE%\\.claude\\settings.json</code>）</div>'
+        ? '<div class="text-xs text-muted" style="margin-bottom:4px;line-height:1.55;">' +
+            '配置文件写入 <code class="mono text-ink">~/.claude/settings.json</code>（Windows：<code class="mono text-ink">%USERPROFILE%\\.claude\\settings.json</code>）；' +
+            '首次未登录过 Anthropic 账号时，还需在 <code class="mono text-ink">~/.claude.json</code> 写入 <code class="mono text-ink">{"hasCompletedOnboarding": true}</code> 跳过官方登录向导，' +
+            '再运行 <code class="mono text-ink">claude</code>（可用 <code class="mono text-ink">claude --model &lt;模型ID&gt;</code> 切换模型）。' +
+          '</div>'
         : "";
 
       var drawerHtml = "";
