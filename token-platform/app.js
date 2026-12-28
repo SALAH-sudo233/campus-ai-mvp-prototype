@@ -3496,7 +3496,7 @@
         "Override OpenAI Base URL : " + openAiBaseUrl + "\n" +
         "OpenAI API Key           : " + keyStr + "\n" +
         "Add Custom Model         : " + models.join(" , ") + "（添加并启用模型）\n" +
-        "// 注意：Cursor 经云端转发自定义 Base URL，正式使用需 https:// 域名（临时 http://IP 地址暂不支持）；\n" +
+        "// 注意：Cursor 经云端转发自定义 Base URL，请使用 https:// 网关地址；\n" +
         "// 如遇协议异常可在 Settings -> Network -> HTTP Compatibility Mode 切换为 HTTP/1.1。",
       codex:
         "# 课程专属配置：" + cls.courseName + " · " + cls.className + "（" + cls.claimCode + "）\n" +

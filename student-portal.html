@@ -1100,7 +1100,7 @@
 
     let portalConfig = {
       productName: '浣溪AI Lab',
-      relayBaseUrl: 'http://14.103.80.52/v1',
+      relayBaseUrl: 'https://xiaoyuanxing.chaozhu.vip/v1',
       allowedModels: [
         { id: 'deepseek-flash', label: 'DeepSeek-V4.1-Flash (日常编码 / 实验主力)' },
         { id: 'deepseek-v4-pro', label: 'DeepSeek-V4-Pro (深度思考 / 复杂推理)' },
@@ -1132,7 +1132,7 @@
     });
 
     function getRelayBaseUrl() {
-      return (overviewData && overviewData.relayBaseUrl) || (portalConfig && portalConfig.relayBaseUrl) || 'http://14.103.80.52/v1';
+      return (overviewData && overviewData.relayBaseUrl) || (portalConfig && portalConfig.relayBaseUrl) || 'https://xiaoyuanxing.chaozhu.vip/v1';
     }
 
     function getCurrentUser() {
@@ -1208,10 +1208,10 @@ dsh web
         time: '28:06',
         cover: './media/demo_cms_agent.jpg',
         bvid: 'BV1iQQYB7EpN',
-        summary: '在 Cursor Settings -> Models -> API Keys 开启 OpenAI API Key 与 Override OpenAI Base URL，填入含 /v1 的 {{RELAY_BASE_URL}} 与个人密钥（注意：Cursor 经云端转发，正式使用需 https:// 域名，临时 http://IP 暂不支持；如遇协议异常可在 Settings -> Network -> HTTP Compatibility Mode 切为 HTTP/1.1）。',
+        summary: '在 Cursor Settings -> Models -> API Keys 开启 OpenAI API Key 与 Override OpenAI Base URL，填入含 /v1 的 HTTPS 网关地址 {{RELAY_BASE_URL}} 与个人密钥（如遇协议异常可在 Settings -> Network -> HTTP Compatibility Mode 切为 HTTP/1.1）。',
         steps: [
           '打开 Cursor Settings -> Models -> API Keys，开启 OpenAI API Key 与 Override OpenAI Base URL 开关',
-          'Base URL 填 {{RELAY_BASE_URL}}（含 /v1；需 https:// 域名，暂不支持 http://IP），在 Add Custom Model 添加并勾选 deepseek-flash 等模型',
+          'Base URL 填 {{RELAY_BASE_URL}}（含 /v1 的 HTTPS 网关地址），在 Add Custom Model 添加并勾选 deepseek-flash 等模型',
           '若遇到请求连接或协议异常，可在 Settings -> Network -> HTTP Compatibility Mode 切换为 HTTP/1.1'
         ],
         code: `【Cursor Settings -> Models -> API Keys】
@@ -1220,7 +1220,7 @@ Override OpenAI Base URL : {{RELAY_BASE_URL}}
 OpenAI API Key           : {{API_KEY}}
 Add Custom Model（添加并勾选）: deepseek-flash, deepseek-v4-pro
 # 亦支持添加：deepseek-v4.1-flash-1214, deepseek-v4.1-flash-1017, glm-5.4, glm-5.3, glm-5.3-flash
-# 注意：Cursor 经云端转发自定义 Base URL，正式使用需要 https:// 域名（临时 http://IP 地址暂不支持）
+# 注意：Cursor 经云端转发自定义 Base URL，需使用 https:// 网关地址
 # 若遇协议异常，可在 Settings -> Network -> HTTP Compatibility Mode 切为 HTTP/1.1
 
 【首作测试提示词（粘贴到 Cursor 对话框）】

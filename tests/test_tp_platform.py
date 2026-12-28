@@ -1837,6 +1837,18 @@ class TpPlatformTests(unittest.TestCase):
             self.assertEqual(c_sok, 200)
             self.assertEqual(hash_calls, [False])
 
+    def test_relay_base_url_respects_x_forwarded_proto_https(self):
+        import portal_service
+        with mock.patch.dict(os.environ, {"PUBLIC_RELAY_BASE_URL": ""}, clear=False):
+            self.assertEqual(
+                portal_service.relay_base_url({"Host": "xiaoyuanxing.chaozhu.vip", "X-Forwarded-Proto": "https"}),
+                "https://xiaoyuanxing.chaozhu.vip/v1",
+            )
+            self.assertEqual(
+                portal_service.relay_base_url({"Host": "127.0.0.1:8080"}),
+                "http://127.0.0.1/v1",
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

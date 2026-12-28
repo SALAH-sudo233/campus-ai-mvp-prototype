@@ -1252,7 +1252,7 @@
       studentAppName: "学生端 · 额度认领与用量中心",
       brandWatermark: "Powered by 浣溪 Labs",
       defaultTrialQuota: 5000000,
-      apiBaseUrl: "http://14.103.80.52/v1",
+      apiBaseUrl: "https://xiaoyuanxing.chaozhu.vip/v1",
       quotaRefHint: "经验参考：基础编程实验课约 70 万 Token/人/学期，软件工程或综合课设约 1,000 万 Token/人/学期。",
       supportedModels: [
         { id: "deepseek-flash", label: "DeepSeek-V4.1-Flash（日常编码 / 实验主力）", badge: "主力对话" },

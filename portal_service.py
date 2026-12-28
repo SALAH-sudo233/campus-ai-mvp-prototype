@@ -97,7 +97,10 @@ def relay_base_url(headers=None):
     if configured:
         return configured.rstrip("/")
     host = _host_without_port(headers.get("Host") if headers else None)
-    return f"http://{host}/v1"
+    raw_proto = (headers.get("X-Forwarded-Proto") or headers.get("x-forwarded-proto") or "") if headers else ""
+    proto = str(raw_proto).split(",")[0].strip().lower()
+    scheme = "https" if proto == "https" else "http"
+    return f"{scheme}://{host}/v1"
 
 
 def _empty_telemetry():
