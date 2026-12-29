@@ -1447,6 +1447,13 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             principal = self._require_admin()
             self._send(*tp_service.admin_add_whitelist(db, LOCK, principal, self._body(limit=512 * 1024)))
             return True
+        match = re.match(r"^/api/tp/v1/admin/teachers/([^/]+)/grant-quota$", path)
+        if match:
+            principal = self._require_admin()
+            self._send(*tp_service.admin_grant_teacher_quota(
+                db, LOCK, principal, urllib.parse.unquote(match.group(1)), self._body()
+            ))
+            return True
         match = re.match(r"^/api/tp/v1/admin/teachers/([^/]+)/toggle-status$", path)
         if match:
             principal = self._require_admin()

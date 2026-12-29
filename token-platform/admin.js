@@ -162,6 +162,13 @@
     return String(val);
   }
 
+  function makeRequestId() {
+    if (window.crypto && typeof window.crypto.randomUUID === "function") {
+      return window.crypto.randomUUID();
+    }
+    return "hx-" + Date.now().toString(36) + "-" + Math.random().toString(16).slice(2, 10);
+  }
+
   function getWorkbenchUrl() {
     return (API_PREFIX || "") + "/token-platform/";
   }
@@ -594,7 +601,7 @@
             '<div class="quick-action-item">' +
               '<div>' +
                 '<div class="quick-action-title">+ 添加白名单邮箱</div>' +
-                '<div class="quick-action-desc">添加完整教师邮箱以开通注册准入与初始试用额度</div>' +
+                '<div class="quick-action-desc">添加完整教师邮箱以开通教师账号注册准入权限</div>' +
               "</div>" +
               '<button type="button" class="btn btn-soft-primary btn-sm" data-action="quick-add-whitelist">+ 添加邮箱</button>' +
             "</div>" +
@@ -608,7 +615,7 @@
             '<div class="quick-action-item">' +
               '<div>' +
                 '<div class="quick-action-title">给教师发放额度</div>' +
-                '<div class="quick-action-desc">查看教师算力台账，直接增发额度或调减未占用余额</div>' +
+                '<div class="quick-action-desc">查看教师算力台账，支持主动给教师发放 Token 及停用/恢复账号</div>' +
               "</div>" +
               '<button type="button" class="btn btn-secondary btn-sm" data-action="quick-goto-teachers">进入台账 →</button>' +
             "</div>" +
@@ -684,12 +691,6 @@
       if (item.presetSchool) metaParts.push(item.presetSchool);
       var metaMain = metaParts.length ? metaParts.join(" · ") : "—";
 
-      var customQuota = Number(item.customTrialQuota);
-      var hasCustomQuota = item.customTrialQuota !== null && item.customTrialQuota !== undefined && item.customTrialQuota !== "" && !isNaN(customQuota) && customQuota > 0;
-      var quotaHtml = hasCustomQuota
-        ? '<span class="mono fw-600 text-primary">' + escapeHtml(fmtCompact(customQuota)) + '</span><div class="td-sub mono">' + escapeHtml(fmtNum(customQuota)) + " Token</div>"
-        : '<span class="text-muted">默认（500 万）</span>';
-
       var toggleLabel = isDisabled ? "启用" : "停用";
       var toggleCls = isDisabled ? "btn-soft-success" : "btn-danger-outline";
 
@@ -700,7 +701,6 @@
             '<div class="td-main">' + escapeHtml(metaMain) + "</div>" +
             (item.note ? '<div class="td-sub">' + escapeHtml(item.note) + "</div>" : "") +
           "</td>" +
-          "<td>" + quotaHtml + "</td>" +
           '<td class="col-status">' + regStatusHtml + "</td>" +
           '<td class="col-status">' + accessStatusHtml + "</td>" +
           '<td class="col-actions">' +
@@ -721,7 +721,6 @@
             "<tr>" +
               "<th>白名单邮箱</th>" +
               "<th>教师信息 / 备注</th>" +
-              "<th>初始试用额度</th>" +
               "<th>注册状态</th>" +
               "<th>准入状态</th>" +
               '<th class="col-actions">操作</th>' +
@@ -737,7 +736,7 @@
     return (
       renderPageHeader(
         "教师邮箱白名单",
-        "统一维护可注册教师账号的完整邮箱白名单与预设初始试用额度"
+        "统一维护可注册教师账号的完整邮箱白名单与准入状态"
       ) +
       '<div class="notice-banner is-info" style="line-height:1.55;">' +
         "仅限加入白名单的邮箱可注册教师账号（支持教育邮箱或 163/QQ/企业邮箱等任意完整邮箱地址）；学生端仅校验任课教师导入的班级名单 + 邮箱验证码，无需在此逐个添加学生邮箱。" +
@@ -831,6 +830,9 @@
           "</td>" +
           '<td class="col-actions">' +
             '<div class="row-actions">' +
+              (isActive
+                ? '<button type="button" class="btn btn-primary btn-xs" data-action="open-grant-teacher" data-id="' + escapeHtml(t.id) + '">发放 Token</button>'
+                : "") +
               '<button type="button" class="btn ' + toggleCls + ' btn-xs" data-action="open-toggle-teacher" data-id="' + escapeHtml(t.id) + '">' + toggleLabel + "</button>" +
             "</div>" +
           "</td>" +
@@ -867,7 +869,7 @@
     return (
       renderPageHeader(
         "教师台账与发放 Token",
-        "检索全平台注册教师算力总池账本，支持直接增发额度、调减未占用余额及停用/恢复账号"
+        "检索全平台注册教师算力总池账本，支持主动给教师发放 Token 及停用/恢复账号"
       ) +
       '<div class="section-toolbar">' +
         '<div class="toolbar-left">' +
@@ -1028,10 +1030,6 @@
   function buildWhitelistModal(m) {
     var isEdit = m.mode === "edit";
     var item = m.item || {};
-    var customQuotaNum = Number(item.customTrialQuota);
-    var quotaVal = item.customTrialQuota !== null && item.customTrialQuota !== undefined && item.customTrialQuota !== "" && !isNaN(customQuotaNum) && customQuotaNum > 0
-      ? String(customQuotaNum)
-      : "";
     var errHtml = m.validationError
       ? '<div class="inline-error-box">' + escapeHtml(m.validationError) + "</div>"
       : "";
@@ -1049,16 +1047,6 @@
               '<input type="text" inputmode="email" id="wl-email" class="form-input mono" placeholder="例如：teacher@bjtu.edu.cn 或 prof.li@163.com" value="' + escapeHtml(item.email || "") + '" required>' +
               '<div class="form-hint">须填写完整邮箱地址（支持教育邮箱及 163/QQ/企业邮箱），不支持仅填 @域名后缀。</div>' +
               '<div id="wl-single-email-error">' + errHtml + "</div>" +
-            "</div>" +
-            '<div class="form-field">' +
-              '<label class="form-label" for="wl-quota">初始试用额度（Token，留空默认 500 万）</label>' +
-              '<input type="number" id="wl-quota" class="form-input mono" min="0" step="100000" placeholder="留空默认发放 500 万 Token" value="' + escapeHtml(quotaVal) + '">' +
-              '<div class="preset-chips">' +
-                '<button type="button" class="preset-chip" data-fill-input="wl-quota" data-val="">默认（500 万）</button>' +
-                '<button type="button" class="preset-chip" data-fill-input="wl-quota" data-val="5000000">500 万</button>' +
-                '<button type="button" class="preset-chip" data-fill-input="wl-quota" data-val="10000000">1,000 万</button>' +
-                '<button type="button" class="preset-chip" data-fill-input="wl-quota" data-val="20000000">2,000 万</button>' +
-              "</div>" +
             "</div>" +
             '<div class="form-row-2">' +
               '<div class="form-field">' +
@@ -1159,7 +1147,6 @@
 
   function buildBatchWhitelistModal(m) {
     var rawText = (m && m.rawText) || "";
-    var quotaVal = (m && m.quota) || "";
     var parsed = parseBatchWhitelistText(rawText);
     var hasInvalid = parsed.invalidItems.length > 0;
 
@@ -1175,10 +1162,6 @@
               '<label class="form-label" for="wl-batch-text">教师邮箱名单 <span class="required-mark">*</span></label>' +
               '<textarea id="wl-batch-text" class="form-textarea mono" rows="6" placeholder="每行一条完整邮箱，支持以下格式：\nteacher@bjtu.edu.cn\nprof.li@163.com,李教授,北京交通大学" required>' + escapeHtml(rawText) + "</textarea>" +
               '<div class="form-hint">每行格式：<span class="mono">email</span> 或 <span class="mono">email,姓名,学校</span>（支持英文或中文逗号分隔）。仅接受完整邮箱地址，不支持 @域名后缀。</div>' +
-            "</div>" +
-            '<div class="form-field">' +
-              '<label class="form-label" for="wl-batch-quota">统一初始试用额度（Token，留空默认 500 万）</label>' +
-              '<input type="number" id="wl-batch-quota" class="form-input mono" min="0" step="100000" placeholder="留空默认发放 500 万 Token" value="' + escapeHtml(quotaVal) + '">' +
             "</div>" +
             '<div id="wl-batch-preview">' + renderBatchWhitelistPreviewHtml(rawText) + "</div>" +
           "</div>" +
@@ -1211,6 +1194,109 @@
             (state.modalBusy ? "删除中..." : "确认删除") +
           "</button>" +
         "</div>" +
+      "</div>"
+    );
+  }
+
+  var MAX_GRANT_TOKENS = 10000000000;
+
+  function parseGrantTokenAmount(rawAmount, badInput) {
+    if (badInput) {
+      return { valid: false, value: 0, error: "请输入大于 0 的正整数（不支持小数或特殊字符）" };
+    }
+    var cleaned = String(rawAmount === null || rawAmount === undefined ? "" : rawAmount).replace(/[\s,]/g, "");
+    if (!/^\d+$/.test(cleaned)) {
+      return { valid: false, value: 0, error: "请输入大于 0 的正整数（不支持小数或负号）" };
+    }
+    var num = Number(cleaned);
+    if (!isFinite(num) || num < 1) {
+      return { valid: false, value: 0, error: "发放额度必须为大于 0 的正整数" };
+    }
+    if (num > MAX_GRANT_TOKENS) {
+      return { valid: false, value: 0, error: "单次发放不能超过 10,000,000,000 Token" };
+    }
+    return { valid: true, value: num, error: "" };
+  }
+
+  function renderGrantTeacherPreview(t, rawAmount, badInput) {
+    var parsed = parseGrantTokenAmount(rawAmount, badInput);
+    var invalid = !parsed.valid;
+    var amt = parsed.value;
+    var nextGranted = Number(t.grantedTotal || 0) + amt;
+    var nextPool = Number(t.poolAvailable || 0) + amt;
+    return (
+      "<div>" +
+        '<div class="preview-summary-label">发放后累计获批总额</div>' +
+        '<div class="preview-summary-val mono ' + (invalid ? "text-rose" : "") + '">' +
+          (invalid ? "—" : escapeHtml(fmtCompact(nextGranted)) + ' <span class="text-xs fw-500 text-muted">(' + escapeHtml(fmtNum(nextGranted)) + ")</span>") +
+        "</div>" +
+      "</div>" +
+      "<div>" +
+        '<div class="preview-summary-label">发放后总池可用余额</div>' +
+        '<div class="preview-summary-val mono ' + (invalid ? "text-rose" : "text-emerald") + '">' +
+          (invalid ? escapeHtml(parsed.error) : escapeHtml(fmtCompact(nextPool)) + ' <span class="text-xs fw-500 text-muted">(' + escapeHtml(fmtNum(nextPool)) + ")</span>") +
+        "</div>" +
+      "</div>"
+    );
+  }
+
+  function buildGrantTeacherModal(m) {
+    var t = m.teacher;
+    var amount = m.amount !== undefined ? m.amount : 10000000;
+    return (
+      '<div class="modal-panel modal-md">' +
+        '<div class="modal-header">' +
+          '<h3 class="modal-title">主动发放 Token · ' + escapeHtml(t.name) + "</h3>" +
+          '<button type="button" class="modal-close" data-action="close-modal" aria-label="关闭">×</button>' +
+        "</div>" +
+        '<form id="grant-teacher-form" novalidate>' +
+          '<div class="modal-body">' +
+            '<div class="notice-banner is-info" style="margin-bottom:12px;">' +
+              '<div>' +
+                '<strong>' + escapeHtml(t.name) + "</strong>" +
+                (t.school ? " · " + escapeHtml(t.school) : "") +
+                ' · <span class="mono">' + escapeHtml(t.email) + "</span>" +
+              "</div>" +
+            "</div>" +
+            '<div class="student-detail-grid">' +
+              '<div class="detail-stat-box">' +
+                '<div class="detail-stat-label">当前累计获批总额</div>' +
+                '<div class="detail-stat-val mono">' + escapeHtml(fmtCompact(t.grantedTotal)) + "</div>" +
+              "</div>" +
+              '<div class="detail-stat-box">' +
+                '<div class="detail-stat-label">当前总池可用余额</div>' +
+                '<div class="detail-stat-val mono text-emerald">' + escapeHtml(fmtCompact(t.poolAvailable)) + "</div>" +
+              "</div>" +
+            "</div>" +
+
+            '<div class="form-field">' +
+              '<label class="form-label" for="grant-teacher-tokens">发放 Token 数量 <span class="required-mark">*</span></label>' +
+              '<input type="number" id="grant-teacher-tokens" class="form-input mono" min="1" max="' + MAX_GRANT_TOKENS + '" step="100000" value="' + escapeHtml(String(amount || "")) + '" required>' +
+              '<div class="preset-chips">' +
+                '<button type="button" class="preset-chip" data-fill-input="grant-teacher-tokens" data-val="5000000">500 万</button>' +
+                '<button type="button" class="preset-chip" data-fill-input="grant-teacher-tokens" data-val="10000000">1,000 万</button>' +
+                '<button type="button" class="preset-chip" data-fill-input="grant-teacher-tokens" data-val="20000000">2,000 万</button>' +
+                '<button type="button" class="preset-chip" data-fill-input="grant-teacher-tokens" data-val="50000000">5,000 万</button>' +
+                '<button type="button" class="preset-chip" data-fill-input="grant-teacher-tokens" data-val="100000000">1 亿</button>' +
+              "</div>" +
+            "</div>" +
+
+            '<div class="form-field">' +
+              '<label class="form-label" for="grant-teacher-reason">备注 / 说明（选填）</label>' +
+              '<input type="text" id="grant-teacher-reason" class="form-input" maxlength="300" placeholder="留空默认“平台管理员主动发放算力”" value="' + escapeHtml(m.reason || "") + '">' +
+            "</div>" +
+
+            '<div class="preview-summary-box" id="grant-teacher-preview">' +
+              renderGrantTeacherPreview(t, amount) +
+            "</div>" +
+          "</div>" +
+          '<div class="modal-footer">' +
+            '<button type="button" class="btn btn-secondary" data-action="close-modal">取消</button>' +
+            '<button type="submit" id="grant-teacher-submit-btn" class="btn btn-primary" ' + (state.modalBusy ? "disabled" : "") + '>' +
+              (state.modalBusy ? "发放中..." : "确认发放 Token") +
+            "</button>" +
+          "</div>" +
+        "</form>" +
       "</div>"
     );
   }
@@ -1338,6 +1424,7 @@
     if (m.type === "whitelist") panelHtml = buildWhitelistModal(m);
     else if (m.type === "batch-whitelist") panelHtml = buildBatchWhitelistModal(m);
     else if (m.type === "delete-whitelist") panelHtml = buildDeleteWhitelistModal(m);
+    else if (m.type === "grant-teacher") panelHtml = buildGrantTeacherModal(m);
     else if (m.type === "toggle-teacher") panelHtml = buildToggleTeacherModal(m);
     else if (m.type === "approve-app") panelHtml = buildApproveAppModal(m);
     else if (m.type === "reject-app") panelHtml = buildRejectAppModal(m);
@@ -1436,7 +1523,6 @@
         targetRole: "teacher",
         presetName: item.presetName || "",
         presetSchool: item.presetSchool || "",
-        customTrialQuota: item.customTrialQuota,
         status: nextStatus,
         note: item.note || ""
       }
@@ -1446,6 +1532,17 @@
     }).catch(function (err) {
       showToast(err.message || "更新白名单状态失败", "error");
     });
+  }
+
+  function refreshGrantTeacherPreview() {
+    var m = state.modal;
+    if (!m || m.type !== "grant-teacher") return;
+    var amtEl = document.getElementById("grant-teacher-tokens");
+    var previewEl = document.getElementById("grant-teacher-preview");
+    if (!amtEl || !previewEl) return;
+    var badInput = !!(amtEl.validity && amtEl.validity.badInput);
+    m.amount = amtEl.value;
+    previewEl.innerHTML = renderGrantTeacherPreview(m.teacher, amtEl.value, badInput);
   }
 
   /* ========================================================================
@@ -1463,7 +1560,10 @@
       var inputId = fillBtn.getAttribute("data-fill-input");
       var val = fillBtn.getAttribute("data-val");
       var el = document.getElementById(inputId);
-      if (el) el.value = val;
+      if (el) {
+        el.value = val;
+        if (inputId === "grant-teacher-tokens") refreshGrantTeacherPreview();
+      }
       return;
     }
 
@@ -1499,14 +1599,14 @@
     } else if (action === "quick-batch-whitelist") {
       state.activeNav = "admission";
       render();
-      openModal({ type: "batch-whitelist", rawText: "", quota: "" });
+      openModal({ type: "batch-whitelist", rawText: "" });
     } else if (action === "quick-goto-teachers") {
       state.activeNav = "teachers";
       render();
     } else if (action === "open-add-whitelist") {
       openModal({ type: "whitelist", mode: "add", item: {} });
     } else if (action === "open-batch-whitelist") {
-      openModal({ type: "batch-whitelist", rawText: "", quota: "" });
+      openModal({ type: "batch-whitelist", rawText: "" });
     } else if (action === "edit-whitelist") {
       var wl = findWhitelistById(id);
       if (wl) openModal({ type: "whitelist", mode: "edit", item: wl });
@@ -1533,6 +1633,17 @@
     } else if (action === "teacher-filter") {
       state.teacherStatusFilter = actEl.getAttribute("data-val") || "all";
       render();
+    } else if (action === "open-grant-teacher") {
+      var tGrant = findTeacherById(id);
+      if (tGrant && tGrant.status !== "disabled") {
+        openModal({
+          type: "grant-teacher",
+          teacher: tGrant,
+          amount: 10000000,
+          reason: "",
+          requestId: makeRequestId()
+        });
+      }
     } else if (action === "open-toggle-teacher") {
       var tToggle = findTeacherById(id);
       if (tToggle) openModal({ type: "toggle-teacher", teacher: tToggle });
@@ -1597,8 +1708,10 @@
       if (batchSubmitBtn) {
         batchSubmitBtn.disabled = state.modalBusy || parsedPreview.invalidItems.length > 0;
       }
-    } else if (el.id === "wl-batch-quota" && state.modal && state.modal.type === "batch-whitelist") {
-      state.modal.quota = el.value;
+    } else if (el.id === "grant-teacher-tokens" && state.modal && state.modal.type === "grant-teacher") {
+      refreshGrantTeacherPreview();
+    } else if (el.id === "grant-teacher-reason" && state.modal && state.modal.type === "grant-teacher") {
+      state.modal.reason = el.value;
     } else if (el.id === "teacher-search-input") {
       state.teacherSearch = el.value;
       var tWrap = document.getElementById("teachers-table-wrap");
@@ -1688,8 +1801,6 @@
     if (form.id === "whitelist-single-form" && state.modal && state.modal.type === "whitelist") {
       if (state.modalBusy) return;
       var wlEmail = (document.getElementById("wl-email").value || "").trim();
-      var wlQuotaRaw = (document.getElementById("wl-quota").value || "").trim();
-      var wlQuota = wlQuotaRaw === "" ? null : toInt(wlQuotaRaw, -1);
       var wlName = (document.getElementById("wl-name").value || "").trim();
       var wlSchool = (document.getElementById("wl-school").value || "").trim();
       var wlNote = (document.getElementById("wl-note").value || "").trim();
@@ -1706,10 +1817,6 @@
         showToast(emailCheck.error, "warn");
         return;
       }
-      if (wlQuota !== null && wlQuota < 0) {
-        showToast("初始试用额度不能为负数", "warn");
-        return;
-      }
 
       state.modal.validationError = "";
       var isEditWl = state.modal.mode === "edit";
@@ -1721,7 +1828,6 @@
         targetRole: "teacher",
         presetName: wlName,
         presetSchool: wlSchool,
-        customTrialQuota: wlQuota,
         note: wlNote
       };
       if (isEditWl) wlPayload.status = wlStatus;
@@ -1747,11 +1853,8 @@
     if (form.id === "whitelist-batch-form" && state.modal && state.modal.type === "batch-whitelist") {
       if (state.modalBusy) return;
       var rawText = (document.getElementById("wl-batch-text").value || "").trim();
-      var batchQuotaRaw = (document.getElementById("wl-batch-quota").value || "").trim();
-      var batchQuota = batchQuotaRaw === "" ? null : toInt(batchQuotaRaw, -1);
 
       state.modal.rawText = rawText;
-      state.modal.quota = batchQuotaRaw;
 
       if (!rawText) {
         showToast("请粘贴至少一条完整教师邮箱", "warn");
@@ -1768,10 +1871,6 @@
         showToast("未解析到有效邮箱条目", "warn");
         return;
       }
-      if (batchQuota !== null && batchQuota < 0) {
-        showToast("初始试用额度不能为负数", "warn");
-        return;
-      }
 
       state.modalBusy = true;
       renderModal();
@@ -1779,8 +1878,7 @@
         method: "POST",
         body: {
           rawText: rawText,
-          targetRole: "teacher",
-          customTrialQuota: batchQuota
+          targetRole: "teacher"
         }
       }).then(function (res) {
         state.modalBusy = false;
@@ -1794,6 +1892,51 @@
         state.modalBusy = false;
         renderModal();
         showToast(err.message || "批量导入失败", "error");
+      });
+      return;
+    }
+
+    if (form.id === "grant-teacher-form" && state.modal && state.modal.type === "grant-teacher") {
+      if (state.modalBusy) return;
+      var gm = state.modal;
+      var tokensEl = document.getElementById("grant-teacher-tokens");
+      var reasonEl = document.getElementById("grant-teacher-reason");
+      var badInput = !!(tokensEl && tokensEl.validity && tokensEl.validity.badInput);
+      var parsedAmount = parseGrantTokenAmount(tokensEl ? tokensEl.value : "", badInput);
+      var reasonVal = (reasonEl ? reasonEl.value : (gm.reason || "")).trim();
+
+      if (!parsedAmount.valid) {
+        refreshGrantTeacherPreview();
+        showToast(parsedAmount.error, "warn");
+        return;
+      }
+      if (reasonVal.length > 300) {
+        showToast("备注说明不能超过 300 字", "warn");
+        return;
+      }
+
+      var deltaTokens = parsedAmount.value;
+      gm.amount = deltaTokens;
+      gm.reason = reasonVal;
+      state.modalBusy = true;
+      renderModal();
+
+      adminRequest("/api/tp/v1/admin/teachers/" + encodeURIComponent(gm.teacher.id) + "/grant-quota", {
+        method: "POST",
+        body: {
+          deltaTokens: deltaTokens,
+          reason: reasonVal,
+          requestId: gm.requestId
+        }
+      }).then(function () {
+        state.modalBusy = false;
+        state.modal = null;
+        showToast("已为 " + gm.teacher.name + " 发放 " + fmtCompact(deltaTokens) + " Token", "success");
+        return loadBootstrap(false);
+      }).catch(function (err) {
+        state.modalBusy = false;
+        renderModal();
+        showToast(err.message || "发放 Token 失败", "error");
       });
       return;
     }

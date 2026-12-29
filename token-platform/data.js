@@ -1251,7 +1251,6 @@
       teacherAppName: "教师端 · 课程 Token 管理后台",
       studentAppName: "学生端 · 额度认领与用量中心",
       brandWatermark: "Powered by 浣溪 Labs",
-      defaultTrialQuota: 5000000,
       apiBaseUrl: "https://xiaoyuanxing.chaozhu.vip/v1",
       quotaRefHint: "经验参考：基础编程实验课约 70 万 Token/人/学期，软件工程或综合课设约 1,000 万 Token/人/学期。",
       supportedModels: [
@@ -1283,7 +1282,7 @@
         school: "武汉大学 · 计算机学院",
         email: "kw.lin@whu.edu.cn",
         password: "demo",
-        walletGrantedTotal: 5000000,
+        walletGrantedTotal: 0,
         createdAt: "2026-12-17"
       }
     ],
@@ -1449,15 +1448,6 @@
 
     quotaApplications: [
       {
-        id: "APP-20260301-01",
-        teacherId: "t_zhou",
-        requestedTokens: 5000000,
-        reason: "新教师注册自动获赠 500 万 Token 默认试用算力额度",
-        status: "approved",
-        createdAt: "2026-03-01 09:00",
-        approvedAt: "2026-03-01 09:00"
-      },
-      {
         id: "APP-20260302-02",
         teacherId: "t_zhou",
         requestedTokens: 25000000,
@@ -1483,15 +1473,6 @@
         status: "pending",
         createdAt: "2026-12-17 10:15",
         approvedAt: null
-      },
-      {
-        id: "APP-20261217-05",
-        teacherId: "t_new",
-        requestedTokens: 5000000,
-        reason: "新教师注册免审批自动获赠 500 万 Token 默认试用算力额度",
-        status: "approved",
-        createdAt: "2026-12-17 09:30",
-        approvedAt: "2026-12-17 09:30"
       }
     ],
 
@@ -1500,13 +1481,13 @@
         id: "led_00a",
         time: "2026-03-01 09:00",
         teacherId: "t_zhou",
-        type: "trial_grant",
+        type: "admin_grant",
         classId: null,
         className: "算力总池",
-        targetSummary: "新教师默认试用额度入账",
+        targetSummary: "平台主动发放算力",
         deltaTokens: 5000000,
-        operator: "系统自动",
-        note: "教师注册成功自动入账 5,000,000 Token 默认试用额度"
+        operator: "平台管理员",
+        note: "平台管理员主动发放课程教学启动算力 5,000,000 Token"
       },
       {
         id: "led_00b",
@@ -1711,18 +1692,6 @@
         deltaTokens: -600000,
         operator: "周明哲",
         note: "实验 3：微服务幂等测试覆盖率达标奖励，每人 +200,000"
-      },
-      {
-        id: "led_14",
-        time: "2026-12-17 09:30",
-        teacherId: "t_new",
-        type: "trial_grant",
-        classId: null,
-        className: "算力总池",
-        targetSummary: "林凯文默认试用额度入账",
-        deltaTokens: 5000000,
-        operator: "系统自动",
-        note: "新教师注册免审批自动入账 5,000,000 Token 默认试用额度"
       }
     ]
   };

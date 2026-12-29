@@ -1171,19 +1171,19 @@
         time: '07:00',
         cover: './media/demo_cms_codex.jpg',
         bvid: 'BV1XtoKB2Ewr',
-        summary: 'DeepSeek Harness 调用 DeepSeek 模型默认使用 Messages 协议，API 地址必须填不带 /v1 的根地址 {{RELAY_ROOT_URL}}（在「设置 -> 模型 -> DeepSeek」配置）；若需调用 GLM 系列，请在「添加自定义提供方」选 OpenAI 兼容协议（openai-completions）并填含 /v1 的 {{RELAY_BASE_URL}}。',
+        summary: 'DeepSeek Harness 调用 deepseek-flash / deepseek-v4-pro 默认使用 Messages 协议，API 地址必须填不带 /v1 的根地址 {{RELAY_ROOT_URL}}（在「设置 -> 模型 -> DeepSeek」配置）；若调用快照模型（deepseek-v4.1-flash-1214 / 1017）或 GLM 系列（glm-5.4 / glm-5.3 / glm-5.3-flash），请在「设置 -> 模型 -> 添加自定义提供方」选 OpenAI 兼容协议（openai-completions），API 地址填含 /v1 的 {{RELAY_BASE_URL}}（建议 maxTokens 设为 16384，勿直接走 DeepSeek Messages 渠道）。',
         steps: [
-          '桌面端 / Web 端在「设置 -> 模型 -> DeepSeek」填写 API 地址 {{RELAY_ROOT_URL}}（不带 /v1）、API 密钥 {{API_KEY}}；额外快照模型（deepseek-v4.1-flash-1214 / 1017）可在「模型目录 -> 添加模型」添加',
-          '如需调用 glm-5.4 / glm-5.3 / glm-5.3-flash，请在「设置 -> 模型 -> 添加自定义提供方」选 OpenAI 兼容协议（openai-completions），API 地址填 {{RELAY_BASE_URL}}（含 /v1）',
+          '桌面端 / Web 端在「设置 -> 模型 -> DeepSeek」填写 API 地址 {{RELAY_ROOT_URL}}（不带 /v1）、API 密钥 {{API_KEY}}，用于调用 deepseek-flash / deepseek-v4-pro',
+          '若调用快照模型（deepseek-v4.1-flash-1214 / 1017）或 GLM 系列（glm-5.4 / glm-5.3 / glm-5.3-flash），请在「设置 -> 模型 -> 添加自定义提供方」选择 OpenAI 兼容协议（openai-completions），API 地址填含 /v1 的 {{RELAY_BASE_URL}}（建议 maxTokens 设为 16384，勿直接走 DeepSeek Messages 渠道）',
           '命令行也可写入 ~/.dsh/settings.yaml 或设置 DEEPSEEK_BASE_URL 与 DEEPSEEK_API_KEY，然后运行 dsh web（或 dsh --profile headless "你的任务"）'
         ],
         code: `# ① 桌面端 / Web 端「设置 -> 模型 -> DeepSeek」（注意：地址不带 /v1）
 API 地址：{{RELAY_ROOT_URL}}
 API 密钥：{{API_KEY}}
 推荐模型：deepseek-flash（主力）/ deepseek-v4-pro（深度推理）
-# 快照模型（deepseek-v4.1-flash-1214 / 1017）可在「模型目录 -> 添加模型」添加
-# 若调用 glm-5.4 / glm-5.3 / glm-5.3-flash：请在「设置 -> 模型 -> 添加自定义提供方」
-# 选择 OpenAI 兼容协议（openai-completions），API 地址填含 /v1 的 {{RELAY_BASE_URL}}
+# 若调用快照模型（deepseek-v4.1-flash-1214 / 1017）或 GLM 系列（glm-5.4 / glm-5.3 / glm-5.3-flash）：
+# 请在「设置 -> 模型 -> 添加自定义提供方」选择 OpenAI 兼容协议（openai-completions），
+# API 地址填含 /v1 的 {{RELAY_BASE_URL}}（建议 maxTokens 设为 16384，勿直接走 DeepSeek Messages 渠道）
 
 # ② CLI 配置文件 ~/.dsh/settings.yaml（DeepSeek 默认协议）
 llm-deepseek:

@@ -40,13 +40,13 @@ class TpPlatformTests(unittest.TestCase):
         with DemoServer(env_overrides={
             "TP_TEACHER_INVITE_CODE": "CAMPUS2026",
             "TP_ALLOW_DEMO_SELF_APPROVE": "0",
-            "TP_DEFAULT_TRIAL_QUOTA": "3000000",
+            "DEMO_ALLOW_LOGIN": "1",
         }) as server:
             code, cfg = server.get("/api/tp/v1/config")
             self.assertEqual(code, 200, cfg)
             self.assertTrue(cfg["requireTeacherInviteCode"])
             self.assertFalse(cfg["allowDemoSelfApprove"])
-            self.assertEqual(cfg["defaultTrialQuota"], 3000000)
+            self.assertNotIn("defaultTrialQuota", cfg)
 
             # 缺邀请码或错误邀请码 -> 403
             code, bad = server.post("/api/tp/v1/teacher/register", {
@@ -55,7 +55,7 @@ class TpPlatformTests(unittest.TestCase):
             })
             self.assertEqual(code, 403, bad)
 
-            # 正确邀请码 -> 201 + 300万试用池
+            # 正确邀请码 -> 201，初始余额为 0 且无 trial_grant 流水
             code, reg = server.post("/api/tp/v1/teacher/register", {
                 "name": "李老师", "title": "副教授", "school": "华中科技大学",
                 "email": "li@hust.edu.cn", "password": "pass1234", "inviteCode": "CAMPUS2026",
@@ -63,7 +63,8 @@ class TpPlatformTests(unittest.TestCase):
             self.assertEqual(code, 201, reg)
             t_tok = reg["token"]
             boot = _assert_pool_invariants(self, server, t_tok)
-            self.assertEqual(boot["poolStats"]["grantedTotal"], 3000000)
+            self.assertEqual(boot["poolStats"]["grantedTotal"], 0)
+            self.assertEqual(boot["ledgerLogs"], [])
 
             # 申请扩容，默认关闭教师自批 -> 403
             code, app_res = server.post("/api/tp/v1/teacher/pool/applications", {
@@ -74,6 +75,16 @@ class TpPlatformTests(unittest.TestCase):
 
             code, demo_deny = server.post(f"/api/tp/v1/teacher/pool/applications/{app_id}/demo-approve", {}, token=t_tok)
             self.assertEqual(code, 403, demo_deny)
+
+            # Demo 管理员会话不可调用 /grant-quota -> 403
+            code, demo_adm = server.post("/api/demo/login", {"role": "platform_admin"})
+            self.assertEqual(code, 200, demo_adm)
+            code, demo_grant_deny = server.post(
+                f"/api/tp/v1/admin/teachers/{reg['teacher']['id']}/grant-quota",
+                {"deltaTokens": 100000},
+                token=demo_adm["token"],
+            )
+            self.assertEqual(code, 403, demo_grant_deny)
 
     def test_pool_invariants_admin_approve_isolation_and_overshoot_settle(self):
         with DemoServer(env_overrides={"NEW_API_HARD_QUOTA": "1"}) as server:
@@ -114,7 +125,7 @@ class TpPlatformTests(unittest.TestCase):
             }, token=admin_tok)
             self.assertEqual(code, 200, appr)
             boot = _assert_pool_invariants(self, server, tok_a)
-            self.assertEqual(boot["poolStats"]["grantedTotal"], 15000000)
+            self.assertEqual(boot["poolStats"]["grantedTotal"], 10000000)
 
             # 建班并导入 3 名学生（每人 1,000,000），pending_claim 绝不在 New-API 建 Key
             code, cls_res = server.post("/api/tp/v1/teacher/classes", {
@@ -249,7 +260,7 @@ class TpPlatformTests(unittest.TestCase):
             boot = _assert_pool_invariants(self, server, tok_a)
             self.assertEqual(boot["poolStats"]["activeAllocated"], 0)
             self.assertEqual(boot["poolStats"]["archivedConsumed"], 500000 + 800000)
-            self.assertEqual(boot["poolStats"]["poolAvailable"], 15000000 - 1300000)
+            self.assertEqual(boot["poolStats"]["poolAvailable"], 10000000 - 1300000)
 
             # CSV 导出使用中文状态标签，不含原始枚举
             code, csv_cls = server.get(f"/api/tp/v1/teacher/classes/{cid}/export.csv", token=tok_a)
@@ -265,12 +276,12 @@ class TpPlatformTests(unittest.TestCase):
             self.assertIn("时间,收支方向,流水类型,所属班级/总池,涉及对象,总池变动(Token),操作人,备注", csv_led_text)
             self.assertIn("总池收入", csv_led_text)
             self.assertIn("总池支出", csv_led_text)
-            self.assertIn("初始赠送", csv_led_text)
             self.assertIn("扩容入账", csv_led_text)
             self.assertIn("班级拨款", csv_led_text)
             self.assertIn("批量追加", csv_led_text)
             self.assertIn("撤回/调减退回", csv_led_text)
             self.assertIn("结课余量回收", csv_led_text)
+            self.assertNotIn("初始赠送", csv_led_text)
             self.assertNotIn("class_settle_reclaim", csv_led_text)
 
             # 已结课 Key 不可 reveal / rotate (403)
@@ -286,6 +297,9 @@ class TpPlatformTests(unittest.TestCase):
                 "email": "chen@hust.edu.cn", "password": "pass1234",
             })
             t_tok = reg_t["token"]
+            server.post(f"/api/tp/v1/admin/teachers/{reg_t['teacher']['id']}/grant-quota", {
+                "deltaTokens": 5000000,
+            }, token=server.admin_token())
             _, c1 = server.post("/api/tp/v1/teacher/classes", {
                 "courseName": "操作系统", "className": "OS-1班",
                 "suggestedPerStudent": 500000, "dailyLimitPerStudent": 100000,
@@ -408,6 +422,9 @@ class TpPlatformTests(unittest.TestCase):
                 "email": "zhao@hust.edu.cn", "password": "pass1234",
             })
             t_tok = reg_t["token"]
+            server.post(f"/api/tp/v1/admin/teachers/{reg_t['teacher']['id']}/grant-quota", {
+                "deltaTokens": 5000000,
+            }, token=server.admin_token())
             _, cls_res = server.post("/api/tp/v1/teacher/classes", {
                 "courseName": "计算机网络", "className": "网工1班",
                 "suggestedPerStudent": 500000,
@@ -536,6 +553,10 @@ class TpPlatformTests(unittest.TestCase):
             })
             self.assertEqual(code, 201, reg_t)
             t_tok = reg_t["token"]
+            code, _ = server.post(f"/api/tp/v1/admin/teachers/{reg_t['teacher']['id']}/grant-quota", {
+                "deltaTokens": 5000000,
+            }, token=server.admin_token())
+            self.assertEqual(code, 200)
 
             code, c_a = server.post("/api/tp/v1/teacher/classes", {
                 "courseName": "课程A", "className": "A班",
@@ -662,6 +683,10 @@ class TpPlatformTests(unittest.TestCase):
                 "email": "lin.zero@hust.edu.cn", "password": "pass1234",
             })
             t_tok = reg_t["token"]
+            code, g_res = server.post(f"/api/tp/v1/admin/teachers/{reg_t['teacher']['id']}/grant-quota", {
+                "deltaTokens": 5000000,
+            }, token=server.admin_token())
+            self.assertEqual(code, 200, g_res)
             _, cls_res = server.post("/api/tp/v1/teacher/classes", {
                 "courseName": "算法设计", "className": "ALG-1",
                 "suggestedPerStudent": 500000, "dailyLimitPerStudent": 100000,
@@ -828,7 +853,8 @@ class TpPlatformTests(unittest.TestCase):
                 t1_tok = reg_t1["token"]
                 t1_id = reg_t1["teacher"]["id"]
                 boot1 = _assert_pool_invariants(self, server, t1_tok)
-                self.assertEqual(boot1["poolStats"]["grantedTotal"], 6000000)
+                self.assertEqual(boot1["poolStats"]["grantedTotal"], 0)
+                self.assertEqual(boot1["ledgerLogs"], [])
 
                 code, sc2 = server.post("/api/tp/v1/auth/send-code", {
                     "purpose": "teacher_register", "email": "vip@163.com",
@@ -841,7 +867,33 @@ class TpPlatformTests(unittest.TestCase):
                 })
                 self.assertEqual(code, 201, reg_t2)
                 boot2 = _assert_pool_invariants(self, server, reg_t2["token"])
-                self.assertEqual(boot2["poolStats"]["grantedTotal"], 8000000)
+                self.assertEqual(boot2["poolStats"]["grantedTotal"], 0)
+
+                # 管理后台主动发放 Token：负数/0 返回 400、正数发放成功、requestId 幂等不重发
+                code, g_neg = server.post(f"/api/tp/v1/admin/teachers/{t1_id}/grant-quota", {
+                    "deltaTokens": -500000, "reason": "尝试调减",
+                }, token=admin_tok)
+                self.assertEqual(code, 400, g_neg)
+                code, g_zero = server.post(f"/api/tp/v1/admin/teachers/{t1_id}/grant-quota", {
+                    "deltaTokens": 0,
+                }, token=admin_tok)
+                self.assertEqual(code, 400, g_zero)
+
+                code, g_ok = server.post(f"/api/tp/v1/admin/teachers/{t1_id}/grant-quota", {
+                    "deltaTokens": 6000000, "reason": "课程试点发放", "requestId": "adm-grant-1",
+                }, token=admin_tok)
+                self.assertEqual(code, 200, g_ok)
+                self.assertEqual(g_ok["deltaTokens"], 6000000)
+                self.assertEqual(g_ok["teacher"]["grantedTotal"], 6000000)
+
+                # 相同 requestId 幂等不重发
+                code, g_dup = server.post(f"/api/tp/v1/admin/teachers/{t1_id}/grant-quota", {
+                    "deltaTokens": 6000000, "reason": "重复点击", "requestId": "adm-grant-1",
+                }, token=admin_tok)
+                self.assertEqual(code, 200, g_dup)
+                self.assertEqual(g_dup["teacher"]["grantedTotal"], 6000000)
+                boot1 = _assert_pool_invariants(self, server, t1_tok)
+                self.assertEqual(boot1["poolStats"]["grantedTotal"], 6000000)
 
                 # 教师建班并导入学生名单（roster.stu@163.com, 李明）
                 code, cls_res = server.post("/api/tp/v1/teacher/classes", {
@@ -922,15 +974,7 @@ class TpPlatformTests(unittest.TestCase):
                 })
                 self.assertEqual(code, 200, s_new_login)
 
-                # 平台专项拨款 / 调减接口已全链路下线（404），教师额度仅通过初始赠送与扩容申请审批入账变动
-                code, g1 = server.post(f"/api/tp/v1/admin/teachers/{t1_id}/grant-quota", {
-                    "deltaTokens": 2000000, "reason": "已下线接口测试", "requestId": "adm-g-1",
-                }, token=admin_tok)
-                self.assertEqual(code, 404, g1)
-                boot1 = _assert_pool_invariants(self, server, t1_tok)
-                self.assertEqual(boot1["poolStats"]["grantedTotal"], 6000000)
-
-                # 教师提交扩容申请，管理员按自定义 approvedTokens 审批入账
+                # 教师提交扩容申请，管理员按自定义 approvedTokens 审批入账（600万 -> 900万）
                 code, app_res = server.post("/api/tp/v1/teacher/pool/applications", {
                     "requestedTokens": 5000000, "reason": "扩展大模型实验课", "requestId": "app-custom-1",
                 }, token=t1_tok)
@@ -944,13 +988,13 @@ class TpPlatformTests(unittest.TestCase):
                 boot1 = _assert_pool_invariants(self, server, t1_tok)
                 self.assertEqual(boot1["poolStats"]["grantedTotal"], 9000000)
 
-                # 总池流水查询与 CSV 导出净化及中文映射校验（含注入历史非收支/已下线记录的过滤）
+                # 总池流水查询与 CSV 导出校验：放开 admin_grant（「平台发放」），继续屏蔽 admin_deduct / guardrail_pause / 0 变动
                 with server.connect("main") as conn:
                     tp_service._append_pool_ledger(
-                        conn, t1_id, "admin_grant", "历史专项拨款", 100000, "浣溪后台", note="legacy",
+                        conn, t1_id, "admin_deduct", "历史额度调减", -100000, "浣溪后台", note="legacy",
                     )
                     tp_service._append_pool_ledger(
-                        conn, t1_id, "admin_deduct", "历史额度调减", -100000, "浣溪后台", note="legacy",
+                        conn, t1_id, "admin_grant", "对冲历史调减", 100000, "浣溪后台", note="legacy-offset",
                     )
                     tp_service._append_pool_ledger(
                         conn, t1_id, "guardrail_pause", "风控暂停", 0, "陈教授", note="zero-delta",
@@ -961,8 +1005,8 @@ class TpPlatformTests(unittest.TestCase):
                     conn.commit()
                 boot_clean = _assert_pool_invariants(self, server, t1_tok)
                 ledger_types = {item["type"] for item in boot_clean["ledgerLogs"]}
-                self.assertTrue({"trial_grant", "wallet_approved", "batch_alloc"}.issubset(ledger_types))
-                self.assertNotIn("admin_grant", ledger_types)
+                self.assertTrue({"admin_grant", "wallet_approved", "batch_alloc"}.issubset(ledger_types))
+                self.assertNotIn("trial_grant", ledger_types)
                 self.assertNotIn("admin_deduct", ledger_types)
                 self.assertNotIn("guardrail_pause", ledger_types)
                 self.assertTrue(all(item["deltaTokens"] != 0 for item in boot_clean["ledgerLogs"]))
@@ -973,16 +1017,21 @@ class TpPlatformTests(unittest.TestCase):
                 self.assertIn("时间,收支方向,流水类型,所属班级/总池,涉及对象,总池变动(Token),操作人,备注", csv_clean_text)
                 self.assertIn("总池收入", csv_clean_text)
                 self.assertIn("总池支出", csv_clean_text)
-                self.assertIn("初始赠送", csv_clean_text)
+                self.assertIn("平台发放", csv_clean_text)
                 self.assertIn("扩容入账", csv_clean_text)
                 self.assertIn("班级拨款", csv_clean_text)
-                for forbidden in ("admin_grant", "admin_deduct", "guardrail_pause", "历史专项拨款", "历史额度调减", "风控暂停", "零回收结课"):
+                self.assertNotIn("初始赠送", csv_clean_text)
+                for forbidden in ("admin_deduct", "guardrail_pause", "历史额度调减", "风控暂停", "零回收结课"):
                     self.assertNotIn(forbidden, csv_clean_text)
 
-                # 管理员停用教师 -> 旧会话 403 & 登录 403；恢复 -> 正常登录
+                # 管理员停用教师 -> 旧会话 403 & 登录 403 & 停用期间禁止发放(409)；恢复 -> 正常登录
                 code, dis = server.post(f"/api/tp/v1/admin/teachers/{t1_id}/toggle-status", {}, token=admin_tok)
                 self.assertEqual(code, 200, dis)
                 self.assertEqual(dis["status"], "disabled")
+                code, g_dis = server.post(f"/api/tp/v1/admin/teachers/{t1_id}/grant-quota", {
+                    "deltaTokens": 100000,
+                }, token=admin_tok)
+                self.assertEqual(code, 409, g_dis)
                 code, me_dis = server.get("/api/tp/v1/teacher/bootstrap", token=t1_tok)
                 self.assertIn(code, (401, 403), me_dis)
                 code, login_dis = server.post("/api/tp/v1/teacher/login", {
@@ -1039,6 +1088,9 @@ class TpPlatformTests(unittest.TestCase):
             })
             self.assertEqual(code, 201, reg_t)
             t_tok = reg_t["token"]
+            server.post(f"/api/tp/v1/admin/teachers/{reg_t['teacher']['id']}/grant-quota", {
+                "deltaTokens": 5000000,
+            }, token=server.admin_token())
 
             code, cls_res = server.post("/api/tp/v1/teacher/classes", {
                 "courseName": "编译技术", "className": "编译01班",
@@ -1144,7 +1196,7 @@ class TpPlatformTests(unittest.TestCase):
             self.assertEqual(code, 200)
             csv_led_text = csv_led.decode("utf-8")
             self.assertIn("时间,收支方向,流水类型,所属班级/总池,涉及对象,总池变动(Token),操作人,备注", csv_led_text)
-            for label in ("总池收入", "总池支出", "初始赠送", "班级拨款", "批量追加", "撤回/调减退回", "单人增拨"):
+            for label in ("总池收入", "总池支出", "平台发放", "班级拨款", "批量追加", "撤回/调减退回", "单人增拨"):
                 self.assertIn(label, csv_led_text)
 
     def test_pure_email_import_claim_flow_and_legacy_db_backfill(self):
@@ -1176,6 +1228,9 @@ class TpPlatformTests(unittest.TestCase):
                 })
                 self.assertEqual(code, 201, reg_t)
                 t_tok = reg_t["token"]
+                server.post(f"/api/tp/v1/admin/teachers/{reg_t['teacher']['id']}/grant-quota", {
+                    "deltaTokens": 5000000,
+                }, token=admin_tok)
 
                 code, cls_res = server.post("/api/tp/v1/teacher/classes", {
                     "courseName": "人工智能导论", "className": "AI-1班",
@@ -1363,6 +1418,9 @@ class TpPlatformTests(unittest.TestCase):
                 "email": "gao.401@hust.edu.cn", "password": "pass1234",
             })
             t_tok = reg_t["token"]
+            server.post(f"/api/tp/v1/admin/teachers/{reg_t['teacher']['id']}/grant-quota", {
+                "deltaTokens": 5000000,
+            }, token=server.admin_token())
             _, cls_res = server.post("/api/tp/v1/teacher/classes", {
                 "courseName": "机器学习", "className": "ML-01", "suggestedPerStudent": 500000,
             }, token=t_tok)
@@ -1511,6 +1569,9 @@ class TpPlatformTests(unittest.TestCase):
                 "email": "lin.models@hust.edu.cn", "password": "pass1234",
             })
             t_tok = reg_t["token"]
+            server.post(f"/api/tp/v1/admin/teachers/{reg_t['teacher']['id']}/grant-quota", {
+                "deltaTokens": 5000000,
+            }, token=server.admin_token())
             chosen_create = ["deepseek-v4.1-flash-1214", "glm-5.4", "glm-5.3-flash"]
             code, cls_res = server.post("/api/tp/v1/teacher/classes", {
                 "courseName": "多模型工程实训", "className": "LLM-01",

@@ -42,7 +42,6 @@
         "glm-5.3",
         "glm-5.3-flash"
       ],
-      defaultTrialQuota: 5000000,
       requireTeacherInviteCode: false,
       allowDemoSelfApprove: false,
       requireEmailOtp: true,
@@ -668,7 +667,6 @@
       teacherAppName: "教师端 · 课程 Token 管理后台",
       studentAppName: "学生端 · 额度认领与用量中心",
       brandWatermark: "Powered by 浣溪 Labs",
-      defaultTrialQuota: Number(realState.config.defaultTrialQuota) || 5000000,
       apiBaseUrl: getRelayBaseUrl(),
       requireTeacherInviteCode: !!realState.config.requireTeacherInviteCode,
       allowDemoSelfApprove: realState.teacher ? !!realState.allowDemoSelfApprove : !!realState.config.allowDemoSelfApprove,
@@ -836,7 +834,6 @@
       realState.config = {
         relayBaseUrl: res.relayBaseUrl || "",
         allowedModels: Array.isArray(res.allowedModels) && res.allowedModels.length ? res.allowedModels : DEFAULT_SUPPORTED_MODEL_IDS.slice(),
-        defaultTrialQuota: res.defaultTrialQuota !== undefined ? Number(res.defaultTrialQuota) : 5000000,
         requireTeacherInviteCode: !!res.requireTeacherInviteCode,
         allowDemoSelfApprove: !!res.allowDemoSelfApprove,
         requireEmailOtp: res.requireEmailOtp !== undefined ? !!res.requireEmailOtp : true,
@@ -1553,7 +1550,7 @@
         var st = getTeacherPoolStats(t.id);
         var desc = st.classes.length > 0
           ? st.activeClasses.length + " 在开 · " + st.archivedClasses.length + " 已结课 · 可用 " + fmtCompact(st.poolAvailable)
-          : "新注册 · 仅 500 万默认试用池";
+          : (Number(st.poolAvailable) > 0 ? ("暂未建班 · 可用 " + fmtCompact(st.poolAvailable)) : "新注册 · 0 余额待发放/扩容");
         var label = t.name + " " + t.title + "（" + desc + "）";
         var selected = !state.authView && state.currentTeacherId === t.id ? " selected" : "";
         personaOptions += '<option value="' + escapeHtml(t.id) + '"' + selected + '>' + escapeHtml(label) + '</option>';
@@ -1756,8 +1753,6 @@
     var cfg = getPlatformConfig();
     var isReset = !IS_PROTO_DEBUG && state.authTab === "reset";
     var isReg = state.authTab === "register";
-    var trialNum = Number(cfg.defaultTrialQuota) || 5000000;
-    var trialCompact = fmtCompact(trialNum);
     var needOtp = shouldRequireEmailOtp();
     var errBanner = state.authForm.error
       ? '<div class="form-error" style="margin-bottom:10px;">' + escapeHtml(state.authForm.error) + '</div>'
@@ -1789,7 +1784,7 @@
             '<span class="auth-demo-label">演示教师账号直达：</span>' +
             '<div class="auth-demo-actions">' +
               '<button type="button" class="btn btn-secondary btn-sm" data-action="quick-login-teacher" data-teacher-id="t_zhou">周明哲 副教授（3 在开 · 1 已结课）</button>' +
-              '<button type="button" class="btn btn-secondary btn-sm" data-action="quick-login-teacher" data-teacher-id="t_new">林凯文 讲师（500 万试用池）</button>' +
+              '<button type="button" class="btn btn-secondary btn-sm" data-action="quick-login-teacher" data-teacher-id="t_new">林凯文 讲师（新注册 · 0 余额）</button>' +
             '</div>' +
           '</div>'
         : "";
@@ -1826,7 +1821,7 @@
       formHtml =
         '<div class="auth-trial-callout">' +
           '<span>✦</span>' +
-          '<div>当前实行教师邮箱白名单准入：请使用已由浣溪管理员加入白名单的邮箱获取验证码完成注册，开户即支持建班导名单、按需调额与结课自动回收余量。</div>' +
+          '<div>当前实行教师邮箱白名单准入：请使用已由浣溪管理员加入白名单的邮箱获取验证码完成注册；注册后可由平台管理员直接发放算力，或在「算力总池」提交扩容申请。</div>' +
         '</div>' +
         '<form data-action="submit-teacher-register">' +
           '<div class="form-row-2">' +
@@ -1859,7 +1854,7 @@
           '</div>' +
           inviteFieldHtml +
           errBanner +
-          '<button type="submit" class="btn btn-primary btn-lg btn-block" id="auth-reg-submit-btn" style="margin-top:6px;">立即注册并领取 ' + formatHintHtml(trialCompact) + ' 试用池</button>' +
+          '<button type="submit" class="btn btn-primary btn-lg btn-block" id="auth-reg-submit-btn" style="margin-top:6px;">立即注册</button>' +
         '</form>';
     }
 
@@ -1867,7 +1862,7 @@
       ? ""
       : '<div class="auth-tabs">' +
           '<button type="button" class="auth-tab ' + (!isReg ? "active" : "") + '" data-action="switch-auth-tab" data-tab="login">教师登录</button>' +
-          '<button type="button" class="auth-tab ' + (isReg ? "active" : "") + '" data-action="switch-auth-tab" data-tab="register">新教师注册（送 ' + escapeHtml(trialCompact) + '）</button>' +
+          '<button type="button" class="auth-tab ' + (isReg ? "active" : "") + '" data-action="switch-auth-tab" data-tab="register">新教师注册</button>' +
         '</div>';
 
     return (
@@ -1878,7 +1873,7 @@
               '<div class="auth-brand-icon">算</div>' +
               '<div>' +
                 '<div class="auth-title">' + escapeHtml(cfg.productName) + ' · 教师端</div>' +
-                '<div class="auth-subtitle">开户试用、总池扩容、分班拨款、结课回收全生命周期管理</div>' +
+                '<div class="auth-subtitle">总池管理、分班拨款、额度调配、结课回收全生命周期管理</div>' +
               '</div>' +
             '</div>' +
             renderAuthRoleSwitch() +
@@ -2646,7 +2641,8 @@
 
   /* 板块 2：算力总池 */
   var POOL_LEDGER_TYPE_LABELS = {
-    trial_grant: "初始赠送",
+    admin_grant: "平台发放",
+    trial_grant: "历史入账",
     wallet_approved: "扩容入账",
     quota_refund: "撤回/调减退回",
     class_settle_reclaim: "结课余量回收",
@@ -2740,7 +2736,7 @@
     return (rawLogs || [])
       .filter(function (l) {
         if (!l) return false;
-        if (l.type === "guardrail_pause" || l.type === "admin_grant" || l.type === "admin_deduct") return false;
+        if (l.type === "guardrail_pause" || l.type === "admin_deduct") return false;
         if ((Number(l.deltaTokens) || 0) === 0) return false;
         return true;
       })
@@ -2916,7 +2912,7 @@
         '<div class="pool-eq-card">' +
           '<span class="pool-eq-label">累计获批入账</span>' +
           '<span class="pool-eq-val mono">' + escapeHtml(fmtNum(stats.grantedTotal)) + '</span>' +
-          '<span class="pool-eq-sub">含初始池与审批扩容</span>' +
+          '<span class="pool-eq-sub">含平台发放与审批扩容</span>' +
         '</div>' +
         '<div class="pool-eq-op">−</div>' +
         '<div class="pool-eq-card">' +
@@ -3418,10 +3414,28 @@
     };
   }
 
+  function splitDshModels(models) {
+    var list = (models && models.length) ? models : ["deepseek-flash"];
+    var dsNativeModels = [];
+    var openAiOnlyModels = [];
+    list.forEach(function (id) {
+      if (id === "deepseek-flash" || id === "deepseek-v4-pro") {
+        dsNativeModels.push(id);
+      } else if (id) {
+        openAiOnlyModels.push(id);
+      }
+    });
+    return {
+      dsNativeModels: dsNativeModels,
+      openAiOnlyModels: openAiOnlyModels
+    };
+  }
+
   function buildCourseSnippets(cls, baseUrl, keyStr) {
     var models = (cls.allowedModels && cls.allowedModels.length) ? cls.allowedModels : ["deepseek-flash"];
-    var dsModels = models.filter(function (id) { return String(id || "").indexOf("glm-") !== 0; });
-    var glmModels = models.filter(function (id) { return String(id || "").indexOf("glm-") === 0; });
+    var dshSplit = splitDshModels(models);
+    var dsNativeModels = dshSplit.dsNativeModels;
+    var openAiOnlyModels = dshSplit.openAiOnlyModels;
     var primaryModel = models.indexOf("deepseek-flash") >= 0 ? "deepseek-flash" : models[0];
     var reasoningModel = primaryModel;
     var reasoningPriority = ["deepseek-v4-pro", "glm-5.4", "glm-5.3"];
@@ -3436,45 +3450,49 @@
     var rootBaseUrl = urls.rootBaseUrl;
 
     var dshSnippet = "";
-    if (dsModels.length === 0 && glmModels.length > 0) {
-      var glmYamlItems = glmModels.map(function (gm) {
-        return "        - id: \"" + gm + "\"";
+    if (dsNativeModels.length === 0 && openAiOnlyModels.length > 0) {
+      var openAiYamlItems = openAiOnlyModels.map(function (om) {
+        return (
+          "        - id: \"" + om + "\"\n" +
+          "          contextWindow: 128000\n" +
+          "          maxTokens: 16384"
+        );
       }).join("\n");
       dshSnippet =
         "# 课程专属配置：" + cls.courseName + " · " + cls.className + "（" + cls.claimCode + "）\n" +
-        "# 本班仅开放 GLM 系列模型，DeepSeek Harness 需走 llm-pi-ai（OpenAI 兼容协议 + 含 /v1 地址）：\n" +
+        "# 本班开放模型需走 OpenAI 兼容协议（llm-pi-ai + 含 /v1 地址，勿直接走 DeepSeek Messages 渠道）：\n" +
         "# 1) 桌面端 / Web 端：打开「设置 -> 模型 -> 添加自定义提供方」\n" +
         "#    协议选择 OpenAI 兼容（openai-completions），API 地址填：" + openAiBaseUrl + "\n" +
-        "#    API 密钥填：" + keyStr + "，可用模型：" + glmModels.join(" / ") + "\n\n" +
+        "#    API 密钥填：" + keyStr + "，可用模型：" + openAiOnlyModels.join(" / ") + "（建议 maxTokens 设为 16384）\n\n" +
         "# 2) CLI 配置文件（~/.dsh/settings.yaml）：\n" +
         "llm-pi-ai:\n" +
         "  providers:\n" +
-        "    campus-glm:\n" +
+        "    campus-openai:\n" +
         "      api: openai-completions\n" +
         "      baseURL: \"" + openAiBaseUrl + "\"\n" +
         "      apiKeyEnv: DEEPSEEK_API_KEY\n" +
         "      models:\n" +
-        glmYamlItems + "\n" +
+        openAiYamlItems + "\n" +
         "agent-default-model:\n" +
-        "  provider: campus-glm\n" +
-        "  model: \"" + glmModels[0] + "\"\n\n" +
+        "  provider: campus-openai\n" +
+        "  model: \"" + openAiOnlyModels[0] + "\"\n\n" +
         "# 3) 终端设置密钥并启动 Web 界面（或命令行单次执行：dsh --profile headless \"你的任务\"）：\n" +
         "export DEEPSEEK_API_KEY=\"" + keyStr + "\"\n" +
         "# Windows PowerShell：\n" +
         "# $env:DEEPSEEK_API_KEY=\"" + keyStr + "\"\n" +
         "dsh web";
     } else {
-      var dshGlmNote = glmModels.length > 0
-        ? "\n\n# 提示：本班同时开放 GLM 系列（" + glmModels.join(" / ") + "），调用 GLM 需在「设置 -> 模型 -> 添加自定义提供方」\n" +
-          "#       选 OpenAI 兼容协议（openai-completions）并填含 /v1 地址：" + openAiBaseUrl
+      var dshOpenAiNote = openAiOnlyModels.length > 0
+        ? "\n\n# 提示：" + openAiOnlyModels.join(" / ") + " 需在「设置 -> 模型 -> 添加自定义提供方」选 OpenAI 兼容协议（openai-completions），\n" +
+          "#       API 地址填含 /v1 的 " + openAiBaseUrl + "（建议 maxTokens 设为 16384，勿直接走 DeepSeek Messages 渠道）。"
         : "";
       dshSnippet =
         "# 课程专属配置：" + cls.courseName + " · " + cls.className + "（" + cls.claimCode + "）\n" +
         "# DeepSeek Harness 默认使用 Messages 协议（自动追加 /v1/messages），API 地址必须填不带 /v1 的根地址：\n" +
-        "# 1) 桌面端 / Web 端：打开「设置 -> 模型 -> DeepSeek」填入（1214/1017 快照可在「模型目录 -> 添加模型」添加）：\n" +
+        "# 1) 桌面端 / Web 端：打开「设置 -> 模型 -> DeepSeek」填入：\n" +
         "API 地址 : " + rootBaseUrl + "\n" +
         "API 密钥 : " + keyStr + "\n" +
-        "可用模型 : " + dsModels.join(" / ") + "\n\n" +
+        "可用模型 : " + dsNativeModels.join(" / ") + "\n\n" +
         "# 2) CLI 配置文件（~/.dsh/settings.yaml）：\n" +
         "llm-deepseek:\n" +
         "  baseURL: \"" + rootBaseUrl + "\"\n\n" +
@@ -3485,7 +3503,7 @@
         "# $env:DEEPSEEK_BASE_URL=\"" + rootBaseUrl + "\"\n" +
         "# $env:DEEPSEEK_API_KEY=\"" + keyStr + "\"\n" +
         "dsh web" +
-        dshGlmNote;
+        dshOpenAiNote;
     }
 
     return {
@@ -3643,8 +3661,9 @@
       if (!snippets[snippetTab]) snippetTab = "dsh";
       var gwUrls = resolveCourseGatewayUrls(baseUrl);
       var clsModelsForUrl = (cls.allowedModels && cls.allowedModels.length) ? cls.allowedModels : ["deepseek-flash"];
-      var isDshGlmOnly = clsModelsForUrl.every(function (id) { return String(id || "").indexOf("glm-") === 0; });
-      var isRootUrlTab = snippetTab === "claude" || (snippetTab === "dsh" && !isDshGlmOnly);
+      var dshUrlSplit = splitDshModels(clsModelsForUrl);
+      var isDshOpenAiOnly = dshUrlSplit.dsNativeModels.length === 0 && dshUrlSplit.openAiOnlyModels.length > 0;
+      var isRootUrlTab = snippetTab === "claude" || (snippetTab === "dsh" && !isDshOpenAiOnly);
       var activeTabUrl = isRootUrlTab ? gwUrls.rootBaseUrl : gwUrls.openAiBaseUrl;
       var activeUrlLabel = isRootUrlTab ? "当前工具接口地址（不带 /v1）：" : "当前工具接口地址（含 /v1）：";
 
@@ -6050,8 +6069,7 @@
           state.selectedStudentIds = {};
           return loadTeacherBootstrap();
         }).then(function () {
-          var tQuota = Number(getPlatformConfig().defaultTrialQuota) || 5000000;
-          showToast("注册成功！" + fmtNum(tQuota) + " Token 默认试用额度已入账您的算力总池", "success");
+          showToast("注册成功！请联系平台管理员发放算力，或在「算力总池」提交扩容申请", "success");
           renderApp();
         }).catch(function (err) {
           state.authForm.error = err.message || "注册失败";
@@ -6067,7 +6085,6 @@
       }
 
       var newTeacherId = "t_reg_" + Date.now();
-      var trialQuota = Number(db.platformConfig.defaultTrialQuota) || 5000000;
       db.teachers.push({
         id: newTeacherId,
         name: rName,
@@ -6075,30 +6092,8 @@
         school: rSchool,
         email: rEmail,
         password: rPass,
-        walletGrantedTotal: trialQuota,
+        walletGrantedTotal: 0,
         createdAt: nowMinuteStr().slice(0, 10)
-      });
-
-      var appNo = "APP-" + nowMinuteStr().slice(0, 10).replace(/-/g, "") + "-" + String(db.quotaApplications.length + 1).padStart(2, "0");
-      db.quotaApplications.unshift({
-        id: appNo,
-        teacherId: newTeacherId,
-        requestedTokens: trialQuota,
-        reason: "新教师注册免审批自动获赠 500 万 Token 默认试用算力额度",
-        status: "approved",
-        createdAt: nowMinuteStr(),
-        approvedAt: nowMinuteStr()
-      });
-
-      appendLedgerLog({
-        teacherId: newTeacherId,
-        type: "trial_grant",
-        classId: null,
-        className: "算力总池",
-        targetSummary: rName + " 默认试用额度入账",
-        deltaTokens: trialQuota,
-        operator: "系统自动",
-        note: "新教师免审批注册自动入账 5,000,000 Token 默认试用额度"
       });
 
       state.currentTeacherId = newTeacherId;
@@ -6106,7 +6101,7 @@
       state.teacherNav = "classes";
       state.openedClassId = null;
       state.selectedStudentIds = {};
-      showToast("注册成功！5,000,000 Token 默认试用额度已入账您的算力总池", "success");
+      showToast("注册成功！请联系平台管理员发放算力，或在「算力总池」提交扩容申请", "success");
       renderApp();
       return;
     }

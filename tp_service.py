@@ -78,18 +78,6 @@ BARE_PUBLIC_SUFFIXES = frozenset({
 })
 
 
-def _default_trial_quota():
-    raw = os.environ.get("TP_DEFAULT_TRIAL_QUOTA", "").strip()
-    if raw:
-        try:
-            val = int(raw)
-            if val >= 0:
-                return val
-        except ValueError:
-            pass
-    return 5_000_000
-
-
 def _teacher_invite_code():
     return os.environ.get("TP_TEACHER_INVITE_CODE", "").strip()
 
@@ -1132,7 +1120,6 @@ def public_config(db_fn=None, headers=None):
     return {
         "relayBaseUrl": portal_service.relay_base_url(headers),
         "allowedModels": [m["id"] for m in config.V1_ALLOWED_MODELS],
-        "defaultTrialQuota": _default_trial_quota(),
         "requireTeacherInviteCode": bool(_teacher_invite_code()),
         "allowDemoSelfApprove": _allow_demo_self_approve(),
         "requireEmailOtp": _require_email_otp(),
@@ -1666,11 +1653,6 @@ def teacher_register(db_fn, lock, hash_password_fn, token_digest_fn, data):
                 if otp_err:
                     return otp_err
 
-            if wl and wl["custom_trial_quota"] is not None and int(wl["custom_trial_quota"]) > 0:
-                trial_quota = int(wl["custom_trial_quota"])
-            else:
-                trial_quota = _default_trial_quota()
-
             if wl:
                 conn.execute(
                     "UPDATE tp_email_whitelist SET activated_at = COALESCE(activated_at, ?), updated_at = ? WHERE id = ?",
@@ -1678,14 +1660,8 @@ def teacher_register(db_fn, lock, hash_password_fn, token_digest_fn, data):
                 )
             conn.execute(
                 "INSERT INTO tp_teachers (id, name, title, school, email, email_norm, pw_salt, pw_hash, "
-                "wallet_granted_total, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?)",
-                (tid, name, title[:40], school, email, email_norm, salt.hex(), pw_hash, trial_quota, now, now),
-            )
-            _append_pool_ledger(
-                conn, tid, "trial_grant",
-                "%s 默认试用额度入账" % name, trial_quota, "系统自动",
-                note="新教师注册自动入账 %s Token 默认试用额度" % f"{trial_quota:,}",
-                now=now,
+                "wallet_granted_total, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 'active', ?, ?)",
+                (tid, name, title[:40], school, email, email_norm, salt.hex(), pw_hash, now, now),
             )
             token = _new_tp_session(conn, "teacher", tid, token_digest_fn, now, TEACHER_SESSION_SECONDS)
             row = conn.execute("SELECT * FROM tp_teachers WHERE id = ?", (tid,)).fetchone()
@@ -1924,7 +1900,7 @@ def teacher_bootstrap(db_fn, relay_db, teacher_user, headers=None):
 
         ledger_rows = conn.execute(
             "SELECT * FROM tp_pool_ledger WHERE teacher_id = ? "
-            "AND entry_type NOT IN ('admin_grant', 'admin_deduct', 'guardrail_pause') "
+            "AND entry_type NOT IN ('admin_deduct', 'guardrail_pause') "
             "AND delta_tokens != 0 "
             "ORDER BY created_at DESC LIMIT 300",
             (tid,),
@@ -3155,7 +3131,8 @@ def teacher_export_class_csv(db_fn, teacher_user, class_id):
 
 
 _LEDGER_TYPE_LABELS = {
-    "trial_grant": "初始赠送",
+    "admin_grant": "平台发放",
+    "trial_grant": "历史入账",
     "wallet_approved": "扩容入账",
     "batch_alloc": "班级拨款",
     "single_adjust": "单人增拨",
@@ -3171,7 +3148,7 @@ def teacher_export_ledger_csv(db_fn, teacher_user):
     try:
         logs = conn.execute(
             "SELECT * FROM tp_pool_ledger WHERE teacher_id = ? "
-            "AND entry_type NOT IN ('admin_grant', 'admin_deduct', 'guardrail_pause') "
+            "AND entry_type NOT IN ('admin_deduct', 'guardrail_pause') "
             "AND delta_tokens != 0 "
             "ORDER BY created_at DESC",
             (tid,),
@@ -3959,11 +3936,7 @@ def admin_create_edu_domain(db_fn, lock, principal, data):
     school_name = str((data or {}).get("schoolName") or "").strip()
     if not school_name or len(school_name) > 100:
         return 400, {"error": "请填写高校或学院名称（1~100 字符）"}
-    raw_quota = (data or {}).get("defaultTrialQuota")
-    if raw_quota is None or str(raw_quota).strip() == "":
-        default_quota = _default_trial_quota()
-    else:
-        default_quota = _parse_int(raw_quota, "新教师默认初始额度", minimum=0, maximum=10_000_000_000)
+    default_quota = 0
     note = str((data or {}).get("note") or "").strip()[:300]
     now = time.time()
     did = "tpd_" + secrets.token_hex(8)
@@ -3983,7 +3956,7 @@ def admin_create_edu_domain(db_fn, lock, principal, data):
             org_service.audit(
                 conn, principal.get("user_id"), principal["role"], None,
                 "tp.edu_domain.create", "tp_edu_domain", did,
-                metadata={"domainSuffix": suffix, "schoolName": school_name, "defaultTrialQuota": default_quota},
+                metadata={"domainSuffix": suffix, "schoolName": school_name},
             )
             row = conn.execute("SELECT * FROM tp_edu_domains WHERE id = ?", (did,)).fetchone()
             conn.execute("COMMIT")
@@ -4023,9 +3996,7 @@ def admin_update_edu_domain(db_fn, lock, principal, domain_id, data):
                 if not school_name or len(school_name) > 100:
                     conn.execute("ROLLBACK")
                     return 400, {"error": "请填写高校或学院名称（1~100 字符）"}
-            default_quota = int(row["default_trial_quota"] or 0)
-            if "defaultTrialQuota" in data and data.get("defaultTrialQuota") is not None and str(data.get("defaultTrialQuota")).strip() != "":
-                default_quota = _parse_int(data.get("defaultTrialQuota"), "新教师默认初始额度", minimum=0, maximum=10_000_000_000)
+            default_quota = 0
             status = row["status"]
             if "status" in data and data.get("status") is not None:
                 status = str(data.get("status") or "").strip()
@@ -4044,7 +4015,7 @@ def admin_update_edu_domain(db_fn, lock, principal, domain_id, data):
             org_service.audit(
                 conn, principal.get("user_id"), principal["role"], None,
                 "tp.edu_domain.update", "tp_edu_domain", domain_id,
-                metadata={"domainSuffix": suffix, "status": status, "defaultTrialQuota": default_quota},
+                metadata={"domainSuffix": suffix, "status": status},
             )
             updated = conn.execute("SELECT * FROM tp_edu_domains WHERE id = ?", (domain_id,)).fetchone()
             conn.execute("COMMIT")
@@ -4083,19 +4054,13 @@ def admin_delete_edu_domain(db_fn, lock, principal, domain_id):
             conn.close()
 
 
-def _parse_whitelist_custom_quota(raw_val):
-    if raw_val is None or str(raw_val).strip() == "":
-        return None
-    return _parse_int(raw_val, "预设教师初始额度", minimum=0, maximum=10_000_000_000)
-
-
 def admin_add_whitelist(db_fn, lock, principal, data):
     _require_platform_admin(principal)
     data = data or {}
     target_role = str(data.get("targetRole") or "").strip().lower() or "teacher"
     if target_role not in ("teacher", "student", "both"):
         return 400, {"error": "适用角色只能为 teacher、student 或 both"}
-    custom_quota = _parse_whitelist_custom_quota(data.get("customTrialQuota"))
+    custom_quota = None
     note = str(data.get("note") or "").strip()[:300]
     raw_text = str(data.get("rawText") or "").strip()
     now = time.time()
@@ -4192,7 +4157,7 @@ def admin_add_whitelist(db_fn, lock, principal, data):
             org_service.audit(
                 conn, principal.get("user_id"), principal["role"], None,
                 "tp.whitelist.add", "tp_email_whitelist", wid,
-                metadata={"email": em_norm, "targetRole": target_role, "customTrialQuota": custom_quota},
+                metadata={"email": em_norm, "targetRole": target_role},
             )
             row = conn.execute("SELECT * FROM tp_email_whitelist WHERE id = ?", (wid,)).fetchone()
             conn.execute("COMMIT")
@@ -4242,9 +4207,7 @@ def admin_update_whitelist(db_fn, lock, principal, wl_id, data):
             preset_school = row["preset_school"] or ""
             if "presetSchool" in data and data.get("presetSchool") is not None:
                 preset_school = str(data.get("presetSchool") or "").strip()[:100]
-            custom_quota = row["custom_trial_quota"]
-            if "customTrialQuota" in data:
-                custom_quota = _parse_whitelist_custom_quota(data.get("customTrialQuota"))
+            custom_quota = None
             status = row["status"]
             if "status" in data and data.get("status") is not None:
                 status = str(data.get("status")).strip()
@@ -4294,6 +4257,78 @@ def admin_delete_whitelist(db_fn, lock, principal, wl_id):
             )
             conn.execute("COMMIT")
             return 200, {"ok": True}
+        except BaseException:
+            if conn.in_transaction:
+                conn.execute("ROLLBACK")
+            raise
+        finally:
+            conn.close()
+
+
+def admin_grant_teacher_quota(db_fn, lock, principal, teacher_id, data):
+    _require_platform_admin(principal)
+    data = data or {}
+    raw_delta = data.get("deltaTokens") if data.get("deltaTokens") is not None else data.get("tokens")
+    if isinstance(raw_delta, (bool, float)) or raw_delta is None or str(raw_delta).strip() == "":
+        return 400, {"error": "发放额度必须为大于 0 的整数（仅支持发放 Token，不支持调减）"}
+    try:
+        delta = int(raw_delta)
+    except (TypeError, ValueError):
+        return 400, {"error": "发放额度必须为大于 0 的整数（仅支持发放 Token，不支持调减）"}
+    if delta <= 0:
+        return 400, {"error": "发放额度必须为大于 0 的整数（仅支持发放 Token，不支持调减）"}
+    if delta > 10_000_000_000:
+        return 400, {"error": "单次发放额度不能超过 10,000,000,000"}
+    reason = str(data.get("reason") or "").strip()
+    if len(reason) > 300:
+        return 400, {"error": "发放备注不能超过 300 字"}
+    if not reason:
+        reason = "平台管理员主动发放算力"
+    req_id = str(data.get("requestId") or "").strip()[:64] or None
+    now = time.time()
+
+    with lock:
+        conn = db_fn()
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            scope_key = ("tp_admin_grant:%s:%s" % (teacher_id, req_id)) if req_id else None
+            if scope_key:
+                cached = _check_idempotency(conn, scope_key)
+                if cached is not None:
+                    conn.execute("COMMIT")
+                    return 200, cached
+            trow = conn.execute("SELECT * FROM tp_teachers WHERE id = ?", (teacher_id,)).fetchone()
+            if not trow:
+                conn.execute("ROLLBACK")
+                return 404, {"error": "未找到该教师账号"}
+            if trow["status"] != "active":
+                conn.execute("ROLLBACK")
+                return 409, {"error": "该教师账号已停用，请先恢复账号后再发放 Token"}
+            conn.execute(
+                "UPDATE tp_teachers SET wallet_granted_total = wallet_granted_total + ?, updated_at = ? WHERE id = ?",
+                (delta, now, teacher_id),
+            )
+            _append_pool_ledger(
+                conn, teacher_id, "admin_grant", "平台主动发放算力", delta, "平台管理员",
+                note=reason, request_id=req_id, now=now,
+            )
+            updated_row = conn.execute("SELECT * FROM tp_teachers WHERE id = ?", (teacher_id,)).fetchone()
+            new_granted_total = int(updated_row["wallet_granted_total"] or 0)
+            org_service.audit(
+                conn, principal.get("user_id"), principal["role"], None,
+                "tp.teacher.grant_quota", "tp_teacher", teacher_id,
+                request_id=req_id,
+                metadata={"deltaTokens": delta, "reason": reason, "newGrantedTotal": new_granted_total},
+            )
+            resp = {
+                "ok": True,
+                "deltaTokens": delta,
+                "teacher": _load_teacher_admin_summary(conn, updated_row),
+            }
+            if scope_key:
+                _save_idempotency(conn, scope_key, resp, now)
+            conn.execute("COMMIT")
+            return 200, resp
         except BaseException:
             if conn.in_transaction:
                 conn.execute("ROLLBACK")

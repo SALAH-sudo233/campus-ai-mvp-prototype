@@ -322,6 +322,9 @@ class TpRelayTests(unittest.TestCase):
                 "email": "zhang.fix@hust.edu.cn", "password": "pass1234",
             })
             t_user = tp_service.require_tp_user(db_fn, digest_fn, t_reg["token"], expected_role="teacher")
+            tp_service.admin_grant_teacher_quota(
+                db_fn, lock, {"role": "platform_admin", "user_id": "adm"}, t_user["id"], {"deltaTokens": 5000000}
+            )
             _, cls_res = tp_service.teacher_create_class(db_fn, lock, t_user, {
                 "courseName": "数据结构", "className": "DS-1", "suggestedPerStudent": 500000,
             })
@@ -502,6 +505,9 @@ class TpRelayTests(unittest.TestCase):
                 "email": "wang.csv@hust.edu.cn", "password": "pass1234",
             })
             t_user = tp_service.require_tp_user(db_fn, relay.digest, t_reg["token"], expected_role="teacher")
+            tp_service.admin_grant_teacher_quota(
+                db_fn, lock, {"role": "platform_admin", "user_id": "adm"}, t_user["id"], {"deltaTokens": 5000000}
+            )
             _, cls_res = tp_service.teacher_create_class(db_fn, lock, t_user, {
                 "courseName": "编译原理", "className": "CP-1", "suggestedPerStudent": 200000, "dailyLimitPerStudent": 100000,
             })
@@ -566,7 +572,7 @@ class TpRelayTests(unittest.TestCase):
                 conn.close()
             self.assertEqual(gp_ledger, 0)
             self.assertEqual(gp_qlogs, 0)
-            self.assertEqual(audits, ["tp.member.pause", "tp.member.resume", "tp.member.pause"])
+            self.assertEqual(audits, ["tp.teacher.grant_quota", "tp.member.pause", "tp.member.resume", "tp.member.pause"])
 
             tp_service.teacher_archive_settle(db_fn, lock, relay_db, t_user, cid)
             csv_arch_bytes, _ = tp_service.teacher_export_class_csv(db_fn, t_user, cid)
@@ -729,6 +735,9 @@ class TpRelayTests(unittest.TestCase):
                 "email": "t.pure@bjtu.edu.cn", "password": "pass1234", "emailCode": read_codes()[-1]["code"],
             })
             t_user = tp_service.require_tp_user(db_fn, relay.digest, t_reg["token"], expected_role="teacher")
+            tp_service.admin_grant_teacher_quota(
+                db_fn, lock, {"role": "platform_admin", "user_id": "adm"}, t_user["id"], {"deltaTokens": 5000000}
+            )
             _, cls_res = tp_service.teacher_create_class(db_fn, lock, t_user, {
                 "courseName": "机器学习", "className": "ML-1",
                 "suggestedPerStudent": 300000, "dailyLimitPerStudent": 100000,
@@ -952,6 +961,9 @@ class TpRelayTests(unittest.TestCase):
                 "email": "chen.race@hust.edu.cn", "password": "pass1234",
             })
             t_user = tp_service.require_tp_user(db_fn, relay.digest, t_reg["token"], expected_role="teacher")
+            tp_service.admin_grant_teacher_quota(
+                db_fn, lock, {"role": "platform_admin", "user_id": "adm"}, t_user["id"], {"deltaTokens": 5000000}
+            )
             _, cls_res = tp_service.teacher_create_class(db_fn, lock, t_user, {
                 "courseName": "并发系统", "className": "CONC-1", "suggestedPerStudent": 300000,
             })
@@ -1106,6 +1118,9 @@ class TpRelayTests(unittest.TestCase):
                 "email": "opt.cls@hust.edu.cn", "password": "pass1234",
             })
             t_user = tp_service.require_tp_user(db_fn, relay.digest, t_reg["token"], expected_role="teacher")
+            tp_service.admin_grant_teacher_quota(
+                db_fn, lock, {"role": "platform_admin", "user_id": "adm"}, t_user["id"], {"deltaTokens": 5000000}
+            )
             _, cls_res = tp_service.teacher_create_class(db_fn, lock, t_user, {
                 "courseName": "高性能系统", "className": "PERF-1", "suggestedPerStudent": 500000,
             })
