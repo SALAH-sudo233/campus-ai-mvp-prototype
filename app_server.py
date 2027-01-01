@@ -1318,6 +1318,20 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             principal = self._require_admin()
             self._send(*tp_service.admin_list_applications(db, principal))
             return True
+        match = re.match(r"^/api/tp/v1/admin/teachers/([^/]+)$", path)
+        if match:
+            principal = self._require_admin()
+            self._send(*tp_service.admin_get_teacher_detail(
+                db, RELAY_DB, principal, urllib.parse.unquote(match.group(1))
+            ))
+            return True
+        match = re.match(r"^/api/tp/v1/admin/classes/([^/]+)$", path)
+        if match:
+            principal = self._require_admin()
+            self._send(*tp_service.admin_get_class_detail(
+                db, RELAY_DB, principal, urllib.parse.unquote(match.group(1))
+            ))
+            return True
         return False
 
     def _handle_tp_post(self, path):

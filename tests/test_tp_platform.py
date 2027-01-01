@@ -1910,6 +1910,170 @@ class TpPlatformTests(unittest.TestCase):
                 "http://127.0.0.1/v1",
             )
 
+    def test_admin_teacher_and_class_detail_drilldown(self):
+        with DemoServer(env_overrides={
+            "DEMO_ALLOW_LOGIN": "1",
+            "TP_ENFORCE_ADMISSION": "0",
+            "TP_REQUIRE_EMAIL_OTP": "0",
+        }) as server:
+            admin_tok = server.admin_token()
+
+            code, reg = server.post("/api/tp/v1/teacher/register", {
+                "name": "陈教授", "title": "教授", "school": "华中科技大学",
+                "email": "chen@hust.edu.cn", "password": "pass1234",
+            })
+            self.assertEqual(code, 201, reg)
+            tid = reg["teacher"]["id"]
+            t_tok = reg["token"]
+
+            # 申请扩容并由管理员审批，产生 applications + ledger 记录
+            code, app_res = server.post("/api/tp/v1/teacher/pool/applications", {
+                "requestedTokens": 5000000, "reason": "大模型实训课程", "requestId": "adm-detail-app-1",
+            }, token=t_tok)
+            self.assertEqual(code, 201, app_res)
+            app_id = app_res["application"]["id"]
+            code, appr = server.post(f"/api/tp/v1/admin/applications/{app_id}/approve", {
+                "reviewNote": "同意发放",
+            }, token=admin_tok)
+            self.assertEqual(code, 200, appr)
+
+            # 创建在开班级并导入学生，1 名认领并产生消费，1 名待认领
+            code, cls_res = server.post("/api/tp/v1/teacher/classes", {
+                "courseName": "深度学习导论", "className": "智算2401", "termLabel": "2026 秋季",
+                "suggestedPerStudent": 500000, "dailyLimitPerStudent": 100000,
+                "allowedModels": ["deepseek-flash", "glm-5.4"],
+            }, token=t_tok)
+            self.assertEqual(code, 201, cls_res)
+            cid = cls_res["cls"]["id"]
+            claim_code = cls_res["cls"]["claimCode"]
+
+            code, imp = server.post(f"/api/tp/v1/teacher/classes/{cid}/roster/import", {
+                "rawText": "s1@hust.edu.cn,学生甲\ns2@hust.edu.cn,学生乙",
+                "mode": "allocate", "perStudentQuota": 500000, "requestId": "adm-detail-imp-1",
+            }, token=t_tok)
+            self.assertEqual(code, 200, imp)
+            m1_id = imp["members"][0]["id"]
+            m2_id = imp["members"][1]["id"]
+
+            code, s1_reg = server.post("/api/tp/v1/student/register", {
+                "name": "学生甲", "school": "华中科技大学",
+                "email": "s1@hust.edu.cn", "password": "pass1234",
+            })
+            self.assertEqual(code, 201, s1_reg)
+            code, c1 = server.post("/api/tp/v1/student/claim", {"claimCode": claim_code}, token=s1_reg["token"])
+            self.assertEqual(code, 200, c1)
+
+            with server.connect("relay") as rconn:
+                rk = rconn.execute(
+                    "SELECT provider_token_id, token_name FROM relay_keys WHERE owner_ref = ? AND state = 'active'",
+                    (tp_service.course_owner_ref_of(cid, "s1@hust.edu.cn"),),
+                ).fetchone()
+            self.assertIsNotNone(rk)
+            with server.new_api.lock:
+                server.new_api.tokens[int(rk["provider_token_id"])]["used_quota"] = 12000
+                server.new_api.tokens[int(rk["provider_token_id"])]["remain_quota"] = 500000 - 12000
+                server.new_api.logs.append({
+                    "id": 9901,
+                    "type": 2,
+                    "created_at": int(time.time()),
+                    "token_name": rk["token_name"],
+                    "model_name": "deepseek-flash",
+                    "prompt_tokens": 7000,
+                    "completion_tokens": 5000,
+                    "quota": 12000,
+                })
+
+            # 再创建一个班级并归档，校验在开优先排序与归档汇总字段
+            code, cls2_res = server.post("/api/tp/v1/teacher/classes", {
+                "courseName": "已结课程", "className": "旧班", "termLabel": "2026 春季",
+                "suggestedPerStudent": 200000, "dailyLimitPerStudent": 50000,
+            }, token=t_tok)
+            self.assertEqual(code, 201, cls2_res)
+            cid2 = cls2_res["cls"]["id"]
+            code, imp2 = server.post(f"/api/tp/v1/teacher/classes/{cid2}/roster/import", {
+                "rawText": "s3@hust.edu.cn,学生丙",
+                "mode": "allocate", "perStudentQuota": 200000, "requestId": "adm-detail-imp-2",
+            }, token=t_tok)
+            self.assertEqual(code, 200, imp2)
+            code, arch = server.post(f"/api/tp/v1/teacher/classes/{cid2}/archive-settle", {}, token=t_tok)
+            self.assertEqual(code, 200, arch)
+
+            # 1) 教师详情钻取 200
+            code, td = server.get(f"/api/tp/v1/admin/teachers/{tid}", token=admin_tok)
+            self.assertEqual(code, 200, td)
+            self.assertEqual(td["teacher"]["id"], tid)
+            self.assertEqual(td["teacher"]["grantedTotal"], 5000000)
+            self.assertEqual(td["teacher"]["classCount"], 2)
+            self.assertEqual(td["teacher"]["activeClassCount"], 1)
+            self.assertEqual(td["teacher"]["realConsumedTotal"], 12000)
+            self.assertEqual(len(td["classes"]), 2)
+            # active 班级排在 archived 班级之前
+            self.assertEqual(td["classes"][0]["id"], cid)
+            self.assertEqual(td["classes"][0]["lifecycle"], "active")
+            self.assertEqual(td["classes"][0]["studentCount"], 2)
+            self.assertEqual(td["classes"][0]["claimedCount"], 1)
+            self.assertEqual(td["classes"][0]["activeMemberCount"], 1)
+            self.assertEqual(td["classes"][0]["pausedCount"], 0)
+            self.assertEqual(td["classes"][0]["pendingCount"], 1)
+            self.assertEqual(td["classes"][0]["allocatedTotal"], 1000000)
+            self.assertEqual(td["classes"][0]["consumedTotal"], 12000)
+            self.assertEqual(td["classes"][0]["todayConsumed"], 12000)
+            self.assertEqual(td["classes"][0]["callCountTotal"], 1)
+            self.assertEqual(td["classes"][0]["allowedModels"], ["deepseek-flash", "glm-5.4"])
+            self.assertEqual(td["classes"][1]["id"], cid2)
+            self.assertEqual(td["classes"][1]["lifecycle"], "archived")
+            self.assertEqual(td["classes"][1]["todayConsumed"], 0)
+            self.assertEqual(td["classes"][1]["allocatedTotal"], 200000)
+            self.assertEqual(td["classes"][1]["reclaimedOnArchive"], 200000)
+
+            self.assertGreaterEqual(len(td["ledgerLogs"]), 4)
+            for log in td["ledgerLogs"]:
+                for k in ("id", "entryType", "typeLabel", "classId", "className",
+                          "targetSummary", "deltaTokens", "operatorName", "note", "createdAt"):
+                    self.assertIn(k, log)
+            self.assertEqual(len(td["applications"]), 1)
+            self.assertEqual(td["applications"][0]["id"], app_id)
+            self.assertEqual(td["applications"][0]["approvedTokens"], 5000000)
+            self.assertEqual(td["applications"][0]["status"], "approved")
+
+            # 2) 班级详情钻取 200
+            code, cd = server.get(f"/api/tp/v1/admin/classes/{cid}", token=admin_tok)
+            self.assertEqual(code, 200, cd)
+            self.assertEqual(cd["teacher"]["id"], tid)
+            self.assertEqual(cd["teacher"]["email"], "chen@hust.edu.cn")
+            self.assertEqual(cd["classInfo"]["id"], cid)
+            self.assertEqual(cd["classInfo"]["consumedTotal"], 12000)
+            self.assertEqual(len(cd["roster"]), 2)
+            by_id = {m["id"]: m for m in cd["roster"]}
+            self.assertEqual(by_id[m1_id]["status"], "active")
+            self.assertEqual(by_id[m1_id]["usedTokens"], 12000)
+            self.assertEqual(by_id[m1_id]["callCount"], 1)
+            self.assertTrue(by_id[m1_id]["apiKeyMasked"])
+            self.assertEqual(by_id[m2_id]["status"], "pending_claim")
+            for k in ("id", "name", "email", "status", "pauseReason", "totalQuota",
+                      "usedTokens", "todayUsedTokens", "callCount", "lastCallAt",
+                      "claimedAt", "apiKeyMasked", "reclaimedQuota"):
+                self.assertIn(k, by_id[m1_id])
+
+            # 3) 未知 ID -> 404
+            code, nf_t = server.get("/api/tp/v1/admin/teachers/tpt_nonexistent", token=admin_tok)
+            self.assertEqual(code, 404, nf_t)
+            code, nf_c = server.get("/api/tp/v1/admin/classes/tpc_nonexistent", token=admin_tok)
+            self.assertEqual(code, 404, nf_c)
+
+            # 4) 权限拦截：教师 token -> 401；demo 管理员 token -> 403
+            code, deny_t = server.get(f"/api/tp/v1/admin/teachers/{tid}", token=t_tok)
+            self.assertEqual(code, 401, deny_t)
+            code, deny_c = server.get(f"/api/tp/v1/admin/classes/{cid}", token=t_tok)
+            self.assertEqual(code, 401, deny_c)
+
+            code, demo_adm = server.post("/api/demo/login", {"role": "platform_admin"})
+            self.assertEqual(code, 200, demo_adm)
+            code, demo_deny_t = server.get(f"/api/tp/v1/admin/teachers/{tid}", token=demo_adm["token"])
+            self.assertEqual(code, 403, demo_deny_t)
+            code, demo_deny_c = server.get(f"/api/tp/v1/admin/classes/{cid}", token=demo_adm["token"])
+            self.assertEqual(code, 403, demo_deny_c)
+
 
 if __name__ == "__main__":
     unittest.main()

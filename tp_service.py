@@ -3815,6 +3815,219 @@ def _load_teacher_admin_summary(conn, teacher_row):
     return _teacher_admin_summary(teacher_row, classes, members_by_class)
 
 
+def _admin_class_summary(cls_row, members):
+    lifecycle = cls_row["lifecycle"]
+    is_archived = lifecycle == "archived"
+    claimed_count = 0
+    active_member_count = 0
+    paused_count = 0
+    pending_count = 0
+    allocated_sum = 0
+    consumed_total = 0
+    today_consumed = 0
+    call_count_total = 0
+    reclaimed_sum = 0
+
+    for m in members:
+        st = m["status"]
+        if st == "pending_claim":
+            pending_count += 1
+        else:
+            claimed_count += 1
+            if st == "active":
+                active_member_count += 1
+            elif st == "paused":
+                paused_count += 1
+        allocated_sum += int(m["total_quota"] or 0)
+        consumed_total += int(m["used_tokens_cached"] or 0)
+        if not is_archived:
+            today_consumed += int(m["today_used_cached"] or 0)
+        call_count_total += int(m["call_count_cached"] or 0)
+        reclaimed_sum += int(m["reclaimed_quota"] or 0)
+
+    allocated_total = (
+        int(cls_row["orig_allocated_snapshot"])
+        if is_archived and cls_row["orig_allocated_snapshot"] is not None
+        else allocated_sum
+    )
+    reclaimed_on_archive = (
+        int(cls_row["reclaimed_on_archive"])
+        if cls_row["reclaimed_on_archive"] is not None
+        else reclaimed_sum
+    )
+    return {
+        "id": cls_row["id"],
+        "teacherId": cls_row["teacher_id"],
+        "courseName": cls_row["course_name"],
+        "className": cls_row["class_name"],
+        "termLabel": cls_row["term_label"],
+        "claimCode": cls_row["claim_code"],
+        "lifecycle": lifecycle,
+        "allowedModels": _parse_allowed_models_json(cls_row["allowed_models_json"]),
+        "suggestedPerStudent": int(cls_row["suggested_per_student"] or 0),
+        "dailyLimitPerStudent": int(cls_row["daily_limit_per_student"] or 0),
+        "lowBalanceWarnPct": int(cls_row["low_balance_warn_pct"] or 15),
+        "createdAt": _fmt_minute(cls_row["created_at"]),
+        "archivedAt": _fmt_minute(cls_row["archived_at"]),
+        "studentCount": len(members),
+        "claimedCount": claimed_count,
+        "activeMemberCount": active_member_count,
+        "pausedCount": paused_count,
+        "pendingCount": pending_count,
+        "allocatedTotal": allocated_total,
+        "consumedTotal": consumed_total,
+        "todayConsumed": 0 if is_archived else today_consumed,
+        "callCountTotal": call_count_total,
+        "reclaimedOnArchive": reclaimed_on_archive,
+    }
+
+
+def admin_get_teacher_detail(db_fn, relay_db, principal, teacher_id):
+    _require_platform_admin(principal)
+    conn = db_fn()
+    try:
+        teacher_row = conn.execute("SELECT * FROM tp_teachers WHERE id = ?", (teacher_id,)).fetchone()
+        if not teacher_row:
+            return 404, {"error": "未找到该教师账号"}
+        active_classes = conn.execute(
+            "SELECT * FROM tp_classes WHERE teacher_id = ? AND lifecycle = 'active'",
+            (teacher_id,),
+        ).fetchall()
+    finally:
+        conn.close()
+
+    try:
+        _sync_active_class_telemetry(db_fn, relay_db, active_classes)
+    except Exception:
+        pass
+
+    conn = db_fn()
+    try:
+        teacher_row = conn.execute("SELECT * FROM tp_teachers WHERE id = ?", (teacher_id,)).fetchone()
+        if not teacher_row:
+            return 404, {"error": "未找到该教师账号"}
+        class_rows = conn.execute(
+            "SELECT * FROM tp_classes WHERE teacher_id = ? "
+            "ORDER BY CASE lifecycle WHEN 'active' THEN 0 ELSE 1 END, created_at DESC",
+            (teacher_id,),
+        ).fetchall()
+        members_by_class = {}
+        if class_rows:
+            cids = [c["id"] for c in class_rows]
+            ph = ",".join("?" for _ in cids)
+            mrows = conn.execute(
+                "SELECT * FROM tp_class_members WHERE class_id IN (%s) ORDER BY created_at ASC, id ASC" % ph,
+                tuple(cids),
+            ).fetchall()
+            for m in mrows:
+                members_by_class.setdefault(m["class_id"], []).append(m)
+
+        ledger_rows = conn.execute(
+            "SELECT * FROM tp_pool_ledger WHERE teacher_id = ? ORDER BY created_at DESC LIMIT 50",
+            (teacher_id,),
+        ).fetchall()
+        app_rows = conn.execute(
+            "SELECT * FROM tp_quota_applications WHERE teacher_id = ? ORDER BY created_at DESC LIMIT 50",
+            (teacher_id,),
+        ).fetchall()
+
+        teacher_summary = _teacher_admin_summary(teacher_row, class_rows, members_by_class)
+        classes = [_admin_class_summary(c, members_by_class.get(c["id"], ())) for c in class_rows]
+
+        ledger_logs = []
+        for r in ledger_rows:
+            etype = r["entry_type"] or ""
+            ledger_logs.append({
+                "id": r["id"],
+                "entryType": etype,
+                "typeLabel": _LEDGER_TYPE_LABELS.get(etype, etype),
+                "classId": r["class_id"],
+                "className": r["class_name"],
+                "targetSummary": r["target_summary"],
+                "deltaTokens": int(r["delta_tokens"] or 0),
+                "operatorName": r["operator_name"],
+                "note": r["note"] or "",
+                "createdAt": _fmt_minute(r["created_at"]),
+            })
+
+        applications = []
+        for r in app_rows:
+            approved_val = r["approved_tokens"]
+            if approved_val is not None:
+                approved_tokens = int(approved_val)
+            elif r["status"] == "approved":
+                approved_tokens = int(r["requested_tokens"] or 0)
+            else:
+                approved_tokens = None
+            applications.append({
+                "id": r["id"],
+                "requestedTokens": int(r["requested_tokens"] or 0),
+                "approvedTokens": approved_tokens,
+                "reason": r["reason"],
+                "status": r["status"],
+                "reviewNote": r["review_note"],
+                "createdAt": _fmt_minute(r["created_at"]),
+                "reviewedAt": _fmt_minute(r["reviewed_at"]),
+            })
+
+        return 200, {
+            "teacher": teacher_summary,
+            "classes": classes,
+            "ledgerLogs": ledger_logs,
+            "applications": applications,
+        }
+    finally:
+        conn.close()
+
+
+def admin_get_class_detail(db_fn, relay_db, principal, class_id):
+    _require_platform_admin(principal)
+    conn = db_fn()
+    try:
+        cls_row = conn.execute("SELECT * FROM tp_classes WHERE id = ?", (class_id,)).fetchone()
+        if not cls_row:
+            return 404, {"error": "未找到该教学班级"}
+    finally:
+        conn.close()
+
+    if cls_row["lifecycle"] == "active":
+        try:
+            _sync_active_class_telemetry(db_fn, relay_db, [cls_row])
+        except Exception:
+            pass
+
+    conn = db_fn()
+    try:
+        cls_row = conn.execute("SELECT * FROM tp_classes WHERE id = ?", (class_id,)).fetchone()
+        if not cls_row:
+            return 404, {"error": "未找到该教学班级"}
+        teacher_row = conn.execute(
+            "SELECT * FROM tp_teachers WHERE id = ?", (cls_row["teacher_id"],)
+        ).fetchone()
+        members = conn.execute(
+            "SELECT * FROM tp_class_members WHERE class_id = ? ORDER BY created_at ASC, id ASC",
+            (class_id,),
+        ).fetchall()
+
+        teacher_info = None
+        if teacher_row:
+            teacher_info = {
+                "id": teacher_row["id"],
+                "name": teacher_row["name"],
+                "title": teacher_row["title"],
+                "school": teacher_row["school"],
+                "email": teacher_row["email"],
+                "status": teacher_row["status"] if teacher_row["status"] else "active",
+            }
+        return 200, {
+            "teacher": teacher_info,
+            "classInfo": _admin_class_summary(cls_row, members),
+            "roster": [_member_dict(m, cls_row) for m in members],
+        }
+    finally:
+        conn.close()
+
+
 def admin_bootstrap(db_fn, relay_db, principal):
     _require_platform_admin(principal)
     conn = db_fn()
